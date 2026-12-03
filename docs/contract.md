@@ -124,7 +124,15 @@ installs the newer version.
 optional fix, and `details` holds structured extras (an error list, a log
 path, the known ids). A piece that fails validation carries one
 `<field>: <rule>` (or `<field>: <problem>`) line per error in `hint`, so
-that hint can be several lines; every other hint is one line. Without
+that hint can be several lines; every other hint is one line. A value that
+does not match its `pattern` carries the pattern as the rule, so it says
+what the value must match:
+
+```json
+{"contract": 1, "error": {"code": "invalid_input", "details": {"errors": [{"field": "name", "problem": "pattern", "rule": "must match ^[a-z0-9-]+$"}]}, "hint": "name: must match ^[a-z0-9-]+$", "message": "invalid inputs for whisper.transcribe"}, "facet": "0.1.0b2", "ok": false}
+```
+
+Without
 `--json`, a failure prints its message (and hint, when there is one) to
 stderr instead of JSON; at a terminal the message is prefixed `✗ ` and the
 two lines are styled, while a pipe, a log file or `NO_COLOR` gets the bare

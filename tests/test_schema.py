@@ -120,8 +120,8 @@ def test_validate_pattern_constraint() -> None:
     assert exc.value.code == "invalid_input"
     errors = exc.value.details["errors"]
     assert any(e["field"] == "test" and e["problem"] == "pattern" for e in errors)
-    assert errors[0]["rule"] == "no capitals"
-    assert exc.value.hint == "test: no capitals"
+    assert errors[0]["rule"] == "must match ^[a-z]+$"
+    assert exc.value.hint == "test: must match ^[a-z]+$"
 
 
 def test_validate_pattern_without_description() -> None:
@@ -129,8 +129,8 @@ def test_validate_pattern_without_description() -> None:
     with pytest.raises(FacetError) as exc:
         validate(cap, {"test": "ABC123"}, Path.cwd())
     errors = exc.value.details["errors"]
-    assert "rule" not in errors[0]
-    assert exc.value.hint == "test: pattern"
+    assert errors[0]["rule"] == "must match ^[a-z]+$"
+    assert exc.value.hint == "test: must match ^[a-z]+$"
 
 
 def test_validate_required_hint() -> None:

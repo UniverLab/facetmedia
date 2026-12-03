@@ -192,10 +192,8 @@ def _check_scalar(
         and isinstance(value, str)
         and re.fullmatch(field.pattern, value) is None
     ):
-        entry = {"field": path, "problem": "pattern"}
-        if field.description:
-            entry["rule"] = field.description
-        errors.append(entry)
+        rule = f"must match {field.pattern}"
+        errors.append({"field": path, "problem": "pattern", "rule": rule})
         return _INVALID
     return value
 
