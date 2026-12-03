@@ -187,7 +187,7 @@ writes nothing but the preview a card builds on `/open/<n>`:
 | `/gallery/…` | the registry snapshot's `viewers/gallery/`; the page printed is `/gallery/index.html` |
 | `/kit/…` | the shared kit, as for one asset |
 | `/gallery.json` | `{"folder", "assets", "signature"}`: one card per asset, newest first |
-| `/gallery.sig` | the current `signature` as `text/plain`, recomputed from the folder on every request |
+| `/gallery.sig` | the current `signature` as `text/plain; charset=utf-8`, recomputed from the folder on every request |
 | `/thumb/<n>` | the asset itself for an image, otherwise the first image of its fresh preview, otherwise 404 |
 | `/open/<n>` | makes the card the current asset and answers 302 to `/viewer/index.html?asset=<name>`, a `document` included, building the preview first when it is `stale` or `missing` and its package is installed; a failed build answers 500 with a plain-text body naming the asset and the runner's error, and leaves the card; otherwise 404 |
 | `/viewer/…` | the current asset's viewer, as for one asset |
@@ -200,18 +200,18 @@ terminal.
 A card carries the `--json` fields without `preview` — `facet` among them,
 with the same meaning — plus `n` (the index the routes use), `name` and
 `package` (from the record), `thumb` and `open` (a route, or null),
-`updated_at` and `fingerprint`. `updated_at` is the record's time, UTC
-ISO-8601 ending in `Z`; `fingerprint` is a SHA-256 hex string over the
-card's record bytes and asset bytes, each length-framed, so it changes
-whenever either side changes. `signature` is one string derived from the
-ordered list of every card's `fingerprint`, so it changes exactly when a
-card appears, disappears or changes. Cards run newest first by `updated_at`,
-the asset path breaking ties, and each card's route index follows that
-order. A fresh
-card always has an `open` route; a stale or missing card has one when its
-package is installed — opening it builds the preview first, through the same
-runner call `facet preview <asset path>` makes, and the card turns fresh. A
-card whose package is not installed has `open: null`.
+`updated_at` and `fingerprint`. `updated_at` is the record file's
+modification time, UTC ISO-8601 ending in `Z`; `fingerprint` is a SHA-256 hex
+string over the card's record bytes and asset bytes, each length-framed, so
+it changes whenever either side changes. `signature` is one string derived
+from the ordered list of every card's `fingerprint`, so it changes exactly
+when a card appears, disappears or changes. Cards run newest first by
+`updated_at`, the asset path breaking ties, and each card's route index
+follows that order. A fresh card always has an `open` route; a stale or
+missing card has one when its package is installed — opening it builds the
+preview first, through the same runner call `facet preview <asset path>`
+makes, and the card turns fresh. A card whose package is not installed has
+`open: null`.
 
 ### Keeping the page current
 
