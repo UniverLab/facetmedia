@@ -31,7 +31,15 @@ from facetmedia import env, record, registry
 from facetmedia.contract import FacetError
 from facetmedia.home import Home
 from facetmedia.preview_build import installed_packages, rebuild
-from facetmedia.preview_folder import FRESH, FolderAsset, gallery_data, refreshed
+from facetmedia.preview_folder import (
+    FRESH,
+    FolderAsset,
+    collect,
+    gallery_data,
+    gallery_order,
+    gallery_signature,
+    refreshed,
+)
 from facetmedia.registry import Package
 
 __all__ = [
@@ -83,12 +91,20 @@ class Site:
 
 @dataclass(frozen=True)
 class GallerySite:
-    """The roots and the cards one gallery server may read."""
+    """The roots and the cards one gallery server may read.
+
+    ``folder`` is the folder the cards were collected from, with the
+    ``--kind`` filter in ``kinds``: ``/gallery.json`` and ``/gallery.sig``
+    recollect from it on every request, so a poll sees new, changed and
+    removed cards without rebuilding any viewer, thumbnail or preview.
+    """
 
     gallery_root: Path
     kit_root: Path
     folder_name: str
     assets: tuple[FolderAsset, ...]
+    folder: Path
+    kinds: frozenset[str] | None = None
 
 
 class PreviewServer(ThreadingHTTPServer):
@@ -237,6 +253,8 @@ class _GalleryHandler(_FileHandler):
         """Answer one path, or ``False`` so the caller sends 404."""
         if decoded == "/gallery.json":
             return self._json(self._cards(server))
+        if decoded == "/gallery.sig":
+            return self._sig(server)
         head, rest = _split_route(decoded)
         route = _ROUTES.get(head)
         return route is not None and route(self, server, rest)
@@ -287,9 +305,31 @@ class _GalleryHandler(_FileHandler):
         return True
 
     def _cards(self, server: GalleryServer) -> dict[str, object]:
-        """The ``/gallery.json`` document, with open routes for installed cards."""
-        openable = installed_packages(entry.package for entry in server.site.assets)
-        return gallery_data(server.site.assets, server.site.folder_name, openable=openable)
+        """The ``/gallery.json`` document, with open routes for installed cards.
+
+        Recollected from the folder on every request, so new, changed and
+        removed cards show up without reopening the gallery.
+        """
+        entries = self._refresh(server)
+        openable = installed_packages(entry.package for entry in entries)
+        return gallery_data(entries, server.site.folder_name, openable=openable)
+
+    def _sig(self, server: GalleryServer) -> bool:
+        """The ``/gallery.sig`` signature as plain text.
+
+        Recollected from the folder on every request, without touching any
+        viewer, thumbnail or preview build, so a two-second poll stays cheap.
+        """
+        entries = self._refresh(server)
+        signature = gallery_signature([entry.fingerprint for entry in entries])
+        self._send(signature.encode("utf-8"), "text/plain; charset=utf-8")
+        return True
+
+    def _refresh(self, server: GalleryServer) -> tuple[FolderAsset, ...]:
+        """Recollect the folder's cards, store them newest-first, return them."""
+        entries = gallery_order(collect(server.site.folder, server.site.kinds))
+        server.site = replace(server.site, assets=entries)
+        return entries
 
     def _build(self, server: GalleryServer, raw: str) -> tuple[FolderAsset | None, bool]:
         """Build one card's preview, serialised with every other build.

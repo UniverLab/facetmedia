@@ -134,7 +134,8 @@ collects every asset below the folder, recursively, that has a sibling
 Collecting also reads the active registry snapshot, to name each package's
 facet — an empty home fetches that snapshot once, as the first run always
 does. No runner starts until a card is opened: each asset's `.preview.json`
-is classified, and nothing else runs.
+is classified, and nothing else runs. The served gallery shows the same
+cards newest-first instead of path order; see [the gallery](#the-gallery).
 
 - `fresh` — the preview file is not older than the asset;
 - `stale` — the preview file is older than the asset;
@@ -147,7 +148,7 @@ message names the folder.
 ### Agent form: `facet preview <folder> --json`
 
 Nothing is opened, no server starts and no runner runs. The data is
-`{"folder", "assets"}`: the folder's name and one entry per asset, in
+`{"folder", "assets"}`: the folder's name and one entry per asset, in path
 order:
 
 ```json
@@ -185,7 +186,8 @@ writes nothing but the preview a card builds on `/open/<n>`:
 | --- | --- |
 | `/gallery/…` | the registry snapshot's `viewers/gallery/`; the page printed is `/gallery/index.html` |
 | `/kit/…` | the shared kit, as for one asset |
-| `/gallery.json` | `{"folder", "assets"}`: one card per asset, in order |
+| `/gallery.json` | `{"folder", "assets", "signature"}`: one card per asset, newest first |
+| `/gallery.sig` | the current `signature` as `text/plain`, recomputed from the folder on every request |
 | `/thumb/<n>` | the asset itself for an image, otherwise the first image of its fresh preview, otherwise 404 |
 | `/open/<n>` | makes the card the current asset and answers 302 to `/viewer/index.html?asset=<name>`, a `document` included, building the preview first when it is `stale` or `missing` and its package is installed; a failed build answers 500 with a plain-text body naming the asset and the runner's error, and leaves the card; otherwise 404 |
 | `/viewer/…` | the current asset's viewer, as for one asset |
@@ -197,11 +199,32 @@ terminal.
 
 A card carries the `--json` fields without `preview` — `facet` among them,
 with the same meaning — plus `n` (the index the routes use), `name` and
-`package` (from the record), `thumb` and `open` (a route, or null). A fresh
+`package` (from the record), `thumb` and `open` (a route, or null),
+`updated_at` and `fingerprint`. `updated_at` is the record's time, UTC
+ISO-8601 ending in `Z`; `fingerprint` is a SHA-256 hex string over the
+card's record bytes and asset bytes, each length-framed, so it changes
+whenever either side changes. `signature` is one string derived from the
+ordered list of every card's `fingerprint`, so it changes exactly when a
+card appears, disappears or changes. Cards run newest first by `updated_at`,
+the asset path breaking ties, and each card's route index follows that
+order. A fresh
 card always has an `open` route; a stale or missing card has one when its
 package is installed — opening it builds the preview first, through the same
 runner call `facet preview <asset path>` makes, and the card turns fresh. A
 card whose package is not installed has `open: null`.
+
+### Keeping the page current
+
+Both card routes are recollected from the folder on every request: a new,
+changed or removed record shows up without reopening the gallery. The page
+contract is: while its tab is visible, poll `/gallery.sig` every two
+seconds; when the signature differs, refetch `/gallery.json` and update the
+cards in place, preserving scroll and selection. The page marks what is new
+by `fingerprint`: it keeps the set of fingerprints it has already shown in
+`localStorage`, keyed by folder path, and counts cards whose fingerprint is
+not in the set as new — in the title and the header — until they have been
+shown. `/gallery.sig` builds no viewer, thumbnail or preview, so the
+two-second poll stays cheap.
 
 Builds run one at a time: a card opened while another is still building
 waits for that build, then starts its own. The route answers when the

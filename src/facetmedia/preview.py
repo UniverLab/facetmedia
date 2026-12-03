@@ -135,7 +135,7 @@ def _folder_mode(args: argparse.Namespace, folder: Path) -> tuple[dict[str, obje
     if not _is_tty():
         print(json.dumps(gallery_data(entries, name, openable=openable), indent=2, sort_keys=True))
         return gallery_data(entries, name, openable=openable), 0
-    _serve_gallery(args, entries, gallery_root, name)
+    _serve_gallery(args, entries, gallery_root, name, folder, kinds)
     return gallery_data(entries, name, openable=openable), 0
 
 
@@ -154,6 +154,8 @@ def _serve_gallery(
     entries: tuple[FolderAsset, ...],
     gallery_root: Path,
     folder_name: str,
+    folder: Path,
+    kinds: frozenset[str] | None,
 ) -> None:
     """Serve the cards and their assets on 127.0.0.1 until Ctrl+C or idle."""
     site = GallerySite(
@@ -161,6 +163,8 @@ def _serve_gallery(
         kit_root=gallery_root.parent / "_kit",
         folder_name=folder_name,
         assets=entries,
+        folder=folder,
+        kinds=kinds,
     )
     try:
         server = make_gallery_server(getattr(args, "port", None), site)

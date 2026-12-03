@@ -68,6 +68,14 @@ def gallery(tmp_path: Path) -> Path:
     _write_record(root / "d/nopkg.txt", "text", package=False)
     _write_record(root / "e/fresh.txt", "image")
     _preview_file(root / "e/fresh.txt", {"preview": 1, "kind": "image"}, BASE_MTIME + 5)
+    for name, offset in (
+        ("a/one.png", 4),
+        ("b/two.png", 3),
+        ("c/doc.pdf", 2),
+        ("d/nopkg.txt", 1),
+        ("e/fresh.txt", 0),
+    ):
+        os.utime(root / (name + ".facet.json"), (BASE_MTIME + offset, BASE_MTIME + offset))
     return root
 
 
@@ -108,6 +116,8 @@ def _site(folder: Path) -> GallerySite:
         kit_root=viewers / "_kit",
         folder_name=folder.name,
         assets=collect(folder),
+        folder=folder,
+        kinds=None,
     )
 
 
@@ -131,6 +141,34 @@ def _card_open(card: dict[str, Any]) -> str | None:
     value = card["open"]
     assert value is None or isinstance(value, str)
     return value
+
+
+def _fingerprints(port: int) -> dict[str, object]:
+    """Every card's asset path to its fingerprint."""
+    return {str(card["asset"]): card["fingerprint"] for card in _cards(port)}
+
+
+def test_fingerprint_changes_when_asset_bytes_change(gallery: Path) -> None:
+    """New bytes in the asset change its card's fingerprint, and no other."""
+    with _running(_site(gallery)) as port:
+        before = _fingerprints(port)
+        (gallery / "e/fresh.txt").write_bytes(b"x" * 10 + b"more")
+        after = _fingerprints(port)
+    assert after["e/fresh.txt"] != before["e/fresh.txt"]
+    assert all(after[asset] == before[asset] for asset in before if asset != "e/fresh.txt")
+
+
+def test_fingerprint_changes_when_record_bytes_change(gallery: Path) -> None:
+    """New bytes in the record change its card's fingerprint, and no other."""
+    record_path = gallery / "e/fresh.txt.facet.json"
+    with _running(_site(gallery)) as port:
+        before = _fingerprints(port)
+        stored = json.loads(record_path.read_text(encoding="utf-8"))
+        stored["name"] = "renamed"
+        record_path.write_text(json.dumps(stored), encoding="utf-8")
+        after = _fingerprints(port)
+    assert after["e/fresh.txt"] != before["e/fresh.txt"]
+    assert all(after[asset] == before[asset] for asset in before if asset != "e/fresh.txt")
 
 
 def _ok_calls(monkeypatch: pytest.MonkeyPatch, calls: list[dict[str, object]]) -> None:

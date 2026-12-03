@@ -13,9 +13,11 @@ this preview fresh?" with the same code as the folder form.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
@@ -33,6 +35,8 @@ __all__ = [
     "collect",
     "entry_data",
     "gallery_data",
+    "gallery_order",
+    "gallery_signature",
     "load_preview",
     "preview_images",
     "preview_state",
@@ -86,6 +90,8 @@ class FolderAsset:
     network: str | None = None
     post_state: str | None = None
     url: str | None = None
+    updated_at: str = ""
+    fingerprint: str = ""
 
 
 def collect(folder: Path, kinds: frozenset[str] | None = None) -> tuple[FolderAsset, ...]:
@@ -130,6 +136,8 @@ def card(entry: FolderAsset, *, openable: frozenset[str]) -> dict[str, object]:
     data["n"] = entry.n
     data["name"] = entry.name
     data["package"] = entry.package
+    data["updated_at"] = entry.updated_at
+    data["fingerprint"] = entry.fingerprint
     data["thumb"] = f"/thumb/{entry.n}" if entry.thumb is not None else None
     data["open"] = (
         f"/open/{entry.n}"
@@ -142,8 +150,42 @@ def card(entry: FolderAsset, *, openable: frozenset[str]) -> dict[str, object]:
 def gallery_data(
     entries: Sequence[FolderAsset], folder_name: str, *, openable: frozenset[str]
 ) -> dict[str, object]:
-    """The document ``/gallery.json`` serves and the envelope carries."""
-    return {"folder": folder_name, "assets": [card(entry, openable=openable) for entry in entries]}
+    """The document ``/gallery.json`` serves and the envelope carries.
+
+    Cards run newest first by record time, the asset path breaking ties,
+    with route indexes renumbered to that order; ``signature`` covers the
+    ordered fingerprints, so it changes exactly when a card appears,
+    disappears or changes.
+    """
+    ordered = gallery_order(entries)
+    return {
+        "folder": folder_name,
+        "assets": [card(entry, openable=openable) for entry in ordered],
+        "signature": gallery_signature([entry.fingerprint for entry in ordered]),
+    }
+
+
+def gallery_order(entries: Sequence[FolderAsset]) -> tuple[FolderAsset, ...]:
+    """``entries`` newest first by record time, asset path breaking ties.
+
+    Route indexes are renumbered to the new order; sorting twice keeps the
+    sort stable, so ties stay in asset-path order. Ordering twice is a no-op.
+    """
+    by_path = sorted(entries, key=lambda entry: entry.asset)
+    newest = sorted(by_path, key=lambda entry: entry.updated_at, reverse=True)
+    return tuple(replace(entry, n=index) for index, entry in enumerate(newest))
+
+
+def gallery_signature(fingerprints: Sequence[str]) -> str:
+    """One string for the ordered fingerprints of every card.
+
+    Each fingerprint is length-framed before hashing, so the signature
+    changes exactly when a card appears, disappears or changes.
+    """
+    digest = hashlib.sha256()
+    for fingerprint in fingerprints:
+        _write_frame(digest, fingerprint.encode("utf-8"))
+    return digest.hexdigest()
 
 
 def refreshed(entry: FolderAsset) -> FolderAsset:
@@ -268,7 +310,59 @@ def _entry(folder: Path, path: Path) -> FolderAsset:
         network=_property_text(stored, "network"),
         post_state=_property_text(stored, "state"),
         url=_property_text(stored, "url"),
+        updated_at=_record_time(path),
+        fingerprint=_fingerprint(path),
     )
+
+
+def _record_time(path: Path) -> str:
+    """The record's time as UTC ISO-8601 ending in ``Z``."""
+    record_file = record.record_path(path)
+    try:
+        mtime_ns = record_file.stat().st_mtime_ns
+    except OSError as exc:
+        raise FacetError("invalid_input", f"{path}: cannot read record") from exc
+    return _utc_z(mtime_ns)
+
+
+def _utc_z(mtime_ns: int) -> str:
+    """A nanosecond mtime as UTC ISO-8601 ending in ``Z``.
+
+    Microseconds are always present, so the fixed width keeps string order
+    chronological: comparing two stamps compares two times.
+    """
+    seconds, nanoseconds = divmod(mtime_ns, 1_000_000_000)
+    moment = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(
+        seconds=seconds, microseconds=nanoseconds // 1000
+    )
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _fingerprint(path: Path) -> str:
+    """SHA-256 over the record bytes and the asset bytes, each length-framed.
+
+    Either side changing the bytes changes the fingerprint; the asset is
+    streamed so a large media file never sits wholly in memory.
+    """
+    record_file = record.record_path(path)
+    try:
+        record_bytes = record_file.read_bytes()
+        size = path.stat().st_size
+        handle = path.open("rb")
+    except OSError as exc:
+        raise FacetError("invalid_input", f"{path}: cannot read asset") from exc
+    digest = hashlib.sha256()
+    _write_frame(digest, record_bytes)
+    digest.update(size.to_bytes(8, "big"))
+    with handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _write_frame(digest: hashlib._Hash, payload: bytes) -> None:
+    """Feed one length-prefixed frame, so concatenation cannot collide."""
+    digest.update(len(payload).to_bytes(8, "big") + payload)
 
 
 def _property_text(stored: Mapping[str, object], key: str) -> str | None:

@@ -5,19 +5,22 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from facetmedia import preview as preview_module
+from facetmedia import preview_server as server_module
 from facetmedia.cli import main
-from facetmedia.preview_folder import FolderAsset, collect
+from facetmedia.preview_folder import FolderAsset, collect, gallery_signature
 from facetmedia.preview_server import GallerySite, make_gallery_server
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
@@ -56,11 +59,13 @@ CARD_KEYS = {
     "n",
     "name",
     "open",
+    "fingerprint",
     "network",
     "package",
     "post_state",
     "preview_state",
     "thumb",
+    "updated_at",
     "url",
     "verified",
 }
@@ -112,6 +117,24 @@ def _preview(asset: Path, payload: dict[str, object], offset: float) -> Path:
     return target
 
 
+def _stamp_records(root: Path) -> None:
+    """Pin each record's mtime so newest-first matches path order.
+
+    ``collect`` reads the folder in path order while the gallery serves
+    newest-first; pinning ``a`` newest keeps the two orders identical, so the
+    route tests below read plainly. Ordering itself is covered by dedicated
+    tests with their own folders.
+    """
+    for name, offset in (
+        ("a/first.png", 4),
+        ("b/first.png", 3),
+        ("c/doc.pdf", 2),
+        ("d/notes.txt", 1),
+        ("e/clip.txt", 0),
+    ):
+        _touch(root / (name + ".facet.json"), offset)
+
+
 @pytest.fixture(autouse=True)
 def _active_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     """Folder previews read the fixture registry, never the network."""
@@ -143,6 +166,7 @@ def pieces(tmp_path: Path) -> Path:
     _preview(root / "d/notes.txt", {"preview": 1, "kind": "text", "summary": "notes"}, 5)
     _record(root / "e/clip.txt", "text")
     (root / "stray.txt").write_text("no record", encoding="utf-8")
+    _stamp_records(root)
     return root
 
 
@@ -165,6 +189,8 @@ def _site(pieces: Path, registry_root: Path) -> GallerySite:
         kit_root=viewers / "_kit",
         folder_name=pieces.name,
         assets=collect(pieces),
+        folder=pieces,
+        kinds=None,
     )
 
 
@@ -401,6 +427,7 @@ def test_gallery_card_facet_is_null_for_an_unknown_package(
     assert isinstance(stored["provenance"], dict)
     stored["provenance"]["package"] = {"name": "ghost", "version": "0.1.0"}
     record_path.write_text(json.dumps(stored), encoding="utf-8")
+    _touch(record_path, 3)
     with _running(_site(pieces, gallery_registry)) as port:
         status, _headers, body = _get(port, "/gallery.json")
     assert status == HTTP_OK
@@ -634,3 +661,105 @@ def test_a_pipe_gets_the_cards_as_data(
 
 def _no_server(*args: object, **kwargs: object) -> Any:
     raise AssertionError("no server may start here")
+
+
+# --- reloadability: /gallery.sig, fingerprints and newest-first order.
+
+
+def _doc(port: int) -> dict[str, Any]:
+    """The ``/gallery.json`` document currently served."""
+    status, _headers, body = _get(port, "/gallery.json")
+    assert status == HTTP_OK
+    data: Any = json.loads(body)
+    assert isinstance(data, dict)
+    return data
+
+
+def _sig(port: int) -> tuple[str, str]:
+    """The ``/gallery.sig`` body and its content type."""
+    status, headers, body = _get(port, "/gallery.sig")
+    assert status == HTTP_OK
+    content_type = headers.get("Content-Type")
+    assert isinstance(content_type, str)
+    return body.decode("utf-8"), content_type
+
+
+def test_gallery_cards_carry_time_fingerprint_and_signature(
+    pieces: Path, gallery_registry: Path
+) -> None:
+    """Per-card ``updated_at``/``fingerprint`` and a top-level ``signature``."""
+    with _running(_site(pieces, gallery_registry)) as port:
+        data = _doc(port)
+    assert set(data) == {"folder", "assets", "signature"}
+    cards = data["assets"]
+    assert [card["n"] for card in cards] == [0, 1, 2, 3, 4]
+    for card in cards:
+        assert card["updated_at"].endswith("Z")
+        datetime.strptime(card["updated_at"], "%Y-%m-%dT%H:%M:%S.%fZ")
+        assert re.fullmatch(r"[0-9a-f]{64}", card["fingerprint"])
+    assert data["signature"] == gallery_signature([card["fingerprint"] for card in cards])
+
+
+def test_gallery_orders_newest_first_with_asset_tie_break(
+    tmp_path: Path, gallery_registry: Path
+) -> None:
+    """Newest record first, the asset path breaking ties, routes renumbered."""
+    root = tmp_path / "shop"
+    for name in ("b.txt", "a.txt", "c.txt"):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * 10)
+        _record(path, "text")
+    _touch(root / "a.txt.facet.json", 1)
+    _touch(root / "b.txt.facet.json", 3)
+    _touch(root / "c.txt.facet.json", 3)
+    with _running(_site(root, gallery_registry)) as port:
+        cards = _doc(port)["assets"]
+    assert [card["asset"] for card in cards] == ["b.txt", "c.txt", "a.txt"]
+    assert [card["n"] for card in cards] == [0, 1, 2]
+
+
+def test_signature_stable_then_changes_on_add_change_remove(
+    pieces: Path, gallery_registry: Path
+) -> None:
+    """The signature is stable at rest and moves on add, change and remove."""
+    with _running(_site(pieces, gallery_registry)) as port:
+        first = _doc(port)["signature"]
+        assert _doc(port)["signature"] == first
+        assert _sig(port)[0] == first
+        added = pieces / "f/fresh.txt"
+        added.parent.mkdir()
+        added.write_bytes(b"y" * 10)
+        _record(added, "text")
+        _touch(added.parent / "fresh.txt.facet.json", 9)
+        grown = _doc(port)["signature"]
+        assert grown != first
+        assert _sig(port)[0] == grown
+        added.unlink()
+        (added.parent / "fresh.txt.facet.json").unlink()
+        assert _doc(port)["signature"] == first
+        record_path = pieces / "a/first.png.facet.json"
+        stored = json.loads(record_path.read_text(encoding="utf-8"))
+        stored["name"] = "renamed"
+        record_path.write_text(json.dumps(stored), encoding="utf-8")
+        changed = _doc(port)["signature"]
+        assert changed != first
+        assert _sig(port)[0] == changed
+
+
+def test_gallery_sig_is_plain_text_and_builds_nothing(
+    pieces: Path, gallery_registry: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``/gallery.sig`` answers text and never loads a viewer, thumb or preview."""
+
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise AssertionError("no viewer, thumbnail or preview may load for /gallery.sig")
+
+    monkeypatch.setattr(server_module, "_viewer_root", _boom)
+    monkeypatch.setattr(server_module, "rebuild", _boom)
+    monkeypatch.setattr(server_module._GalleryHandler, "_thumb", _boom)
+    monkeypatch.setattr(server_module._GalleryHandler, "_open", _boom)
+    with _running(_site(pieces, gallery_registry)) as port:
+        body, content_type = _sig(port)
+        assert content_type == "text/plain; charset=utf-8"
+        assert body == _doc(port)["signature"]
