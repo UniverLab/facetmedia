@@ -40,7 +40,7 @@ FACETS: Final[tuple[str, ...]] = (
 )
 WEIGHT_LIMIT: Final[int] = 100_000_000
 FIELD_TYPES: Final[frozenset[str]] = frozenset(
-    {"string", "integer", "number", "boolean", "enum", "path", "array"}
+    {"string", "integer", "number", "boolean", "enum", "path", "array", "object"}
 )
 
 MISSING: Final[object] = object()
@@ -73,7 +73,10 @@ class Field:
     pattern: str | None = None
     values: tuple[str, ...] = ()
     min_items: int | None = None
+    max_items: int | None = None
+    item: Field | None = None
     items: tuple[Field, ...] = ()
+    fields: tuple[Field, ...] = ()
 
     @property
     def has_default(self) -> bool:

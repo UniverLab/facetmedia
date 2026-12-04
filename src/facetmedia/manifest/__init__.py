@@ -19,7 +19,7 @@ from packaging.version import InvalidVersion, Version
 from facetmedia.manifest.binary import read_binary
 from facetmedia.manifest.compat import leaves_out
 from facetmedia.manifest.ffmpeg import read_ffmpeg
-from facetmedia.manifest.field import check_default, check_field_options, read_multiple_of
+from facetmedia.manifest.field import read_field
 from facetmedia.manifest.host import read_host_app
 from facetmedia.manifest.i18n import SUMMARY_LIMIT, read_facets, read_i18n
 from facetmedia.manifest.model import read_models
@@ -31,8 +31,6 @@ from facetmedia.registry_types import (
     CAPABILITY_KINDS,
     DEFAULT_INVOCATION_TEMPLATE,
     FACETS,
-    FIELD_TYPES,
-    MISSING,
     Binary,
     Browser,
     Capability,
@@ -197,21 +195,6 @@ _CAPABILITY_KEYS: Final[frozenset[str]] = frozenset(
 )
 _VERIFY_KEYS: Final[frozenset[str]] = frozenset({"thresholds"})
 _PREVIEW_KEYS: Final[frozenset[str]] = frozenset({"viewer"})
-_FIELD_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "type",
-        "required",
-        "default",
-        "description",
-        "min",
-        "max",
-        "multiple_of",
-        "pattern",
-        "values",
-        "min_items",
-        "items",
-    }
-)
 
 
 class RegistryLoader:
@@ -688,7 +671,7 @@ class RegistryLoader:
         kind = self.string(item, "kind", file, prefix, required=True)
         if kind is not None and kind not in CAPABILITY_KINDS:
             self.add(file, f"{prefix}kind", "value")
-        inputs = self.fields(item.get("inputs"), file, f"{prefix}inputs.", allow_array=True)
+        inputs = self.fields(item.get("inputs"), file, f"{prefix}inputs.", allow_complex=True)
         thresholds = self.verify(item.get("verify"), file, prefix)
         viewer = self.preview(item.get("preview"), file, prefix)
         models = _read_capability_models(self, item, file, prefix)
@@ -759,7 +742,7 @@ class RegistryLoader:
         return viewer or "generic"
 
     def fields(
-        self, raw: object, file: str, prefix: str, *, allow_array: bool
+        self, raw: object, file: str, prefix: str, *, allow_complex: bool
     ) -> tuple[Field, ...]:
         if raw is None:
             return ()
@@ -775,67 +758,7 @@ class RegistryLoader:
             if not isinstance(spec, dict):
                 self.add(file, f"{prefix}{name}", "type")
                 continue
-            field = self.field(name, spec, file, prefix, allow_array=allow_array)
+            field = read_field(self, name, spec, file, prefix, allow_complex=allow_complex)
             if field is not None:
                 fields.append(field)
         return tuple(fields)
-
-    def field(
-        self,
-        name: str,
-        spec: Mapping[str, Any],
-        file: str,
-        prefix: str,
-        *,
-        allow_array: bool,
-    ) -> Field | None:
-        before = len(self.problems)
-        key = f"{prefix}{name}"
-        self.unknown(spec, _FIELD_KEYS, file, f"{key}.")
-        field_type = self.string(spec, "type", file, f"{key}.", required=True)
-        if field_type is not None and field_type not in FIELD_TYPES:
-            self.add(file, f"{key}.type", "value")
-        if field_type == "array" and not allow_array:
-            self.add(file, f"{key}.type", "value")
-        check_field_options(self, field_type, spec, file, key)
-        multiple_of = read_multiple_of(self, spec, file, f"{key}.", field_type)
-        required = self.boolean(spec, "required", file, f"{key}.", default=False)
-        description = self.string(spec, "description", file, f"{key}.", required=False) or ""
-        values = self.string_list(spec, "values", file, f"{key}.")
-        if field_type == "enum" and not values:
-            self.add(file, f"{key}.values", "required")
-        default = spec.get("default", MISSING)
-        if default is not MISSING:
-            check_default(
-                self, field_type or "", default, values, file, f"{key}.default", multiple_of
-            )
-        minimum = self.number(spec, "min", file, f"{key}.")
-        maximum = self.number(spec, "max", file, f"{key}.")
-        pattern = self.string(spec, "pattern", file, f"{key}.", required=False)
-        if pattern:
-            try:
-                re.compile(pattern)
-            except re.error:
-                self.add(file, f"{key}.pattern", "value")
-        min_items = self.integer(spec, "min_items", file, f"{key}.", required=False)
-        items = self.fields(spec.get("items"), file, f"{key}.items.", allow_array=False)
-        if field_type == "array" and not items:
-            self.add(file, f"{key}.items", "required")
-        if field_type != "array" and spec.get("items") is not None:
-            self.add(file, f"{key}.items", "value")
-        if len(self.problems) != before or field_type is None:
-            return None
-        return Field(
-            name=name,
-            type=field_type,
-            required=required,
-            default=default,
-            description=description,
-            min=minimum,
-            max=maximum,
-            multiple_of=multiple_of,
-            pattern=pattern or None,
-            values=values,
-            min_items=min_items,
-            items=items,
-        )

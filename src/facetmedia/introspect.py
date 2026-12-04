@@ -342,22 +342,38 @@ def _piece_example(capability: Capability) -> str:
     Every field that is required or carries a default gets a value the
     capability's schema accepts: an enum's default or first value, the
     numeric minimum adjusted to ``multiple_of``, a string matching its
-    ``pattern``.  Arrays of objects become one ``[[inputs.name]]`` block per
+    ``pattern``.  Object fields become ``[inputs.name]`` tables and
+    arrays of objects become one ``[[inputs.name]]`` block per
     ``min_items`` (at least one), kept after the scalar keys so the TOML
     table stays unambiguous.
     """
     lines = ["[inputs]"]
-    arrays: list[Field] = []
+    tables: list[Field] = []
     for field in capability.inputs:
         if not (field.required or field.has_default):
             continue
-        if field.type == "array" and field.items:
-            arrays.append(field)
+        if (field.type == "array" and field.items) or field.type == "object":
+            tables.append(field)
             continue
         lines.append(_example_line(field, _example_value(field)))
-    for field in arrays:
-        lines.extend(_array_example_lines(field))
+    for field in tables:
+        if field.type == "object":
+            lines.extend(_object_example_lines(field))
+        else:
+            lines.extend(_array_example_lines(field))
     return "\n".join(lines) + "\n"
+
+
+def _object_example_lines(field: Field) -> list[str]:
+    """One ``[inputs.<field>]`` table with its required or defaulted subfields."""
+    lines = [f"[inputs.{field.name}]"]
+    defaults = field.default if field.has_default and isinstance(field.default, dict) else {}
+    for sub in field.fields:
+        if sub.name in defaults:
+            lines.append(_example_line(sub, defaults[sub.name]))
+        elif sub.required or sub.has_default:
+            lines.append(_example_line(sub, _example_value(sub)))
+    return lines
 
 
 def _array_example_lines(field: Field) -> list[str]:
@@ -391,11 +407,23 @@ def _example_value(field: Field) -> Any:
     if field.type == "boolean":
         return False
     if field.type == "array":
-        return []
+        return _array_example_value(field)
     if field.type == "path":
         # The piece's own directory: the one path that always exists.
         return "."
     return _SET_THIS
+
+
+def _array_example_value(field: Field) -> Any:
+    """An inline example list for a scalar-item array, or ``[]`` for empty."""
+    if field.item is None:
+        return []
+    if field.has_default and isinstance(field.default, list):
+        return list(field.default)
+    element = _example_value(field.item)
+    if element is _SET_THIS:
+        return _SET_THIS
+    return [element] * max(field.min_items or 0, 1)
 
 
 def _example_string(field: Field) -> Any:
@@ -460,11 +488,13 @@ def _cast_number(field: Field, value: float) -> float | int:
 
 
 def _toml_value(value: Any) -> str:
-    """One TOML scalar rendering: strings escaped, booleans lowercase."""
+    """One TOML value rendering: strings escaped, booleans lowercase, lists inline."""
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_value(item) for item in value) + "]"
     return str(value)
 
 

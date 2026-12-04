@@ -1070,10 +1070,21 @@ pattern = "^[^\\n]+$"
 
 `type` is required, one of `string`, `integer`, `number`, `boolean`,
 `enum` (with `values`), `path` (resolved relative to the piece file, must
-exist) and `array` (one level deep, of objects described by `items`).
+exist), `array` and `object`. An `array` is one level deep: `items` is
+either a table of named subfields for arrays of objects
+(`[capabilities.<c>.inputs.<f>.items.<sub>]`) or a single scalar item
+schema (`items = { type = "number", min = 0 }`, one of `string`,
+`integer`, `number`, `boolean`, `enum`, `path`) for coordinate-style
+lists such as `origin = [10, 20]`. An `object` declares its named
+subfields under `fields` the same way (`origin = { lat = ..., lon = ... }`).
+Nesting stops there: inside `items` or `fields` only scalar fields and
+scalar-item arrays are allowed — no arrays of objects, no objects. An
+object-item array may still name a subfield `type`, since its value is a
+table, not a string.
 Optional keys are `required`, `default`, `description`, `min`, `max`,
 `multiple_of` (on `integer` and `number`: the value must be a multiple),
-`pattern` (fullmatch), `min_items` and `values`; each option is only
+`pattern` (fullmatch), `min_items`, `max_items` (on `array`, with
+`max_items` at least `min_items`) and `values`; each option is only
 valid on its types. A `pattern` field's `description` is the rule a caller
 sees when its value fails the pattern, so state the rule in words there
 and never the regular expression. Verify thresholds and the viewer:

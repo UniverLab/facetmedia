@@ -830,3 +830,287 @@ def test_model_acceptance_repos_duplicate_across_files(tmp_path: Path) -> None:
     assert "two" not in registry.packages
     (first,) = registry.package("one").models
     assert first.acceptance_repos == ("r1",)
+
+
+SCHEMA_CASES = [
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\nmin_items = -1\n'
+        + 'items = { type = "integer" }\n',
+        "capabilities.speech.inputs.v.min_items",
+        "value",
+        id="min-items-negative",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\nmax_items = -1\n'
+        + 'items = { type = "integer" }\n',
+        "capabilities.speech.inputs.v.max_items",
+        "value",
+        id="max-items-negative",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\nmin_items = 3\nmax_items = 2\n'
+        + 'items = { type = "integer" }\n',
+        "capabilities.speech.inputs.v.max_items",
+        "value",
+        id="max-items-below-min-items",
+    ),
+    pytest.param(
+        BASE + CAPABILITY + '\n[capabilities.speech.inputs.v]\ntype = "string"\nmax_items = 2\n',
+        "capabilities.speech.inputs.v.max_items",
+        "value",
+        id="max-items-non-array",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "string"\nitems = { type = "string" }\n',
+        "capabilities.speech.inputs.v.items",
+        "value",
+        id="items-non-array",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\nitems = { type = "array" }\n',
+        "capabilities.speech.inputs.v.items.type",
+        "value",
+        id="scalar-items-type-array",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\nitems = { type = "object" }\n',
+        "capabilities.speech.inputs.v.items.type",
+        "value",
+        id="scalar-items-type-object",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\nmin_items = 2\n'
+        + 'default = [1]\nitems = { type = "integer" }\n',
+        "capabilities.speech.inputs.v.default",
+        "value",
+        id="scalar-array-default-too-few",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\nmax_items = 2\n'
+        + 'default = [1, 2, 3]\nitems = { type = "integer" }\n',
+        "capabilities.speech.inputs.v.default",
+        "value",
+        id="scalar-array-default-too-many",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\ndefault = ["x"]\n'
+        + 'items = { type = "integer" }\n',
+        "capabilities.speech.inputs.v.default",
+        "type",
+        id="scalar-array-default-element-type",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\ndefault = [-1]\n'
+        + 'items = { type = "number", min = 0 }\n',
+        "capabilities.speech.inputs.v.default",
+        "value",
+        id="scalar-array-default-element-min",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\ndefault = [15]\n'
+        + 'items = { type = "integer", max = 10, multiple_of = 5 }\n',
+        "capabilities.speech.inputs.v.default",
+        "value",
+        id="scalar-array-default-element-max",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\ndefault = [3]\n'
+        + 'items = { type = "integer", multiple_of = 2 }\n',
+        "capabilities.speech.inputs.v.default",
+        "value",
+        id="scalar-array-default-element-multiple-of",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\ndefault = ["bad"]\n'
+        + 'items = { type = "enum", values = ["good"] }\n',
+        "capabilities.speech.inputs.v.default",
+        "value",
+        id="scalar-array-default-element-enum",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "array"\ndefault = ["abc"]\n'
+        + 'items = { type = "string", pattern = "^[A-Z]+$" }\n',
+        "capabilities.speech.inputs.v.default",
+        "value",
+        id="scalar-array-default-element-pattern",
+    ),
+    pytest.param(
+        BASE + CAPABILITY + '\n[capabilities.speech.inputs.v]\ntype = "object"\n',
+        "capabilities.speech.inputs.v.fields",
+        "required",
+        id="object-missing-fields",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "object"\n'
+        + "[capabilities.speech.inputs.v.fields]\n",
+        "capabilities.speech.inputs.v.fields",
+        "required",
+        id="object-empty-fields",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "string"\n'
+        + '[capabilities.speech.inputs.v.fields.x]\ntype = "string"\n',
+        "capabilities.speech.inputs.v.fields",
+        "value",
+        id="fields-non-object",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.v]\ntype = "object"\ndefault = "bad"\n'
+        + '[capabilities.speech.inputs.v.fields.x]\ntype = "string"\n',
+        "capabilities.speech.inputs.v.default",
+        "type",
+        id="object-default-type",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.outer]\ntype = "array"\n'
+        + '[capabilities.speech.inputs.outer.items.inner]\ntype = "array"\n'
+        + '[capabilities.speech.inputs.outer.items.inner.items.x]\ntype = "string"\n',
+        "capabilities.speech.inputs.outer.items.inner.type",
+        "value",
+        id="nested-object-array-in-array-rejected",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.outer]\ntype = "array"\n'
+        + '[capabilities.speech.inputs.outer.items.inner]\ntype = "object"\n'
+        + '[capabilities.speech.inputs.outer.items.inner.fields.x]\ntype = "string"\n',
+        "capabilities.speech.inputs.outer.items.inner.type",
+        "value",
+        id="nested-object-in-array-rejected",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.outer]\ntype = "object"\n'
+        + '[capabilities.speech.inputs.outer.fields.inner]\ntype = "array"\n'
+        + '[capabilities.speech.inputs.outer.fields.inner.items.x]\ntype = "string"\n',
+        "capabilities.speech.inputs.outer.fields.inner.type",
+        "value",
+        id="nested-object-array-in-object-rejected",
+    ),
+    pytest.param(
+        BASE
+        + CAPABILITY
+        + '\n[capabilities.speech.inputs.outer]\ntype = "object"\n'
+        + '[capabilities.speech.inputs.outer.fields.inner]\ntype = "object"\n'
+        + '[capabilities.speech.inputs.outer.fields.inner.fields.x]\ntype = "string"\n',
+        "capabilities.speech.inputs.outer.fields.inner.type",
+        "value",
+        id="nested-object-in-object-rejected",
+    ),
+]
+
+
+@pytest.mark.parametrize(("manifest", "key", "problem"), SCHEMA_CASES)
+def test_schema_extension_problems(manifest: str, key: str, problem: str, tmp_path: Path) -> None:
+    assert ("packages/pkg/package.toml", key, problem) in _problems(manifest, tmp_path)
+
+
+COORD_LEN = 2
+WINDOW_LEN = 4
+
+
+def test_scalar_item_arrays_and_object_fields_parse(tmp_path: Path) -> None:
+    _write_index(tmp_path, "pkg")
+    manifest = (
+        BASE
+        + CAPABILITY
+        + CAPABILITY_PREVIEW
+        + """
+[capabilities.speech.inputs.origin]
+type = "array"
+min_items = 2
+max_items = 2
+default = [10, 20]
+items = { type = "number", min = 0 }
+
+[capabilities.speech.inputs.layers]
+type = "array"
+items = { type = "string", pattern = "^[A-Z-]+$" }
+
+[capabilities.speech.inputs.modes]
+type = "array"
+items = { type = "enum", values = ["fast", "slow"] }
+
+[capabilities.speech.inputs.files]
+type = "array"
+items = { type = "path" }
+
+[capabilities.speech.inputs.entities]
+type = "array"
+[capabilities.speech.inputs.entities.items.type]
+type = "string"
+required = true
+[capabilities.speech.inputs.entities.items.layers]
+type = "array"
+items = { type = "string" }
+
+[capabilities.speech.inputs.bounds]
+type = "object"
+required = true
+[capabilities.speech.inputs.bounds.fields.window]
+type = "array"
+min_items = 4
+max_items = 4
+items = { type = "number" }
+"""
+    )
+    _write_package(manifest, tmp_path)
+    (capability,) = load_registry(tmp_path).package("pkg").capabilities
+    by_name = {field.name: field for field in capability.inputs}
+    assert by_name["origin"].min_items == COORD_LEN
+    assert by_name["origin"].max_items == COORD_LEN
+    assert by_name["origin"].item is not None
+    assert by_name["origin"].item.type == "number"
+    assert by_name["origin"].item.min == 0.0
+    assert by_name["layers"].item is not None
+    assert by_name["layers"].item.pattern == "^[A-Z-]+$"
+    assert by_name["modes"].item is not None
+    assert by_name["modes"].item.values == ("fast", "slow")
+    assert by_name["files"].item is not None
+    assert by_name["files"].item.type == "path"
+    entities = {sub.name: sub for sub in by_name["entities"].items}
+    assert entities["type"].type == "string"
+    assert entities["layers"].item is not None
+    assert entities["layers"].item.type == "string"
+    bounds = {sub.name: sub for sub in by_name["bounds"].fields}
+    assert bounds["window"].max_items == WINDOW_LEN
+    assert bounds["window"].item is not None
+    assert bounds["window"].item.type == "number"

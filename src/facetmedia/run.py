@@ -431,12 +431,17 @@ def _input_paths(capability: Capability, values: Mapping[str, Any]) -> tuple[Pat
 
 
 def _field_paths(fields: tuple[Field, ...], values: Mapping[str, Any]) -> tuple[Path, ...]:
-    """The ``path`` values among ``values``, recursing into array items."""
+    """The ``path`` values among ``values``, recursing into array items and object fields."""
     found: list[Path] = []
     for field in fields:
         value = values.get(field.name)
         if field.type == "path" and isinstance(value, str):
             found.append(Path(value))
+        elif field.type == "object" and isinstance(value, dict):
+            found.extend(_field_paths(field.fields, value))
+        elif field.type == "array" and isinstance(value, list) and field.item is not None:
+            if field.item.type == "path":
+                found.extend(Path(el) for el in value if isinstance(el, str))
         elif field.type == "array" and isinstance(value, list):
             for item in value:
                 if isinstance(item, dict):

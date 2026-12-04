@@ -391,3 +391,193 @@ def test_validate_enum_refusal_lists_the_values() -> None:
         {"field": "metre", "problem": "enum", "rule": "must be one of: 3/4, 4/4"}
     ]
     assert exc.value.hint == "metre: must be one of: 3/4, 4/4"
+
+
+ORIGIN_LEN = 2
+WINDOW_LEN = 4
+MIN_Y = 0
+MAX_X = 10
+
+
+def test_validate_scalar_item_arrays_origin_window_and_nested_layers() -> None:
+    cap = _capability(
+        Field(
+            name="origin",
+            type="array",
+            min_items=ORIGIN_LEN,
+            max_items=ORIGIN_LEN,
+            item=Field(name="", type="number"),
+        ),
+        Field(
+            name="window",
+            type="array",
+            min_items=WINDOW_LEN,
+            max_items=WINDOW_LEN,
+            item=Field(name="", type="integer"),
+        ),
+        Field(
+            name="entities",
+            type="array",
+            items=(
+                Field(name="type", type="string", required=True),
+                Field(
+                    name="layers",
+                    type="array",
+                    required=True,
+                    min_items=1,
+                    item=Field(name="", type="string"),
+                ),
+            ),
+        ),
+    )
+    piece = {
+        "origin": [MAX_X, 20],
+        "window": [0, 0, MAX_X, MAX_X],
+        "entities": [{"type": "wall", "layers": ["A-MUROS"]}],
+    }
+    assert validate(cap, piece, Path.cwd()) == piece
+
+
+def test_validate_array_max_items_for_scalar_and_object_arrays() -> None:
+    cap = _capability(
+        Field(
+            name="window",
+            type="array",
+            max_items=WINDOW_LEN,
+            item=Field(name="", type="number"),
+        ),
+        Field(
+            name="items",
+            type="array",
+            max_items=1,
+            items=(Field(name="name", type="string", required=True),),
+        ),
+    )
+    with pytest.raises(FacetError) as exc:
+        validate(
+            cap,
+            {"window": [0, 0, 1, 1, 2], "items": [{"name": "a"}, {"name": "b"}]},
+            Path.cwd(),
+        )
+    assert exc.value.details["errors"] == [
+        {"field": "window", "problem": "max_items"},
+        {"field": "items", "problem": "max_items"},
+    ]
+
+
+def test_validate_scalar_item_element_bounds_and_nested_layer_error() -> None:
+    cap = _capability(
+        Field(
+            name="origin",
+            type="array",
+            item=Field(name="", type="number", min=MIN_Y, max=MAX_X),
+        ),
+        Field(
+            name="entities",
+            type="array",
+            items=(
+                Field(
+                    name="layers",
+                    type="array",
+                    item=Field(name="", type="string", pattern=r"^[A-Z-]+$"),
+                ),
+            ),
+        ),
+    )
+    with pytest.raises(FacetError) as exc:
+        validate(
+            cap,
+            {"origin": [-1, "bad", 11], "entities": [{"layers": ["A-MUROS", "bad"]}]},
+            Path.cwd(),
+        )
+    errors = {(err["field"], err["problem"]) for err in exc.value.details["errors"]}
+    assert errors == {
+        ("origin[0]", "min"),
+        ("origin[1]", "type"),
+        ("origin[2]", "max"),
+        ("entities[0].layers[1]", "pattern"),
+    }
+
+
+def test_validate_object_field_valid_and_errors() -> None:
+    cap = _capability(
+        Field(
+            name="origin",
+            type="object",
+            required=True,
+            fields=(
+                Field(name="lat", type="number", required=True),
+                Field(name="lon", type="number", default=0.0),
+                Field(
+                    name="tags",
+                    type="array",
+                    item=Field(name="", type="string"),
+                ),
+            ),
+        )
+    )
+    assert validate(cap, {"origin": {"lat": 1.5, "tags": ["a"]}}, Path.cwd()) == {
+        "origin": {"lat": 1.5, "lon": 0.0, "tags": ["a"]}
+    }
+    with pytest.raises(FacetError) as wrong_type:
+        validate(cap, {"origin": "not-a-dict"}, Path.cwd())
+    assert wrong_type.value.details["errors"] == [{"field": "origin", "problem": "type"}]
+    with pytest.raises(FacetError) as sub_errors:
+        validate(cap, {"origin": {"lon": "bad", "extra": 1}}, Path.cwd())
+    assert {(err["field"], err["problem"]) for err in sub_errors.value.details["errors"]} == {
+        ("origin.extra", "unknown"),
+        ("origin.lat", "required"),
+        ("origin.lon", "type"),
+    }
+
+
+def test_to_json_schema_scalar_array_max_items_and_object() -> None:
+    cap = _capability(
+        Field(
+            name="origin",
+            type="array",
+            min_items=ORIGIN_LEN,
+            max_items=ORIGIN_LEN,
+            item=Field(name="", type="number", min=0),
+        ),
+        Field(
+            name="entities",
+            type="array",
+            min_items=1,
+            max_items=WINDOW_LEN,
+            items=(Field(name="name", type="string", required=True),),
+        ),
+        Field(
+            name="geo",
+            type="object",
+            required=True,
+            fields=(
+                Field(name="lat", type="number", required=True),
+                Field(name="lon", type="number"),
+            ),
+        ),
+    )
+    props = to_json_schema(cap)["properties"]
+    assert props["origin"] == {
+        "type": "array",
+        "items": {"type": "number", "minimum": 0},
+        "minItems": ORIGIN_LEN,
+        "maxItems": ORIGIN_LEN,
+    }
+    assert props["entities"] == {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+            "additionalProperties": False,
+        },
+        "minItems": 1,
+        "maxItems": WINDOW_LEN,
+    }
+    assert props["geo"] == {
+        "type": "object",
+        "properties": {"lat": {"type": "number"}, "lon": {"type": "number"}},
+        "required": ["lat"],
+        "additionalProperties": False,
+    }
