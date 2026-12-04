@@ -610,7 +610,18 @@ def _announce_describe(data: dict[str, object]) -> None:
             f"({package.get('tool_name')}, {package.get('provider')})"
         )
     print(f"inputs: {_describe_inputs(data)}")
+    tool = data.get("preview_tool")
+    if isinstance(tool, dict):
+        print(f"tool: {tool.get('label')} ({_tool_accepts(tool)})")
     print(f"installed: {'yes' if data.get('installed') is True else 'no'}")
+
+
+def _tool_accepts(tool: dict[str, object]) -> str:
+    """The tool's accepted kinds and suffixes as one comma-separated line."""
+    accepts = tool.get("accepts")
+    if not isinstance(accepts, list):
+        return ""
+    return ", ".join(str(item) for item in accepts)
 
 
 def _describe_inputs(data: dict[str, object]) -> str:

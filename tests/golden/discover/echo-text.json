@@ -48,6 +48,13 @@
   "preview": {
     "viewer": "generic"
   },
+  "preview_tool": {
+    "accepts": [
+      "text",
+      ".txt"
+    ],
+    "label": "Echo"
+  },
   "requirements": {
     "disk_gb": 0.01,
     "exclusive": false,

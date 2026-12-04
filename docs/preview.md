@@ -190,6 +190,7 @@ writes nothing but the preview a card builds on `/open/<n>`:
 | `/gallery.sig` | the current `signature` as `text/plain; charset=utf-8`, recomputed from the folder on every request |
 | `/thumb/<n>` | the asset itself for an image, otherwise the first image of its fresh preview, otherwise 404 |
 | `/open/<n>` | makes the card the current asset and answers 302 to `/viewer/index.html?asset=<name>`, a `document` included, building the preview first when it is `stale` or `missing` and its package is installed; a failed build answers 500 with a plain-text body naming the asset and the runner's error, and leaves the card; otherwise 404 |
+| `POST /tool/<n>/<package>` | starts the named package's `serve` verb for the card's asset and answers `{"url"}` (see below); anything else 404 |
 | `/viewer/…` | the current asset's viewer, as for one asset |
 | `/asset/<name>` | the current asset's own files, as for one asset |
 
@@ -197,9 +198,38 @@ A failure while serving — any route, any cause — answers 500 with a short
 plain-text body and is logged to the run log; nothing is printed to the
 terminal.
 
+### Gallery tools
+
+`/gallery.json` carries, beside the cards, a `tool_token`: the gallery's
+own token for starting tools. Each card's `tools` lists every installed
+package whose `preview_tool.accepts` matches the card — its kind or its
+file suffix — as `{"package", "label"}`; a card with no match has an
+empty list.
+
+`POST /tool/<n>/<package>` starts that package's `serve` verb for the
+card's asset on a free port, with `inputs` holding `asset` (the absolute
+path of the asset's main file), `port` and a random `token` for the
+session. Only the gallery's own page may call it: the request must carry
+`X-Facet-Token` with the `tool_token`, its `Origin`, when present, must
+be this server's origin, and its `Host` must be `127.0.0.1:<port>` —
+anything else gets 403. A valid request polls the tool's
+`GET http://127.0.0.1:<port>/health` for up to 15 seconds and answers
+`{"url": "http://127.0.0.1:<port>/?token=<token>"}`; a tool that never
+turns healthy answers 502 with the last lines the tool printed. A
+second request for the same card and package returns the running tool's
+URL instead of starting another one.
+
+The tool is the package's own server: facet does not proxy it, does
+not read what it writes and does not set CORS headers; the package
+checks its token and `Origin` itself. The tools the gallery started
+are stopped — their process groups killed — when the gallery server
+stops.
+
 A card carries the `--json` fields without `preview` — `facet` among them,
 with the same meaning — plus `n` (the index the routes use), `name` and
 `package` (from the record), `thumb` and `open` (a route, or null),
+`tools` (the installed gallery tools opening this card, as
+`{"package", "label"}` entries — an empty list when none matches),
 `updated_at` and `fingerprint`. `updated_at` is the record file's
 modification time, UTC ISO-8601 ending in `Z`; `fingerprint` is a SHA-256 hex
 string over the card's record bytes and asset bytes, each length-framed, so

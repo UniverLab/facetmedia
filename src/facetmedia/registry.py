@@ -59,6 +59,7 @@ logger: Final[logging.Logger] = logging.getLogger("facetmedia")
 #: The runner verb registrations the validator looks for in an entry file.
 DOCTOR_VERB_RE: re.Pattern[str] = re.compile(r"""@runner\.verb\(\s*['"]doctor['"]\s*\)""")
 PROBE_VERB_RE: re.Pattern[str] = re.compile(r"""@runner\.verb\(\s*['"]probe['"]\s*\)""")
+SERVE_VERB_RE: re.Pattern[str] = re.compile(r"""@runner\.verb\(\s*['"]serve['"]\s*\)""")
 RUNNER_VERB_KEY: str = "runner.verb"
 
 
@@ -153,6 +154,10 @@ def _package_file_problems(root: Path, registry: Registry | None) -> list[Proble
                 tuple(cap.id for cap in package.capabilities),
             )
         )
+        if entry_file.is_file() and any(
+            capability.preview_tool is not None for capability in package.capabilities
+        ):
+            problems.extend(_serve_problems(f"{base}/{package.entry}", entry_file))
         for capability in package.capabilities:
             if capability.viewer in viewers:
                 continue
@@ -179,6 +184,21 @@ def _verb_problems(file: str, entry_file: Path) -> list[Problem]:
     if PROBE_VERB_RE.search(text):
         found.append(Problem(file, RUNNER_VERB_KEY, "rename probe to doctor"))
     return found
+
+
+def _serve_problems(file: str, entry_file: Path) -> list[Problem]:
+    """The missing ``serve`` registration of a package declaring a tool.
+
+    Every engine answers the same way: a capability with ``preview_tool``
+    needs its runner to register ``serve``, checked like ``has_auth_verb``.
+    """
+    try:
+        text = entry_file.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    if SERVE_VERB_RE.search(text) is not None:
+        return []
+    return [Problem(file, RUNNER_VERB_KEY, "missing serve verb")]
 
 
 def override_dir() -> Path | None:

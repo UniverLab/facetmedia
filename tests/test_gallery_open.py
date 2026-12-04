@@ -209,6 +209,45 @@ def test_uninstalled_cards_stay_shut(bare_home: Path, gallery: Path) -> None:
         assert _opens(port) == [None, None, None, None, "/open/4"]
 
 
+def test_cards_carry_the_installed_echo_tool(facet_home: Path, gallery: Path) -> None:
+    """Text cards offer the echo tool; image and document cards offer none."""
+    assert facet_home.is_dir()
+    with _running(_site(gallery)) as port:
+        status, _headers, body = _get(port, "/gallery.json")
+        assert status == HTTP_OK
+        data = json.loads(body)
+        assert isinstance(data["tool_token"], str) and data["tool_token"]
+        cards = data["assets"]
+        assert [card["asset"] for card in cards] == [
+            "a/one.png",
+            "b/two.png",
+            "c/doc.pdf",
+            "d/nopkg.txt",
+            "e/fresh.txt",
+        ]
+        assert [card["tools"] for card in cards] == [
+            [],
+            [],
+            [],
+            [{"label": "Echo", "package": "echo"}],
+            [{"label": "Echo", "package": "echo"}],
+        ]
+
+
+def test_cards_carry_no_tools_without_the_package(bare_home: Path, gallery: Path) -> None:
+    """Without the package installed every card's tool list is empty."""
+    assert bare_home is not None
+    with _running(_site(gallery)) as port:
+        assert [_card_tools(card) for card in _cards(port)] == [[], [], [], [], []]
+
+
+def _card_tools(card: dict[str, Any]) -> list[dict[str, str]]:
+    """The card's ``tools`` as label/package entries."""
+    tools = card["tools"]
+    assert isinstance(tools, list)
+    return tools
+
+
 def test_open_builds_then_redirects(
     facet_home: Path, gallery: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -319,6 +319,46 @@ def test_validate_rejects_a_runner_without_a_doctor_verb(tmp_path: Path) -> None
     assert main(["registry", "validate", str(tmp_path)]) == EXIT_INVALID
 
 
+SERVE_STUB = (
+    DOCTOR_STUB
+    + """
+@runner.verb("serve")
+def serve(req: Request) -> dict[str, Any]:
+    return {}
+"""
+)
+
+
+def _manifest_with_tool() -> str:
+    """One text capability declaring a gallery tool."""
+    return _manifest_with_capability("text", preview=True) + (
+        '\n[capabilities.test.preview_tool]\nlabel = "Mark"\naccepts = ["text", ".txt"]\n'
+    )
+
+
+def _complete_tool_package(tmp_path: Path, runner_text: str) -> None:
+    """A complete tool-declaring package with ``runner_text`` as its runner."""
+    pkg_dir = _write_package(tmp_path, _manifest_with_tool())
+    (pkg_dir / "pyproject.toml").write_text(
+        '[project]\nname = "test"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    (pkg_dir / "uv.lock").write_text("", encoding="utf-8")
+    (pkg_dir / "runner.py").write_text(runner_text, encoding="utf-8")
+    _inline_viewer(tmp_path, "generic")
+
+
+def test_validate_rejects_a_tool_without_a_serve_verb(tmp_path: Path) -> None:
+    _complete_tool_package(tmp_path, DOCTOR_STUB)
+    found = _problems(tmp_path)
+    assert ("packages/missing/runner.py", "runner.verb", "missing serve verb") in found
+    assert main(["registry", "validate", str(tmp_path)]) == EXIT_INVALID
+
+
+def test_validate_accepts_a_tool_with_a_serve_verb(tmp_path: Path) -> None:
+    _complete_tool_package(tmp_path, SERVE_STUB)
+    assert _problems(tmp_path) == set()
+
+
 def _package_with_uses(
     tmp_path: Path,
     uses: str,

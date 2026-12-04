@@ -59,6 +59,7 @@ from facetmedia.preview_server import (
     make_server,
     serve,
 )
+from facetmedia.preview_tool import card_tools
 from facetmedia.registry import Capability
 
 __all__ = [
@@ -128,15 +129,22 @@ def _folder_mode(args: argparse.Namespace, folder: Path) -> tuple[dict[str, obje
     if bool(getattr(args, "json", False)):
         return {"folder": name, "assets": [entry_data(entry) for entry in entries]}, 0
     openable = installed_packages(entry.package for entry in entries)
+    tools = card_tools(entries)
     gallery_root = registry.registry_dir() / "viewers" / "gallery"
     if not (gallery_root / "index.html").is_file():
         print(text_table(entries, name))
-        return gallery_data(entries, name, openable=openable), 0
+        return gallery_data(entries, name, openable=openable, tools=tools), 0
     if not _is_tty():
-        print(json.dumps(gallery_data(entries, name, openable=openable), indent=2, sort_keys=True))
-        return gallery_data(entries, name, openable=openable), 0
+        print(
+            json.dumps(
+                gallery_data(entries, name, openable=openable, tools=tools),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return gallery_data(entries, name, openable=openable, tools=tools), 0
     _serve_gallery(args, entries, gallery_root, name, folder, kinds)
-    return gallery_data(entries, name, openable=openable), 0
+    return gallery_data(entries, name, openable=openable, tools=tools), 0
 
 
 def _kind_filter(kind: object) -> frozenset[str] | None:

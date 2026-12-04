@@ -18,8 +18,11 @@ adds `i18n` (localized summaries keyed by language tag, `{}` when none),
 `piece_example` (the capability's first bundled example piece as TOML
 text, or a synthetic minimal piece when it ships none), `example_path`
 (that example's path relative to the package directory, `null` when the
-text is synthetic) and `secrets` (one `{name, description, required, set}`
-row per credential the package declares — never a value), and `facet list
+text is synthetic), `secrets` (one `{name, description, required, set}`
+row per credential the package declares — never a value) and
+`preview_tool` (the capability's gallery tool as `{label, accepts}` —
+`accepts` lists the asset kinds or file suffixes such as `.txt` it opens —
+or `null` when it declares none), and `facet list
 --available` adds a `facets` map with each facet's `label` and `i18n` when
 `index.toml` declares them. Both are additive, so no consumer written
 against this version needs to change.

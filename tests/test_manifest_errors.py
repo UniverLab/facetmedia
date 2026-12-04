@@ -393,6 +393,88 @@ MODEL_CAPABILITY = CAPABILITY + 'models = ["m1"]\n'
 MODEL_INPUT = '\n[capabilities.speech.inputs.model]\ntype = "enum"\nvalues = ["m1"]\n'
 CAPABILITY_PREVIEW = '\n[capabilities.speech.preview]\nviewer = "generic"\n'
 
+TOOL_TABLE = '\n[capabilities.speech.preview_tool]\nlabel = "Mark"\naccepts = ["audio", ".wav"]\n'
+
+TOOL_CASES = [
+    pytest.param(
+        BASE + CAPABILITY + CAPABILITY_PREVIEW + "\n[capabilities.speech.preview_tool]\n"
+        'accepts = ["audio"]\n',
+        "capabilities.speech.preview_tool.label",
+        "value",
+        id="tool-missing-label",
+    ),
+    pytest.param(
+        BASE + CAPABILITY + CAPABILITY_PREVIEW + "\n[capabilities.speech.preview_tool]\n"
+        'label = "Mark"\n',
+        "capabilities.speech.preview_tool.accepts",
+        "value",
+        id="tool-missing-accepts",
+    ),
+    pytest.param(
+        BASE + CAPABILITY + CAPABILITY_PREVIEW + "\n[capabilities.speech.preview_tool]\n"
+        'label = ""\naccepts = ["audio"]\n',
+        "capabilities.speech.preview_tool.label",
+        "value",
+        id="tool-empty-label",
+    ),
+    pytest.param(
+        BASE + CAPABILITY + CAPABILITY_PREVIEW + "\n[capabilities.speech.preview_tool]\n"
+        f'label = "{"x" * 25}"\naccepts = ["audio"]\n',
+        "capabilities.speech.preview_tool.label",
+        "value",
+        id="tool-long-label",
+    ),
+    pytest.param(
+        BASE + CAPABILITY + CAPABILITY_PREVIEW + "\n[capabilities.speech.preview_tool]\n"
+        'label = "Mark"\naccepts = []\n',
+        "capabilities.speech.preview_tool.accepts",
+        "value",
+        id="tool-empty-accepts",
+    ),
+    pytest.param(
+        BASE + CAPABILITY + CAPABILITY_PREVIEW + "\n[capabilities.speech.preview_tool]\n"
+        'label = "Mark"\naccepts = ["banana"]\n',
+        "capabilities.speech.preview_tool.accepts",
+        "value",
+        id="tool-unknown-accepts",
+    ),
+    pytest.param(
+        BASE + CAPABILITY + CAPABILITY_PREVIEW + "\n[capabilities.speech.preview_tool]\n"
+        'label = "Mark"\naccepts = "audio"\n',
+        "capabilities.speech.preview_tool.accepts",
+        "value",
+        id="tool-accepts-not-a-list",
+    ),
+    pytest.param(
+        BASE + CAPABILITY + CAPABILITY_PREVIEW + TOOL_TABLE + "extra = 1\n",
+        "capabilities.speech.preview_tool.extra",
+        "unknown",
+        id="tool-unknown-key",
+    ),
+]
+
+
+@pytest.mark.parametrize(("manifest", "key", "problem"), TOOL_CASES)
+def test_capability_tool_problems(manifest: str, key: str, problem: str, tmp_path: Path) -> None:
+    assert ("packages/pkg/package.toml", key, problem) in _problems(manifest, tmp_path)
+
+
+def test_capability_tool_parses(tmp_path: Path) -> None:
+    _write_index(tmp_path, "pkg")
+    _write_package(BASE + CAPABILITY + CAPABILITY_PREVIEW + TOOL_TABLE, tmp_path)
+    (capability,) = load_registry(tmp_path).package("pkg").capabilities
+    assert capability.preview_tool is not None
+    assert capability.preview_tool.label == "Mark"
+    assert capability.preview_tool.accepts == ("audio", ".wav")
+
+
+def test_capability_tool_undeclared_is_none(tmp_path: Path) -> None:
+    _write_index(tmp_path, "pkg")
+    _write_package(BASE + CAPABILITY + CAPABILITY_PREVIEW, tmp_path)
+    (capability,) = load_registry(tmp_path).package("pkg").capabilities
+    assert capability.preview_tool is None
+
+
 WIDTH_MULTIPLE = 64
 ITEM_MULTIPLE = 32
 

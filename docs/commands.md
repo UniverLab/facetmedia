@@ -407,6 +407,9 @@ inputs: clip (array, required), language (string, default es), speed (number, de
 installed: no
 ```
 
+`preview` names the capability's viewer and `preview_tool` its gallery
+tool (`{"label", "accepts"}`, or `null` when it declares none).
+
 `piece_example` in the `--json` data is the capability's first bundled
 example piece — the text `facet example <capability>` copies, with its
 top-level `capability` key removed — so it validates as it stands. A
@@ -1077,6 +1080,18 @@ newest first — see [preview.md](preview.md). Starting the gallery starts no
 runner and each asset is `fresh`, `stale` or `missing`. Opening a `stale` or
 `missing` card whose package is still installed builds its preview through
 the runner's `preview` verb; a failed build answers 500 and leaves the card.
+
+A gallery card may offer tool buttons from installed packages: each card's
+`tools` lists the `{"package", "label"}` entries whose
+`preview_tool.accepts` matches it, and `/gallery.json` also carries the
+`tool_token`. `POST /tool/<n>/<package>` starts that package's long-running
+`serve` verb for the card's asset — `inputs` of `asset`, `port` and `token` —
+and answers `{"url"}` once the tool's `/health` turns healthy (up to 15 s),
+or 502 with the tool's last lines. The request needs the gallery's own
+`X-Facet-Token`, this server's `Origin` when present, and
+`127.0.0.1:<port>` as `Host`; anything else gets 403. Stopping the gallery
+stops the tools it started. `facet preview --json` and the one-asset
+server are unchanged.
 
 Flags: `--no-open` (print the viewer URL only), `--port PORT`,
 `--idle-timeout SECONDS` (stop the server after idle; default 600),

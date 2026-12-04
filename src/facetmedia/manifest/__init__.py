@@ -24,6 +24,7 @@ from facetmedia.manifest.host import read_host_app
 from facetmedia.manifest.i18n import SUMMARY_LIMIT, read_facets, read_i18n
 from facetmedia.manifest.model import read_models
 from facetmedia.manifest.node import read_node
+from facetmedia.manifest.preview_tool import read_preview_tool
 from facetmedia.manifest.secret import read_secrets
 from facetmedia.manifest.server import read_server, read_source
 from facetmedia.registry_types import (
@@ -187,6 +188,7 @@ _CAPABILITY_KEYS: Final[frozenset[str]] = frozenset(
         "inputs",
         "verify",
         "preview",
+        "preview_tool",
         "models",
         "verify_uses_server",
         "outward",
@@ -701,6 +703,7 @@ class RegistryLoader:
         i18n = read_i18n(
             self, item.get("i18n"), file, f"{prefix}i18n.", key="summary", limit=SUMMARY_LIMIT
         )
+        preview_tool = read_preview_tool(self, item.get("preview_tool"), file, prefix)
         if models is not None and any(field.name == "model" for field in inputs):
             self.add(
                 file,
@@ -721,6 +724,7 @@ class RegistryLoader:
             verify_uses_server=verify_uses_server,
             outward=outward,
             i18n=i18n,
+            preview_tool=preview_tool,
         )
 
     def verify(self, raw: object, file: str, prefix: str) -> Mapping[str, float]:

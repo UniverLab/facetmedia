@@ -10,6 +10,7 @@ throwaway word into the temp directory.
 from __future__ import annotations
 
 import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
 from facet_lib import textnorm
@@ -79,6 +80,31 @@ def preview(req: Request) -> dict[str, Any]:
         )
         entries.append({"file": path.name, "preview": name, "images": []})
     return {"assets": entries}
+
+
+@runner.verb("serve")
+def serve(req: Request) -> dict[str, Any]:
+    port = int(req.inputs["port"])
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/health":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+            else:
+                self.send_response(404)
+                self.send_header("Content-Length", "9")
+                self.end_headers()
+                self.wfile.write(b"not found")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    return {}
 
 
 @runner.verb("doctor")

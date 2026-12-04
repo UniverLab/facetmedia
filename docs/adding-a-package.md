@@ -1090,6 +1090,44 @@ Every capability declares its `[capabilities.<c>.preview]` table —
 `validate` rejects a capability without one, for every kind: no kind
 ships without an agent preview. Omitting `viewer` keeps `generic`.
 
+A capability may offer one gallery tool — a button the folder gallery
+shows on the cards it opens — with an optional
+`[capabilities.<c>.preview_tool]` table:
+
+```toml
+[capabilities.strip.preview_tool]
+label = "Mark up"              # 1 to 24 characters, shown on the button
+accepts = ["text", ".txt"]    # asset kinds or file suffixes with a leading dot
+```
+
+`label` and `accepts` are both required when the table is present.
+`accepts` is a non-empty list where each entry is either an asset kind
+(`audio`, `video`, `image`, `cad`, `presentation`, `text`, `document`,
+`post`) or a file suffix written with a leading dot (for example
+`".png"`). `facet registry validate` rejects a table without `label`
+or `accepts`, a bad value, and the table on a package whose runner
+does not register the `serve` verb:
+
+```python
+@runner.verb("serve")
+def serve(req: Request) -> dict:
+    asset = req.inputs["asset"]    # absolute path of the asset's main file
+    port = int(req.inputs["port"])  # the loopback port facet picked
+    token = req.inputs["token"]    # the random token for this session
+    ...bind 127.0.0.1:<port>, serve until done...
+    return {}
+```
+
+The `serve` verb is long-running: facet starts it with the runner
+protocol's usual machinery — the package's own environment and its
+secrets handoff — with `inputs` holding `asset`, `port` and `token`
+and `out_dir` a temporary directory. The runner binds
+`127.0.0.1:<port>` and serves until the person is done or its own idle
+limit; the result file is written when it exits. The tool is the
+package's own server: facet never proxies it, reads what it writes,
+or sets CORS headers — the package checks its token and `Origin`
+itself.
+
 A capability may declare exactly which manifest models it uses:
 
 ```toml

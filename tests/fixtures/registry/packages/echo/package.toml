@@ -46,3 +46,7 @@ max = 10
 
 [capabilities.text.preview]
 viewer = "generic"
+
+[capabilities.text.preview_tool]
+label = "Echo"
+accepts = ["text", ".txt"]

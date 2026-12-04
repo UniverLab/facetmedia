@@ -16,8 +16,11 @@ one machine.
 
 from __future__ import annotations
 
+import contextlib
+import hmac
 import json
 import logging
+import secrets
 import threading
 import time
 from collections.abc import Callable
@@ -40,7 +43,16 @@ from facetmedia.preview_folder import (
     gallery_signature,
     refreshed,
 )
+from facetmedia.preview_tool import (
+    RunningTool,
+    ToolStartError,
+    card_tools,
+    installed_tool_packages,
+    launch,
+    matches,
+)
 from facetmedia.registry import Package
+from facetmedia.registry_types import Capability
 
 __all__ = [
     "POLL_S",
@@ -137,11 +149,24 @@ class GalleryServer(ThreadingHTTPServer):
         self.last_activity = time.monotonic()
         self.build_lock = threading.Lock()
         self.run_id = f"gallery-{time.monotonic_ns()}"
+        self.tool_token = secrets.token_hex(16)
+        self.tools: dict[tuple[str, str], RunningTool] = {}
+        self.tools_lock = threading.Lock()
         super().__init__(address, _GalleryHandler)
 
     def handle_error(self, request: object, client_address: object) -> None:
         """Log a request failure to the run log; never print to stderr."""
         logger.exception("serving %s for %s failed", request, client_address)
+
+    def server_close(self) -> None:
+        """Close the socket and stop every tool this gallery started."""
+        with self.tools_lock:
+            started = list(self.tools.values())
+            self.tools.clear()
+        for tool in started:
+            with contextlib.suppress(Exception):
+                tool.stop()
+        super().server_close()
 
 
 def make_server(port: int | None, site: Site) -> PreviewServer:
@@ -242,6 +267,9 @@ class _GalleryHandler(_FileHandler):
     def do_GET(self) -> None:
         self._guard("GET " + self.path, self._serve_route)
 
+    def do_POST(self) -> None:
+        self._guard("POST " + self.path, self._serve_tool_route)
+
     def _serve_route(self) -> None:
         server = cast("GalleryServer", self.server)
         server.last_activity = time.monotonic()
@@ -308,11 +336,20 @@ class _GalleryHandler(_FileHandler):
         """The ``/gallery.json`` document, with open routes for installed cards.
 
         Recollected from the folder on every request, so new, changed and
-        removed cards show up without reopening the gallery.
+        removed cards show up without reopening the gallery. Every card
+        carries its installed tools, and the document carries the token a
+        tool start must present back.
         """
         entries = self._refresh(server)
         openable = installed_packages(entry.package for entry in entries)
-        return gallery_data(entries, server.site.folder_name, openable=openable)
+        data = gallery_data(
+            entries,
+            server.site.folder_name,
+            openable=openable,
+            tools=card_tools(entries),
+        )
+        data["tool_token"] = server.tool_token
+        return data
 
     def _sig(self, server: GalleryServer) -> bool:
         """The ``/gallery.sig`` signature as plain text.
@@ -330,6 +367,115 @@ class _GalleryHandler(_FileHandler):
         entries = gallery_order(collect(server.site.folder, server.site.kinds))
         server.site = replace(server.site, assets=entries)
         return entries
+
+    def _serve_tool_route(self) -> None:
+        """Answer one ``POST /tool/<n>/<package>``: start the card's tool."""
+        server = cast("GalleryServer", self.server)
+        server.last_activity = time.monotonic()
+        self._discard_body()
+        decoded = unquote(urlsplit(self.path).path)
+        if ".." in decoded.split("/"):
+            self._not_found()
+            return
+        if not self._serve_tool_start(server, decoded):
+            self._not_found()
+
+    def _serve_tool_start(self, server: GalleryServer, decoded: str) -> bool:
+        """Start the card tool ``decoded`` names, or ``False`` for no route."""
+        target = _tool_target(decoded)
+        if target is None:
+            return False
+        number, package_name = target
+        entries = self._refresh(server)
+        entry = _entry_at(entries, number)
+        if entry is None:
+            return False
+        if not self._tool_allowed(server):
+            self._reply(403, b"forbidden", "text/plain; charset=utf-8")
+            return True
+        return self._start_named_tool(server, entry, package_name)
+
+    def _start_named_tool(
+        self, server: GalleryServer, entry: FolderAsset, package_name: str
+    ) -> bool:
+        """Launch the card's tool, reusing the running one; ``False`` for none."""
+        found = _tool_capability(entry, package_name)
+        if found is None:
+            return False
+        package, capability = found
+        key = (str(entry.path.resolve()), package.name)
+        url = self._live_tool_url(server, key)
+        if url is None:
+            try:
+                tool = launch(server.run_id, package, capability, entry.path)
+            except ToolStartError as exc:
+                self._reply(502, exc.output.encode("utf-8"), "text/plain; charset=utf-8")
+                return True
+            url = self._store_tool(server, key, tool)
+        self._json({"url": url})
+        return True
+
+    def _tool_allowed(self, server: GalleryServer) -> bool:
+        """Whether this tool start carries the gallery's own credentials.
+
+        The ``X-Facet-Token`` must equal the token ``/gallery.json``
+        returned; an ``Origin`` header, when present, must be this server's
+        origin; and ``Host`` must name this server. Anything else is 403.
+        """
+        port = server.server_address[1]
+        try:
+            token_ok = hmac.compare_digest(
+                self.headers.get("X-Facet-Token") or "", server.tool_token
+            )
+        except TypeError:
+            return False
+        if not token_ok:
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None and origin != f"http://127.0.0.1:{port}":
+            return False
+        return self.headers.get("Host") == f"127.0.0.1:{port}"
+
+    def _live_tool_url(self, server: GalleryServer, key: tuple[str, str]) -> str | None:
+        """The running tool's URL for ``key``, or ``None`` when none runs."""
+        with server.tools_lock:
+            running = server.tools.get(key)
+        if running is not None and running.process.poll() is None:
+            return running.url
+        return None
+
+    def _store_tool(self, server: GalleryServer, key: tuple[str, str], tool: RunningTool) -> str:
+        """Remember a started tool, reusing a live one that won a race."""
+        with server.tools_lock:
+            running = server.tools.get(key)
+            if running is not None and running.process.poll() is None:
+                winner = running.url
+            else:
+                server.tools[key] = tool
+                winner = tool.url
+        if winner != tool.url:
+            with contextlib.suppress(Exception):
+                tool.stop()
+        return winner
+
+    def _discard_body(self) -> None:
+        """Read and drop the request body, so the connection stays in sync."""
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return
+        if length > 0:
+            self.rfile.read(length)
+
+    def _reply(self, code: int, payload: bytes, content_type: str) -> bool:
+        """Answer with any status: the tool route's 403s and 502s."""
+        self._responded = True
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+        return True
 
     def _build(self, server: GalleryServer, raw: str) -> tuple[FolderAsset | None, bool]:
         """Build one card's preview, serialised with every other build.
@@ -405,6 +551,32 @@ def _split_route(decoded: str) -> tuple[str, str]:
     """``/open/0`` -> ``("open", "0")``; a path without a second slash is no route."""
     head, slash, rest = decoded.removeprefix("/").partition("/")
     return (head, rest) if slash else ("", decoded)
+
+
+def _tool_target(decoded: str) -> tuple[str, str] | None:
+    """The ``(number, package)`` of a ``/tool/<n>/<package>`` path, if it is one."""
+    head, rest = _split_route(decoded)
+    if head != "tool":
+        return None
+    number, slash, package_name = rest.partition("/")
+    if not slash or "/" in package_name or not package_name:
+        return None
+    return number, package_name
+
+
+def _tool_capability(entry: FolderAsset, package_name: str) -> tuple[Package, Capability] | None:
+    """The installed tool ``package_name`` offers this card, if it does.
+
+    At most one capability per package: the first by id whose tool accepts
+    the card's kind or file suffix.
+    """
+    package = installed_tool_packages().get(package_name)
+    if package is None:
+        return None
+    for capability in sorted(package.capabilities, key=lambda cap: cap.id):
+        if capability.preview_tool is not None and matches(capability, entry.kind, entry.path.name):
+            return package, capability
+    return None
 
 
 def _installed_package(entry: FolderAsset) -> Package | None:

@@ -125,12 +125,18 @@ def entry_data(entry: FolderAsset) -> dict[str, object]:
     return data
 
 
-def card(entry: FolderAsset, *, openable: frozenset[str]) -> dict[str, object]:
+def card(
+    entry: FolderAsset,
+    *,
+    openable: frozenset[str],
+    tools: Sequence[Mapping[str, str]] = (),
+) -> dict[str, object]:
     """One gallery card: the ``--json`` fields except ``preview``, plus routes.
 
     A ``fresh`` card always opens. A ``stale`` or ``missing`` card opens when
     its package is installed — opening it builds the preview first — and has
-    ``open: null`` otherwise.
+    ``open: null`` otherwise. ``tools`` are the installed gallery tools
+    opening this card, as ``{"package", "label"}`` entries.
     """
     data = _fields(entry)
     data["n"] = entry.n
@@ -144,23 +150,32 @@ def card(entry: FolderAsset, *, openable: frozenset[str]) -> dict[str, object]:
         if entry.state == FRESH or (entry.package is not None and entry.package in openable)
         else None
     )
+    data["tools"] = [dict(tool) for tool in tools]
     return data
 
 
 def gallery_data(
-    entries: Sequence[FolderAsset], folder_name: str, *, openable: frozenset[str]
+    entries: Sequence[FolderAsset],
+    folder_name: str,
+    *,
+    openable: frozenset[str],
+    tools: Mapping[str, Sequence[Mapping[str, str]]] | None = None,
 ) -> dict[str, object]:
     """The document ``/gallery.json`` serves and the envelope carries.
 
     Cards run newest first by record time, the asset path breaking ties,
     with route indexes renumbered to that order; ``signature`` covers the
     ordered fingerprints, so it changes exactly when a card appears,
-    disappears or changes.
+    disappears or changes. ``tools`` maps an entry's asset path to its
+    gallery tools; a card without a match has an empty list.
     """
     ordered = gallery_order(entries)
+    known = tools or {}
     return {
         "folder": folder_name,
-        "assets": [card(entry, openable=openable) for entry in ordered],
+        "assets": [
+            card(entry, openable=openable, tools=known.get(entry.asset, ())) for entry in ordered
+        ],
         "signature": gallery_signature([entry.fingerprint for entry in ordered]),
     }
 

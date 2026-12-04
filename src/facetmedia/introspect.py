@@ -241,6 +241,7 @@ def describe_data(capability_id: str) -> dict[str, Any]:
         "verify": {"thresholds": dict(sorted(capability.thresholds.items()))},
         "verify_uses_server": capability.verify_uses_server,
         "preview": {"viewer": capability.viewer},
+        "preview_tool": _preview_tool(capability),
         "requirements": _requirements(package),
         "secrets": [
             {
@@ -263,6 +264,14 @@ def describe_data(capability_id: str) -> dict[str, Any]:
         "download_bytes": _download_bytes(package, home, installed),
         "installed": installed,
     }
+
+
+def _preview_tool(capability: Capability) -> dict[str, Any] | None:
+    """The capability's gallery tool, or ``None`` when it declares none."""
+    tool = capability.preview_tool
+    if tool is None:
+        return None
+    return {"label": tool.label, "accepts": list(tool.accepts)}
 
 
 def _requirements(package: Package) -> dict[str, Any]:

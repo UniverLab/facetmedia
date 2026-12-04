@@ -65,6 +65,7 @@ CARD_KEYS = {
     "post_state",
     "preview_state",
     "thumb",
+    "tools",
     "updated_at",
     "url",
     "verified",
@@ -690,7 +691,7 @@ def test_gallery_cards_carry_time_fingerprint_and_signature(
     """Per-card ``updated_at``/``fingerprint`` and a top-level ``signature``."""
     with _running(_site(pieces, gallery_registry)) as port:
         data = _doc(port)
-    assert set(data) == {"folder", "assets", "signature"}
+    assert set(data) == {"folder", "assets", "signature", "tool_token"}
     cards = data["assets"]
     assert [card["n"] for card in cards] == [0, 1, 2, 3, 4]
     for card in cards:

@@ -248,6 +248,14 @@ class Binary:
 
 
 @dataclass(frozen=True)
+class PreviewTool:
+    """A gallery tool one capability offers on matching cards."""
+
+    label: str
+    accepts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Capability:
     """One thing a package can make: ``<package>.<name>``."""
 
@@ -262,6 +270,7 @@ class Capability:
     verify_uses_server: bool = False
     outward: bool = False
     i18n: Mapping[str, str] = dc_field(default_factory=dict)
+    preview_tool: PreviewTool | None = None
 
     def input(self, name: str) -> Field | None:
         for field in self.inputs:
