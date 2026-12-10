@@ -361,10 +361,13 @@ def run(req: Request) -> dict:
 
 `secret(name)` raises `SecretNotSet` (a `KeyError` subclass, so existing
 `except KeyError` handlers keep working) when the value is not set, so a
-runner never sends an empty credential. A verb that raises it (or
-`ValueError`) fails with one `error: <message>` line on stderr and no
-traceback; the message names the exact `facet secret set <package> <name>`
-command. When a package declares a required secret that is
+runner never sends an empty credential. A verb that raises it fails with
+one `error: <message>` line on stderr and no traceback, exiting `1`
+(`runner_failed`); the message names the exact
+`facet secret set <package> <name>` command. A verb that raises
+`ValueError` also prints one `error: <message>` line without a traceback,
+but exits `2`, which facet maps to `invalid_input` (see
+[The runner protocol](#the-runner-protocol)). When a package declares a required secret that is
 not stored, `facet run` fails before the runner starts with
 `machine_cannot`, naming the exact `facet secret set` or `facet auth`
 command. Any occurrence of one of the package's stored values in what its
@@ -1223,10 +1226,14 @@ absolute), `out_dir`, `piece_dir`, `assets` (on `verify` and `preview`),
 `depth` (on `doctor`), `renewals_file` and `model_path(id)`; the module-level
 `secret(name)` reads one declared credential and `renew_secret(name, value)`
 records a refreshed one so facet keeps it after the verb ends (see
-[Secrets](#secrets)). An unknown verb or an exception exits 1 with the
-reason on stderr, which facet turns into `runner_failed` — with the one
-exception of a missing `doctor` verb, which the SDK answers politely so
-`facet doctor` can name the fix.
+[Secrets](#secrets)). A verb that rejects the caller's input by raising
+`ValueError` prints one `error: <message>` line on stderr without a
+traceback and exits `2`, which facet maps to `invalid_input` (exit `2`)
+carrying that message (or `runner <verb> rejected the input` when no
+`error:` line was printed). `SecretNotSet`, an unknown verb, or any other
+exception exits `1`, which facet turns into `runner_failed` (exit `9`) —
+with the one exception of a missing `doctor` verb, which the SDK answers
+politely so `facet doctor` can name the fix.
 
 ## The four verbs plus doctor, plus skill
 

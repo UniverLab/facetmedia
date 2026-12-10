@@ -67,9 +67,9 @@ file (UTF-8, one `name=value` line per renewal) where a verb may record a
 refreshed secret through the runner SDK. It also carries `package`: the
 manifest `name` the runner's `secret()` uses to name the exact
 `facet secret set <package> <name>` command when a secret is not set
-(`secret()` raises `SecretNotSet`, a `KeyError` subclass, and a verb that
-raises it or `ValueError` fails with one `error: <message>` line and no
-traceback). After the verb ends, by success,
+(`secret()` raises `SecretNotSet`, a `KeyError` subclass; raising it exits
+`1` as `runner_failed`, while raising `ValueError` exits `2` as
+`invalid_input`, both with one `error: <message>` line and no traceback). After the verb ends, by success,
 failure or exception, facet stores each renewed value the package declared
 (the last line wins when a name is renewed more than once),
 deletes the file and its directory in every case, and masks every renewed
@@ -238,7 +238,7 @@ Branch on the exit code without parsing prose:
 |------|------|------|
 | (success) | 0 | |
 | `internal` | 1 | unexpected error; the traceback goes to the run log under `~/.facet/logs/<YYYY-MM-DD>/`, and `message`/`details.log` name the file |
-| `invalid_input` | 2 | bad arguments, a piece file that fails validation, an unknown capability, a registry checkout that fails `facet registry validate`, a `run` asset that would overwrite one of the run's inputs, `--dry-run` or `--yes` on a capability that is not outward, `--no-verify` on one that is, and a real outward run whose receipt already exists |
+| `invalid_input` | 2 | bad arguments, a piece file that fails validation, an unknown capability, a registry checkout that fails `facet registry validate`, a runner that rejected the input (exiting `2`, e.g., a `ValueError` in the SDK), a `run` asset that would overwrite one of the run's inputs, `--dry-run` or `--yes` on a capability that is not outward, `--no-verify` on one that is, and a real outward run whose receipt already exists |
 | `verification_failed` | 3 | the asset was made but its check did not pass; for a `post`, the state the network holds is not the state the receipt reports |
 | `license_not_accepted` | 4 | a model needs a person's acceptance that is not recorded |
 | `machine_cannot` | 5 | the machine or facet's own health does not meet the requirements (RAM, disk, platform, a failing `facet doctor` check), or a `run` whose package needs a required secret that is not stored |
