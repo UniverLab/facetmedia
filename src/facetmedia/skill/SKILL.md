@@ -1,14 +1,15 @@
 ---
 name: facet
-description: Make images, audio, voice, video, cad, text and presentations with facet's isolated packages.
+description: Make images, audio, voice, video, cad, text, presentations and published posts with facet's isolated packages.
 ---
 # Facet
 
 Facet makes things through isolated packages. Each package declares one
 **facet** (its domain: `voice`, `audio`, `image`, `video`, `cad`, `text`,
-`presentation`) and one or more capabilities named `<package>.<name>`.
+`presentation`, `publish`) and one or more capabilities named
+`<package>.<name>`.
 A capability's **kind** is the asset it writes (`audio`, `text`, `cad`,
-...); it picks the viewer. A package's **weight** is derived, never
+`post`, ...); it picks the viewer. A package's **weight** is derived, never
 declared: `light` runs anywhere, `cpu-heavy` needs the machine to itself,
 `gpu` needs a GPU.
 
@@ -31,14 +32,22 @@ Start with `facet list --available`: packages grouped by facet with their
 weight. Filter with `facet list --available --facet voice`. With `--json`
 each package row adds `facet` and `weight`. `facet describe <capability>
 --json` adds `facet` beside `kind`, `weight`, and `skill` (the command that
-prints that package's how-to).
+prints that package's how-to), plus `secrets`: one `{name, description,
+required, set, obtain, produced_by}` row per credential the package declares
+— never a value (`obtain` says where to get it, `produced_by: "auth"` means
+the `auth` verb mints it) — and `preview_tool`: the capability's gallery
+tool as `{label, accepts}` (`accepts` lists the asset kinds or file
+suffixes such as `.txt` it opens) or `null` when it declares none. `facet auth login [<package>]` (`facet auth <package>` is an alias; bare `facet auth` = `facet auth login`) signs tools in.
+At a terminal with no package it offers one package at a time — a single choice with nothing preselected and no `all` row, ending in `done` — and only packages declaring a secret that are not already fully signed in (`set` packages are hidden). After each flow the menu repeats with states recomputed until `done`, cancel or none left; when all are `set` it prints `every package is signed in; sign out with facet auth logout <package>`.
+It asks only for typed secrets not already stored (the `auth` verb mints the rest), strips surrounding whitespace from typed values, keeps stored values silently with no keep-or-replace question, and ends `signed in`/`partly set`/`failed`/`skipped`; on `failed`/`partly set` the hint starts `to start over: facet auth logout <package>`. Naming an already-signed-in package at a terminal prints `<package> is already signed in; sign out first with facet auth logout <package>` and exits `0`; with `--json` or off a terminal it just runs the `auth` verb once. Store a secret directly with `facet secret set <package> <name>`.
+`facet auth logout [<package>]` removes every stored secret of that package at once, with no per-secret question — even an all-typed package like `x` — then prints `<package>: removed a, b, c`, the local-only notice and a `facet auth login <package>` hint; with no package it offers only packages holding a stored secret, and nothing stored is a no-op (`removed: []`). Nothing is revoked server-side.
 
 `summary` and a facet's name are English by default. When the registry
-declares localized texts, `facet describe --json` carries them under
-`i18n`, keyed by language tag (`{"es": {"summary": "…"}}`, `{}` when none),
-and `facet list --available --json` carries each facet's `label` and
-`i18n` under `data.facets` (`{"text": {"label": "Text", "i18n": {"es":
-{"label": "Texto"}}}}`).
+declares localized texts, `facet describe --json` carries them under `i18n`,
+keyed by language tag (`{"es": {"summary": "…"}}`, `{}` when none), and
+`facet list --available --json` carries each facet's `label` and `i18n`
+under `data.facets` (`{"text": {"label": "Text", "i18n": {"es": {"label":
+"Texto"}}}}`).
 
 ## Run
 
@@ -51,8 +60,8 @@ the asset.
 Every verb with `--json` prints one envelope on stdout:
 
 ```json
-{"contract": 1, "ok": true, "facet": "0.1.0b1", "data": {...}}
-{"contract": 1, "ok": false, "facet": "0.1.0b1", "error": {"code": "invalid_input", "message": "...", "details": {}, "hint": null}}
+{"contract": 1, "ok": true, "facet": "0.1.0b2", "data": {...}}
+{"contract": 1, "ok": false, "facet": "0.1.0b2", "error": {"code": "invalid_input", "message": "...", "details": {}, "hint": null}}
 ```
 
 A `facet run` whose asset fails verification prints `ok:false` **with** both
@@ -79,33 +88,56 @@ Branch on the exit code, not the prose:
 | 2 | `invalid_input` | bad arguments, an invalid piece, an unknown capability |
 | 3 | `verification_failed` | the asset was made but its check failed |
 | 4 | `license_not_accepted` | a model needs acceptance first |
-| 5 | `machine_cannot` | RAM, disk, platform or a doctor check fails |
+| 5 | `machine_cannot` | RAM, disk, platform, a doctor check, or a missing required secret fails |
 | 6 | `lock_busy` | the lock is held and `--no-wait` was given |
 | 7 | `not_installed` | the package is not installed |
 | 8 | `download_failed` | a download failed or its sha256 did not match |
 | 9 | `runner_failed` | the package runner crashed or broke its protocol |
 | 10 | `license_needs_person` | `license accept` without a terminal |
+| 11 | `confirmation_required` | a real outward `run` without `--yes` and no terminal to ask; bare `facet auth` with no terminal to choose on |
+
+## Publish
+
+A capability of kind `post` is **outward**: it sends the piece to the lab's
+brand account instead of writing a file. It cannot be undone, may cost money,
+and the network may keep it as a draft or private. Follow these rules:
+
+- **Dry run first.** `facet run <capability> <piece> --dry-run` sends
+  nothing; show the person its preview (the text, the media, the target
+  account, the warnings and the cost) before anything else.
+- **`--yes` only when the post is meant to go out.** Without it, a real run
+  at a terminal asks; with `--json` or no terminal it fails with
+  `confirmation_required` (exit 11). Never imply it from another flag.
+- **Never twice by accident.** A real run refuses an output folder whose
+  receipt already exists with `invalid_input` (exit 2): tell the person both
+  ways to send it again on purpose — remove the receipt, or use `--out` for
+  another output folder.
+- **Report the state as it is.** The receipt's `state` is what the network
+  really holds. Read it (`published`, `draft`, `private`, `scheduled`,
+  `unknown`) and report exactly that; never call a draft or a private post
+  published. `facet check <receipt>` reads it back.
+- **Credentials are the person's.** Tell them what to create in the account
+  and which `facet secret set <package> <name>` or `facet auth <package>` to run — in their own terminal (`facet auth` alone opens the guided single-choice menu, see **Auth** above). Never ask for a secret in the conversation and
+  never pass one to `facet secret set` yourself; check with `facet doctor`.
+  Credentials live in an encrypted vault under the facet home (`facet secret
+  passphrase` sets or removes a passphrase). The encryption protects against
+  reading the vault file, copying it to another machine or user, and backups.
+  It does not protect against a program running as the same user on the same
+  machine when there is no passphrase, since that program can derive the same
+  key.
 
 ## Fix
 
-When `verify` fails, run `facet preview --json`: it names the field that
-broke and the viewer that shows it. Fix the piece, run again, then `facet
-check <asset>` to re-judge. `facet check` never makes anything; it only
-re-verifies.
+When `verify` fails, run `facet preview --json`: it names the field that broke and the viewer that shows it. Fix the piece, run again, then `facet check <asset>` to re-judge. `facet check` never makes anything; it only re-verifies.
 
 ## Share
 
-Heavy packages wait for each other: only one exclusive package runs at a
-time. `facet run` waits for the lock; pass `--no-wait` to fail at once with
-`lock_busy` instead. Light verbs (`list`, `describe`, `skill`, `preview`)
-never take the lock and work offline from the registry snapshot in use.
+Heavy packages wait for each other: only one exclusive package runs at a time. `facet run` waits for the lock; pass `--no-wait` to fail at once with `lock_busy` instead. Light verbs (`list`, `describe`, `skill`, `preview`) never take the lock and work offline from the registry snapshot in use.
 
 ## Each package's how-to
 
-`facet skill <package>` prints that package's skill: when to use it, one
-complete piece per capability, what `verify` measures, and the pitfalls.
-Start there before writing a piece. `facet license accept` is per model and
-`facet pull image` installs a whole facet, choosing the packages this
-machine can run (`facet pull --package NAME` names one); the skill's
-`## On this machine` section
-says what is true here right now.
+`facet skill <package>` prints that package's skill: when to use it, one complete piece per capability, what `verify` measures, and the pitfalls. Start there before writing a piece. `facet license accept` is per model and `facet pull image` installs a whole facet, choosing the packages this machine can run (`facet pull --package NAME` names one); the skill's `## On this machine` section says what is true here right now.
+
+## Judgment & gaps
+
+Treat facet critically, not passively: if a verb hits friction, an unclear error, a missing input, or forces a recurring manual workaround that belongs inside facet, call it out to the person instead of silently working around it. Invite them to open an issue (with the command, exit code, and what was missing) at `https://github.com/UniverLab/facetmedia/issues` for core CLI, contract, auth, or verify gaps, or `https://github.com/UniverLab/facetmedia-registry/issues` for package, capability, or skill gaps.

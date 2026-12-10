@@ -14,7 +14,7 @@ check comes with a ``fix`` a person or agent can run.  Its sections are
   depth (may run the tool once on a throwaway output; up to 30 s).
 
 ``pull`` and ``run`` gate with the same readiness functions plus the quick
-package doctor, through :func:`requirement_errors`.
+package doctor (excluding secret rows), through :func:`requirement_errors`.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from typing import Final
 
 import uv
 
-from facetmedia import __version__, licenses, lock, prune, shared
+from facetmedia import __version__, licenses, lock, progress, prune, secrets, shared
 from facetmedia.contract import EXIT_CODES, FacetError
 from facetmedia.doctor import host as doctor_host
 from facetmedia.doctor import node as doctor_node
@@ -95,6 +95,7 @@ CHECK_ORDER: Final[tuple[str, ...]] = (
     "host_libs",
     "installed",
     "licenses",
+    "secrets",
     "models",
     "browser",
     "ffmpeg",
@@ -157,9 +158,17 @@ class PackageSection:
     failures: list[FacetError]
     doctor_failure: FacetError | None
     needs_pull: bool
+    warnings: list[str]
 
     def as_data(self) -> dict[str, object]:
-        return {"installed": self.installed, "readiness": self.readiness, "doctor": self.doctor}
+        data: dict[str, object] = {
+            "installed": self.installed,
+            "readiness": self.readiness,
+            "doctor": self.doctor,
+        }
+        if self.warnings:
+            data["warnings"] = list(self.warnings)
+        return data
 
 
 # --- the readiness checks moved from check.py, each with its fix.
@@ -168,7 +177,7 @@ class PackageSection:
 def requirement_errors(
     package: Package, home: Home, run_id: str, *, timeout_warns: bool = False
 ) -> tuple[list[FacetError], list[str]]:
-    """The gate ``pull`` and ``run`` run first: readiness plus the quick doctor.
+    """The gate ``pull`` and ``run`` run first: readiness plus non-secret doctor checks.
 
     Returns the failures in the spec's order plus the gate's warnings; an
     empty error list means the machine can do it.  The package doctor runs
@@ -177,10 +186,10 @@ def requirement_errors(
     then a quick doctor that merely timed out becomes a warning the run
     carries on with instead of a failure.
     """
-    _, failures, doctor_failures = run_check(package, home, "", run_id, depth="quick")
-    errors: list[FacetError] = []
-    warnings: list[str] = []
-    for error in failures + doctor_failures:
+    _, failures, doctor_failures, doc_warnings = run_check(package, home, "", run_id, depth="quick")
+    errors, warnings = list(failures), list(doc_warnings)
+    ignored = secrets.secret_names(package)
+    for error in [e for e in doctor_failures if e.details.get("check") not in ignored]:
         warning = _timeout_warning(error) if timeout_warns else None
         if warning is None:
             errors.append(error)
@@ -205,17 +214,17 @@ def run_check(
     capability_id: str,
     run_id: str = "",
     depth: str = "quick",
-) -> tuple[dict[str, dict[str, object]], list[FacetError], list[FacetError]]:
+) -> tuple[dict[str, dict[str, object]], list[FacetError], list[FacetError], list[str]]:
     """One capability's readiness: the checks, the gate failures, the doctor's.
 
     ``capability_id`` names the capability the doctor request carries; when
     empty the package's first capability is used.  Never downloads anything.
     """
     checks, failures = machine_checks(package, home)
-    doctor_checks, doctor_failure = package_doctor(
+    doctor_checks, doctor_failure, warnings = package_doctor(
         package, home, run_id, depth, capability_id or _first_capability(package)
     )
-    return checks, failures, _doctor_errors(package, doctor_checks, doctor_failure)
+    return checks, failures, _doctor_errors(package, doctor_checks, doctor_failure), warnings
 
 
 def machine_checks(
@@ -234,6 +243,7 @@ def machine_checks(
         "host_libs": _host_libs(package),
         "installed": _installed(package, home),
         "licenses": _licenses(package),
+        "secrets": _secrets(package, home),
         "models": _models(package, home),
         "browser": _browser(package, home),
         "ffmpeg": _ffmpeg(package, home),
@@ -435,6 +445,31 @@ def _license_detail(wanted: list[Model], missing: set[str]) -> str:
         f"{model.id} ({model.spdx}): {'not accepted' if model.id in missing else 'accepted'}"
         for model in wanted
     )
+
+
+def _secrets(package: Package, home: Home) -> Check:
+    """Declared credentials: their names and whether each is set, never a value.
+
+    A required secret that is not stored fails the check with the exact
+    ``facet secret set`` or ``facet auth`` command; it never enters
+    ``CAN_RUN_CHECKS`` because it gates neither a pull nor a run's readiness.
+    """
+    from facetmedia import secrets as secrets_module  # noqa: PLC0415
+
+    if not package.secrets:
+        return Check(True, "no secrets declared")
+    values = secrets_module.rows(home, [package])
+    parts = [
+        f"{row['name']}: {'set' if row['set'] is True else 'not set'}"
+        + (" (required)" if row["required"] is True else "")
+        for row in values
+    ]
+    detail = "; ".join(parts)
+    missing = secrets_module.missing_required(home, package)
+    if missing:
+        fix = secrets_module.auth_hint(package, missing[0].name)
+        return Check(False, detail, fix)
+    return Check(True, detail)
 
 
 def _models(package: Package, home: Home) -> Check:
@@ -695,12 +730,50 @@ def _doctor_errors(
 # --- the doctor command itself.
 
 
+def _draw_progress(
+    index: int, package: str, total: int, depth: str, width: int, stream: object
+) -> int:
+    """Draw one transient ``checking <package> (n/total)`` line; return its width.
+
+    The line is raw text with no theme codes so ``len`` measures what the
+    terminal shows; it is padded to ``width`` so a shorter line leaves no
+    residue of the previous one.  One frame of :data:`progress.SPINNER`
+    advances per package, never on a timer.
+    """
+    frame = progress.SPINNER[index % len(progress.SPINNER)]
+    text = f"{frame} checking {package} ({index + 1}/{total})"
+    if depth == "full":
+        text += ", full"
+    line = f"\r{text}"
+    write = getattr(stream, "write", None)
+    flush = getattr(stream, "flush", None)
+    if callable(write):
+        write(line + " " * max(0, width - len(text)))
+    if callable(flush):
+        flush()
+    return max(width, len(text))
+
+
+def _erase_progress(width: int, stream: object) -> None:
+    """Erase the transient progress line, if one was drawn."""
+    if not width:
+        return
+    write = getattr(stream, "write", None)
+    flush = getattr(stream, "flush", None)
+    if callable(write):
+        write("\r" + " " * width + "\r")
+    if callable(flush):
+        flush()
+
+
 def execute(
     target: str,
     depth: str,
     run_id: str,
     wait: bool = True,
     timeout_s: float = 3600.0,
+    *,
+    progress: bool = False,
 ) -> tuple[dict[str, object], int]:
     """Run the doctor; returns the ``--json`` data and the process exit code."""
     if depth not in DOCTOR_TIMEOUTS:
@@ -710,11 +783,20 @@ def execute(
     selected, capability_id = _select(target, home)
     sections: dict[str, PackageSection] = {}
     classes: list[str] = _facet_classes(facet_entries)
+    total = len(selected)
+    width = 0
+    stream = sys.stderr
     with lock.hold("shared", "facet doctor", wait, timeout_s):
-        for package, capability in selected:
-            section = _package_section(package, home, run_id, depth, capability)
-            sections[package.name] = section
-            classes.extend(_section_classes(section, named=bool(target)))
+        try:
+            for index, (package, capability) in enumerate(selected):
+                if progress:
+                    width = _draw_progress(index, package.name, total, depth, width, stream)
+                section = _package_section(package, home, run_id, depth, capability)
+                sections[package.name] = section
+                classes.extend(_section_classes(section, named=bool(target)))
+        finally:
+            if progress:
+                _erase_progress(width, stream)
     healthy = not classes
     data: dict[str, object] = {
         "healthy": healthy,
@@ -810,7 +892,7 @@ def _package_section(
 ) -> PackageSection:
     """One package's readiness and its doctor checks, with their classifications."""
     readiness, failures = machine_checks(package, home)
-    checks, doctor_failure = package_doctor(package, home, run_id, depth, capability)
+    checks, doctor_failure, warnings = package_doctor(package, home, run_id, depth, capability)
     return PackageSection(
         installed=readiness["installed"]["ok"] is True,
         readiness=readiness,
@@ -823,6 +905,7 @@ def _package_section(
         or readiness["ffmpeg"]["ok"] is not True
         or readiness["node"]["ok"] is not True
         or readiness["shared_modules"]["ok"] is not True,
+        warnings=list(warnings),
     )
 
 

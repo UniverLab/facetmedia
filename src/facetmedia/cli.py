@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import logging
 import os
 import sys
@@ -13,6 +14,8 @@ from typing import Final
 from rich.markup import escape
 
 from facetmedia import (
+    auth,
+    auth_wizard,
     check,
     config,
     contract,
@@ -22,13 +25,17 @@ from facetmedia import (
     license_accept,
     licenses,
     lock,
+    masked_input,
     plan,
+    post,
     preview,
     progress,
     prune,
     record,
     registry,
     run,
+    secret_wizard,
+    secrets,
     theme,
     update,
     updates,
@@ -38,6 +45,7 @@ from facetmedia.cli_parser import build_parser as _build_parser
 from facetmedia.contract import FacetError
 from facetmedia.home import Home, log_file, new_run_id, require_linux
 from facetmedia.registry import load_active_registry, validate_registry
+from facetmedia.registry_types import Package
 
 #: The verification verdict that Señal marks: the rest of a verdict stays calm.
 PASSED: Final[str] = "passed"
@@ -90,6 +98,236 @@ _CONFIG_HANDLERS: dict[str, Handler] = {
     "get": _handle_config_get,
     "list": _handle_config_list,
 }
+
+
+def _secret_package(name: str) -> Package:
+    """One package by name; unknown names list what the registry has."""
+    active = load_active_registry()
+    package = active.package(name)
+    if package is None:
+        raise FacetError(
+            "invalid_input",
+            f"unknown package: {name}",
+            details={"known": sorted(active.packages)},
+        )
+    return package
+
+
+def _secret_value(args: argparse.Namespace, package: Package | None = None) -> str:
+    """The value from the terminal's masked prompt, or from stdin — never argv.
+
+    A value on the command line would land in the shell's history and in the
+    process list, so facet never looks for one there.  At a terminal the
+    prompt first names where the value comes from, in the auth wizard's style.
+    """
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        _announce_secret_origin(args, package)
+    if sys.stdin.isatty():
+        value = masked_input.read_masked(f"{args.package} {args.name}: ")
+    else:
+        value = sys.stdin.readline().rstrip("\n")
+    if not value:
+        raise FacetError("invalid_input", f"{args.package} {args.name}: the value is empty")
+    return value
+
+
+def _announce_secret_origin(args: argparse.Namespace, package: Package | None) -> None:
+    """Print where the named secret comes from; silence keeps unknown names unchanged."""
+    resolved = package if package is not None else load_active_registry().package(args.package)
+    if resolved is None:
+        return
+    secret = next((entry for entry in resolved.secrets if entry.name == args.name), None)
+    if secret is None:
+        return
+    auth_wizard.announce_secret_hints(secret)
+
+
+def _handle_secret_set(args: argparse.Namespace) -> int:
+    """Exclusive: prompt for one credential and store it under the facet home."""
+    if args.package is None and args.name is None:
+        return secret_wizard.run(args)
+    if args.package is None or args.name is None:
+        missing = "<package>" if args.package is None else "<name>"
+        raise FacetError("invalid_input", f"the following arguments are required: {missing}")
+    package = _secret_package(args.package)
+    with lock.hold("exclusive", "facet secret set", *_lock_params(args)):
+        data = secrets.set_value(Home.from_env(), package, args.name, _secret_value(args, package))
+    contract.emit(contract.ok(data), args.json)
+    if not args.json:
+        print(f"{data['package']} {data['name']} set")
+    return 0
+
+
+def _handle_secret_rm(args: argparse.Namespace) -> int:
+    """Exclusive: remove one credential; a credential that is not stored is a no-op."""
+    package = _secret_package(args.package)
+    with lock.hold("exclusive", "facet secret rm", *_lock_params(args)):
+        data = secrets.remove(Home.from_env(), package, args.name)
+    contract.emit(contract.ok(data), args.json)
+    if not args.json:
+        state = "removed" if data["removed"] is True else "was not set"
+        print(f"{data['package']} {data['name']} {state}")
+    return 0
+
+
+def _handle_secret_list(args: argparse.Namespace) -> int:
+    """A light verb: names, descriptions and set/unset — never a value."""
+    package = _secret_package(args.package) if args.package else None
+    home = Home.from_env()
+    if package is not None:
+        packages = [package]
+    else:
+        packages = [entry for entry in load_active_registry().packages.values() if entry.secrets]
+    rows = secrets.rows(home, packages)
+    data: dict[str, object] = {"secrets": rows}
+    contract.emit(contract.ok(data), args.json)
+    if not args.json:
+        _announce_secret_list(rows)
+    return 0
+
+
+def _announce_secret_list(rows: list[dict[str, object]]) -> None:
+    if not rows:
+        print("no secrets declared; a package declares its secrets in its manifest")
+        return
+    for row in rows:
+        state = "set" if row.get("set") is True else "not set"
+        required = " required" if row.get("required") is True else ""
+        print(f"{row['package']} {row['name']}{required} {state}: {row['description']}")
+        if isinstance(row.get("obtain"), str) and row["obtain"]:
+            print(f"  obtain: {row['obtain']}")
+        if isinstance(row.get("link"), str) and row["link"]:
+            print(f"  link: {row['link']}")
+        if isinstance(row.get("produced_by"), str) and row["produced_by"]:
+            print(f"  produced by: {row['produced_by']}")
+
+
+def _passphrase_value() -> str:
+    """Read the vault passphrase from a hidden prompt or stdin (empty clears)."""
+    if sys.stdin.isatty():
+        return getpass.getpass("secrets passphrase (empty to remove): ")
+    return sys.stdin.readline().rstrip("\n")
+
+
+def _handle_secret_passphrase(args: argparse.Namespace) -> int:
+    """Exclusive: set, change or remove the vault passphrase."""
+    with lock.hold("exclusive", "facet secret passphrase", *_lock_params(args)):
+        data = secrets.change_passphrase(Home.from_env(), _passphrase_value())
+    contract.emit(contract.ok(data), args.json)
+    if not args.json:
+        state = "set" if data.get("protected") else "removed"
+        print(f"secrets passphrase {state}")
+    return 0
+
+
+_SECRET_HANDLERS: dict[str, Handler] = {
+    "set": _handle_secret_set,
+    "list": _handle_secret_list,
+    "rm": _handle_secret_rm,
+    "passphrase": _handle_secret_passphrase,
+}
+
+
+def _handle_auth(args: argparse.Namespace) -> int:
+    """Exclusive: sign a package in, or remove its stored sign-in secrets."""
+    first = args.package
+    if first == auth.LOGOUT_VERB:
+        return _handle_auth_logout(args)
+    if first == auth.LOGIN_VERB:
+        return _handle_auth_login(args, args.extra)
+    if args.extra is not None:
+        raise FacetError(
+            "invalid_input",
+            f"{first} takes no second argument; use login or logout",
+            hint="facet auth login <package>",
+            details={"arguments": [first, args.extra]},
+        )
+    return _handle_auth_login(args, first)
+
+
+def _handle_auth_login(args: argparse.Namespace, target: str | None) -> int:
+    """Exclusive: guide one package at a time until the person picks done."""
+    if target is not None and (args.json or not auth._terminal()):
+        return _handle_auth_verb(args, target)
+    wait, timeout_s = _lock_params(args)
+    if target is not None:
+        return _handle_named_login(args, target, wait, timeout_s)
+    while True:
+        picked = auth.pick(args)
+        if picked is None:
+            return 0
+        auth_wizard.run_packages(
+            [picked],
+            run_id=args.run_id,
+            wait=wait,
+            timeout_s=timeout_s,
+            allow_open=not args.json,
+        )
+
+
+def _handle_named_login(args: argparse.Namespace, target: str, wait: bool, timeout_s: float) -> int:
+    """Guide the named package, refusing one that is already fully signed in."""
+    package = auth.resolve_wizard(target)
+    home = Home.from_env()
+    if auth._is_outdated(package, home):
+        print(f"{package.name} is outdated; run facet pull {package.name}, then try again")
+        return 0
+    if auth._package_state(home, package) == "set":
+        print(
+            f"{package.name} is already signed in; "
+            f"sign out first with facet auth logout {package.name}"
+        )
+        return 0
+    auth_wizard.run_packages(
+        [package.name],
+        run_id=args.run_id,
+        wait=wait,
+        timeout_s=timeout_s,
+        allow_open=not args.json,
+    )
+    return 0
+
+
+def _handle_auth_verb(args: argparse.Namespace, target: str) -> int:
+    """Run a package's ``auth`` verb once and store what it returns.
+
+    The ``--json`` and off-terminal path: exactly the old ``facet auth``
+    behaviour, with no prompts and no doctor check.
+    """
+    package = auth.resolve_wizard(target)
+    home = Home.from_env()
+    if auth._is_outdated(package, home):
+        data = {"package": package.name, "outdated": True}
+        contract.emit(contract.ok(data), args.json)
+        if not args.json:
+            print(f"{package.name} is outdated; run facet pull {package.name}, then try again")
+        return 0
+    with lock.hold("exclusive", "facet auth", *_lock_params(args)):
+        data = auth.handle(target, args.run_id, allow_open=not args.json)
+    contract.emit(contract.ok(data), args.json)
+    if not args.json:
+        stored = data["secrets"]
+        names = ", ".join(stored) if isinstance(stored, list) else ""
+        print(f"{data['package']}: stored {names}")
+    return 0
+
+
+def _handle_auth_logout(args: argparse.Namespace) -> int:
+    """Remove a package's stored sign-in secrets, on this machine only."""
+    data = auth.logout(args, args.extra)
+    if data is None:
+        return 0
+    contract.emit(contract.ok(data), args.json)
+    if not args.json:
+        removed = data["removed"]
+        names = ", ".join(removed) if isinstance(removed, list) else ""
+        if not names:
+            print(f"{data['package']}: {auth.NOTHING_STORED}")
+            return 0
+        print(f"{data['package']}: removed {names}")
+        print("removed on this machine only; nothing was revoked on the server")
+        print(f"sign back in with `facet auth login {data['package']}`")
+    return 0
 
 
 def _handle_update(args: argparse.Namespace) -> int:
@@ -156,6 +394,11 @@ def _handle_run(args: argparse.Namespace) -> int:
 
 
 def _announce_run(data: dict[str, object]) -> None:
+    if data.get("dry_run") is True:
+        preview = data.get("preview")
+        if isinstance(preview, dict):
+            post.announce(preview)
+        return
     assets = data.get("assets")
     for entry in assets if isinstance(assets, list) else []:
         if not isinstance(entry, dict):
@@ -165,6 +408,9 @@ def _announce_run(data: dict[str, object]) -> None:
             verification.get("status", "unknown") if isinstance(verification, dict) else "unknown"
         )
         _result_line(f"{entry.get('path')} {entry.get('name')}", status)
+    if data.get("sent") is False:
+        print("nothing sent")
+        return
     print(f"out {data.get('out_dir')}")
 
 
@@ -219,7 +465,8 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     if args.quick and args.full:
         raise FacetError("invalid_input", "--quick and --full cannot be combined")
     depth = "full" if args.full else "quick"
-    data, code = doctor.execute(args.target, depth, args.run_id, *_lock_params(args))
+    show = (not args.json) and progress._isatty(sys.stderr)
+    data, code = doctor.execute(args.target, depth, args.run_id, *_lock_params(args), progress=show)
     ok = data.get("healthy") is True
     envelope = contract.ok(data)
     envelope["ok"] = ok
@@ -337,10 +584,12 @@ def _handle_list(args: argparse.Namespace) -> int:
     The update check this invocation may have run is the only network it
     touches, and its answer never changes this output.
     """
-    data = introspect.list_data(args.available, args.facet)
+    active = load_active_registry()
+    data = introspect.list_data(args.available, args.facet, active=active)
     contract.emit(contract.ok(data), args.json)
     if not args.json:
         introspect.announce_list(data, args.available, args.facet)
+        introspect.announce_skipped(active.skipped)
     return 0
 
 
@@ -361,7 +610,18 @@ def _announce_describe(data: dict[str, object]) -> None:
             f"({package.get('tool_name')}, {package.get('provider')})"
         )
     print(f"inputs: {_describe_inputs(data)}")
+    tool = data.get("preview_tool")
+    if isinstance(tool, dict):
+        print(f"tool: {tool.get('label')} ({_tool_accepts(tool)})")
     print(f"installed: {'yes' if data.get('installed') is True else 'no'}")
+
+
+def _tool_accepts(tool: dict[str, object]) -> str:
+    """The tool's accepted kinds and suffixes as one comma-separated line."""
+    accepts = tool.get("accepts")
+    if not isinstance(accepts, list):
+        return ""
+    return ", ".join(str(item) for item in accepts)
 
 
 def _describe_inputs(data: dict[str, object]) -> str:
@@ -395,6 +655,7 @@ def _handle_skill(args: argparse.Namespace) -> int:
 
 
 _HANDLERS: dict[str, Handler] = {
+    "auth": _handle_auth,
     "check": _handle_check,
     "describe": _handle_describe,
     "doctor": _handle_doctor,
@@ -462,6 +723,18 @@ _EXAMPLES: dict[tuple[str, ...], tuple[str, ...]] = {
         "facet config set blender.path /usr/bin/blender",
         "facet config get blender.path",
     ),
+    ("secret",): (
+        "facet secret list",
+        "facet secret set bluesky app-password",
+        "facet secret rm bluesky app-password",
+        "facet secret passphrase",
+    ),
+    ("auth",): (
+        "facet auth youtube",
+        "facet auth login youtube",
+        "facet auth logout youtube",
+        "facet auth logout --json",
+    ),
     ("registry",): (
         "facet registry validate ../registry",
         "facet registry validate ../registry --json",
@@ -477,6 +750,23 @@ _EXAMPLES: dict[tuple[str, ...], tuple[str, ...]] = {
     ),
     ("config", "get"): ("facet config get blender.path", "facet config get blender.path --json"),
     ("config", "list"): ("facet config list", "facet config list --json"),
+    ("secret", "set"): (
+        "facet secret set bluesky app-password",
+        "facet secret set youtube oauth-token",
+    ),
+    ("secret", "list"): (
+        "facet secret list",
+        "facet secret list bluesky",
+        "facet secret list --json",
+    ),
+    ("secret", "rm"): (
+        "facet secret rm bluesky app-password",
+        "facet secret rm youtube oauth-token",
+    ),
+    ("secret", "passphrase"): (
+        "facet secret passphrase",
+        "facet secret passphrase --json",
+    ),
     ("registry", "validate"): (
         "facet registry validate ../registry",
         "facet registry validate ../registry --json",
@@ -490,6 +780,7 @@ def build_parser() -> FacetParser:
         handlers=_HANDLERS,
         license_handlers=_LICENSE_HANDLERS,
         config_handlers=_CONFIG_HANDLERS,
+        secret_handlers=_SECRET_HANDLERS,
         registry_validate=_handle_registry_validate,
         examples=_EXAMPLES,
     )

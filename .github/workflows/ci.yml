@@ -11,3 +11,6 @@ permissions:
 jobs:
   python-ci:
     uses: UniverLab/workflows/.github/workflows/python-ci.yml@main
+    with:
+      # cffi 2.1.1 (transitive dep of PyNaCl) declares SPDX MIT-0 (MIT No Attribution).
+      quality-license-ignore: "cffi"

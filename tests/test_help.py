@@ -13,6 +13,7 @@ from facetmedia.cli_parser import (
     _CONFIG_VERBS,
     _GROUP_HELP,
     _LICENSE_VERBS,
+    _SECRET_VERBS,
     _VERB_HELP,
 )
 
@@ -38,6 +39,12 @@ PLACEHOLDERS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("config", "set"), "<key>"),
     (("config", "set"), "<value>"),
     (("config", "get"), "<key>"),
+    (("secret", "set"), "<package>"),
+    (("secret", "set"), "<name>"),
+    (("secret", "rm"), "<package>"),
+    (("secret", "rm"), "<name>"),
+    (("secret", "list"), "<package>"),
+    (("auth",), "<package>"),
 )
 
 
@@ -52,7 +59,11 @@ def _help(argv: list[str], capsys: pytest.CaptureFixture[str]) -> str:
 def _expected_keys() -> set[tuple[str, ...]]:
     sub_verbs = {
         (name, verb)
-        for name, verbs in (("license", _LICENSE_VERBS), ("config", _CONFIG_VERBS))
+        for name, verbs in (
+            ("license", _LICENSE_VERBS),
+            ("config", _CONFIG_VERBS),
+            ("secret", _SECRET_VERBS),
+        )
         for verb, _help_text in verbs
     }
     groups = {(name,) for name in _GROUP_HELP} | {("registry",)}
@@ -145,7 +156,10 @@ def test_top_level_help_groups_the_everyday_verbs(
     groups = [
         ("start", ("update", "pull", "list", "describe", "example")),
         ("make and check", ("run", "check", "preview")),
-        ("maintain", ("doctor", "license", "config", "remove", "clean", "skill")),
+        (
+            "maintain",
+            ("doctor", "license", "config", "secret", "auth", "remove", "clean", "skill"),
+        ),
     ]
     positions = [out.index(f"{title}:") for title, _verbs in groups]
     assert positions == sorted(positions)
@@ -171,6 +185,7 @@ def test_top_level_help_keeps_registry_on_the_maintainers_line(
     [
         ("license", "manage tool licenses"),
         ("config", "set, get and list host application paths"),
+        ("secret", "set, list, remove and rekey a tool's credentials"),
         ("registry", "inspect the package registry (maintainers)"),
     ],
 )
@@ -184,7 +199,7 @@ def test_group_without_a_sub_verb_prints_its_help(
     assert "the following arguments are required" not in err
 
 
-@pytest.mark.parametrize("group", ["license", "config", "registry"])
+@pytest.mark.parametrize("group", ["license", "config", "secret", "registry"])
 def test_group_without_a_sub_verb_keeps_the_json_failure(
     group: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -291,3 +306,30 @@ def test_help_with_no_color_is_byte_identical_to_a_pipe(
         styled = _styled_help(argv, capsys)
         assert styled == plain
         assert "╭" not in styled
+
+
+def test_styled_help_uses_senal_accent(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    senal = "38;2;232;197;71"
+    _styled_tty(monkeypatch)
+    monkeypatch.setenv("COLORTERM", "truecolor")
+
+    top = _styled_help([], capsys)
+    assert senal in top
+    for title in ("start", "make and check", "maintain"):
+        assert title in top
+    for verb in ("update", "pull", "run", "doctor"):
+        assert verb in top
+    # panel titles and verbs carry Señal
+    min_senal_marks = 4
+    assert top.count(f"\x1b[1;{senal}m") >= min_senal_marks
+
+    pull = _styled_help(["pull"], capsys)
+    assert senal in pull
+    assert "--package" in pull
+
+    monkeypatch.setenv("NO_COLOR", "1")
+    plain = _styled_help([], capsys)
+    assert senal not in plain
+    assert "╭" not in plain

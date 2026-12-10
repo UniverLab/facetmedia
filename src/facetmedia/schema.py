@@ -78,20 +78,29 @@ def _check_field(
 ) -> Any:
     if field.type == "array":
         return _check_array(field, value, path, piece_dir, errors)
+    if field.type == "object":
+        return _check_object(field, value, path, piece_dir, errors)
     checked = _check_scalar(field, value, path, piece_dir, errors)
     if checked is _INVALID:
         return _INVALID
-    if field.type in {"integer", "number"} and field.min is not None and checked < field.min:
+    if field.type in {"integer", "number"}:
+        return _check_number_constraints(field, checked, path, errors)
+    return checked
+
+
+def _check_number_constraints(
+    field: Field,
+    checked: int | float,
+    path: str,
+    errors: list[dict[str, str]],
+) -> Any:
+    if field.min is not None and checked < field.min:
         errors.append({"field": path, "problem": "min"})
         return _INVALID
-    if field.type in {"integer", "number"} and field.max is not None and checked > field.max:
+    if field.max is not None and checked > field.max:
         errors.append({"field": path, "problem": "max"})
         return _INVALID
-    if (
-        field.type in {"integer", "number"}
-        and field.multiple_of is not None
-        and not is_multiple(checked, field.multiple_of)
-    ):
+    if field.multiple_of is not None and not is_multiple(checked, field.multiple_of):
         candidates = _multiple_candidates(field, checked)
         divisor = _format_number(field.multiple_of)
         if candidates:
@@ -155,13 +164,18 @@ def _format_bound(value: float | None, missing: str) -> str:
 
 
 def _default_value(field: Field, path: str, piece_dir: Path, errors: list[dict[str, str]]) -> Any:
-    if field.type != "path" or not isinstance(field.default, str):
-        return field.default
-    resolved = (piece_dir / field.default).resolve()
-    if not resolved.exists():
-        errors.append({"field": path, "problem": "not_found"})
-        return _INVALID
-    return str(resolved)
+    if field.type == "path" and isinstance(field.default, str):
+        return _check_path(field.default, path, piece_dir, errors)
+    if (
+        field.type == "array"
+        and field.item is not None
+        and field.item.type == "path"
+        and isinstance(field.default, list)
+    ):
+        return _check_array(field, field.default, path, piece_dir, errors)
+    if field.type == "object" and isinstance(field.default, dict):
+        return _validate_object(field.fields, field.default, f"{path}.", piece_dir, errors)
+    return field.default
 
 
 def _check_path(value: Any, path: str, piece_dir: Path, errors: list[dict[str, str]]) -> Any:
@@ -192,10 +206,8 @@ def _check_scalar(
         and isinstance(value, str)
         and re.fullmatch(field.pattern, value) is None
     ):
-        entry = {"field": path, "problem": "pattern"}
-        if field.description:
-            entry["rule"] = field.description
-        errors.append(entry)
+        rule = f"must match {field.pattern}"
+        errors.append({"field": path, "problem": "pattern", "rule": rule})
         return _INVALID
     return value
 
@@ -212,6 +224,19 @@ def _type_matches(field_type: str, value: Any) -> bool:
     return False
 
 
+def _check_object(
+    field: Field,
+    value: Any,
+    path: str,
+    piece_dir: Path,
+    errors: list[dict[str, str]],
+) -> Any:
+    if not isinstance(value, dict):
+        errors.append({"field": path, "problem": "type"})
+        return _INVALID
+    return _validate_object(field.fields, value, f"{path}.", piece_dir, errors)
+
+
 def _check_array(
     field: Field,
     value: Any,
@@ -225,6 +250,16 @@ def _check_array(
     if field.min_items is not None and len(value) < field.min_items:
         errors.append({"field": path, "problem": "min_items"})
         return _INVALID
+    if field.max_items is not None and len(value) > field.max_items:
+        errors.append({"field": path, "problem": "max_items"})
+        return _INVALID
+    if field.item is not None:
+        scalar_items: list[Any] = []
+        for position, element in enumerate(value):
+            checked = _check_field(field.item, element, f"{path}[{position}]", piece_dir, errors)
+            if checked is not _INVALID:
+                scalar_items.append(checked)
+        return scalar_items
     items: list[dict[str, Any]] = []
     for position, item in enumerate(value):
         item_path = f"{path}[{position}]"
@@ -266,20 +301,28 @@ def _field_schema(field: Field) -> dict[str, Any]:
     return schema
 
 
+def _object_schema(fields: tuple[Field, ...]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {sub.name: _field_schema(sub) for sub in fields},
+        "required": [sub.name for sub in fields if sub.required],
+        "additionalProperties": False,
+    }
+
+
 def _type_schema(field: Field) -> dict[str, Any]:
     if field.type == "enum":
         return {"type": "string", "enum": list(field.values)}
     if field.type == "path":
         return {"type": "string", "format": "path"}
+    if field.type == "object":
+        return _object_schema(field.fields)
     if field.type == "array":
-        items = {
-            "type": "object",
-            "properties": {item.name: _field_schema(item) for item in field.items},
-            "required": [item.name for item in field.items if item.required],
-            "additionalProperties": False,
-        }
+        items = _field_schema(field.item) if field.item is not None else _object_schema(field.items)
         schema: dict[str, Any] = {"type": "array", "items": items}
         if field.min_items is not None:
             schema["minItems"] = field.min_items
+        if field.max_items is not None:
+            schema["maxItems"] = field.max_items
         return schema
     return {"type": field.type}

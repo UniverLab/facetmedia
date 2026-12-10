@@ -68,6 +68,14 @@ def gallery(tmp_path: Path) -> Path:
     _write_record(root / "d/nopkg.txt", "text", package=False)
     _write_record(root / "e/fresh.txt", "image")
     _preview_file(root / "e/fresh.txt", {"preview": 1, "kind": "image"}, BASE_MTIME + 5)
+    for name, offset in (
+        ("a/one.png", 4),
+        ("b/two.png", 3),
+        ("c/doc.pdf", 2),
+        ("d/nopkg.txt", 1),
+        ("e/fresh.txt", 0),
+    ):
+        os.utime(root / (name + ".facet.json"), (BASE_MTIME + offset, BASE_MTIME + offset))
     return root
 
 
@@ -108,6 +116,8 @@ def _site(folder: Path) -> GallerySite:
         kit_root=viewers / "_kit",
         folder_name=folder.name,
         assets=collect(folder),
+        folder=folder,
+        kinds=None,
     )
 
 
@@ -131,6 +141,34 @@ def _card_open(card: dict[str, Any]) -> str | None:
     value = card["open"]
     assert value is None or isinstance(value, str)
     return value
+
+
+def _fingerprints(port: int) -> dict[str, object]:
+    """Every card's asset path to its fingerprint."""
+    return {str(card["asset"]): card["fingerprint"] for card in _cards(port)}
+
+
+def test_fingerprint_changes_when_asset_bytes_change(gallery: Path) -> None:
+    """New bytes in the asset change its card's fingerprint, and no other."""
+    with _running(_site(gallery)) as port:
+        before = _fingerprints(port)
+        (gallery / "e/fresh.txt").write_bytes(b"x" * 10 + b"more")
+        after = _fingerprints(port)
+    assert after["e/fresh.txt"] != before["e/fresh.txt"]
+    assert all(after[asset] == before[asset] for asset in before if asset != "e/fresh.txt")
+
+
+def test_fingerprint_changes_when_record_bytes_change(gallery: Path) -> None:
+    """New bytes in the record change its card's fingerprint, and no other."""
+    record_path = gallery / "e/fresh.txt.facet.json"
+    with _running(_site(gallery)) as port:
+        before = _fingerprints(port)
+        stored = json.loads(record_path.read_text(encoding="utf-8"))
+        stored["name"] = "renamed"
+        record_path.write_text(json.dumps(stored), encoding="utf-8")
+        after = _fingerprints(port)
+    assert after["e/fresh.txt"] != before["e/fresh.txt"]
+    assert all(after[asset] == before[asset] for asset in before if asset != "e/fresh.txt")
 
 
 def _ok_calls(monkeypatch: pytest.MonkeyPatch, calls: list[dict[str, object]]) -> None:
@@ -169,6 +207,45 @@ def test_uninstalled_cards_stay_shut(bare_home: Path, gallery: Path) -> None:
     assert bare_home is not None
     with _running(_site(gallery)) as port:
         assert _opens(port) == [None, None, None, None, "/open/4"]
+
+
+def test_cards_carry_the_installed_echo_tool(facet_home: Path, gallery: Path) -> None:
+    """Text cards offer the echo tool; image and document cards offer none."""
+    assert facet_home.is_dir()
+    with _running(_site(gallery)) as port:
+        status, _headers, body = _get(port, "/gallery.json")
+        assert status == HTTP_OK
+        data = json.loads(body)
+        assert isinstance(data["tool_token"], str) and data["tool_token"]
+        cards = data["assets"]
+        assert [card["asset"] for card in cards] == [
+            "a/one.png",
+            "b/two.png",
+            "c/doc.pdf",
+            "d/nopkg.txt",
+            "e/fresh.txt",
+        ]
+        assert [card["tools"] for card in cards] == [
+            [],
+            [],
+            [],
+            [{"label": "Echo", "package": "echo"}],
+            [{"label": "Echo", "package": "echo"}],
+        ]
+
+
+def test_cards_carry_no_tools_without_the_package(bare_home: Path, gallery: Path) -> None:
+    """Without the package installed every card's tool list is empty."""
+    assert bare_home is not None
+    with _running(_site(gallery)) as port:
+        assert [_card_tools(card) for card in _cards(port)] == [[], [], [], [], []]
+
+
+def _card_tools(card: dict[str, Any]) -> list[dict[str, str]]:
+    """The card's ``tools`` as label/package entries."""
+    tools = card["tools"]
+    assert isinstance(tools, list)
+    return tools
 
 
 def test_open_builds_then_redirects(

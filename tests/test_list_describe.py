@@ -80,14 +80,38 @@ def test_list_and_describe_report_vram_gb(
     assert _data(capsys)["requirements"]["vram_gb"] == 0.0
 
 
-def test_the_future_fixture_is_incompatible(
+def test_available_list_omits_ahead_package_and_announces_upgrade(
+    ahead_registry: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACET_REGISTRY", str(ahead_registry))
+    assert main(["list", "--available"]) == 0
+    output = capsys.readouterr().out
+    assert "  ahead  " not in output
+    assert output.count("skipped ahead: needs facet >=9; run uv tool upgrade facetmedia") == 1
+
+
+def test_available_list_json_omits_skipped_package_without_new_envelope_key(
+    ahead_registry: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACET_REGISTRY", str(ahead_registry))
+    assert main(["list", "--available", "--json"]) == 0
+    envelope = json.loads(capsys.readouterr().out)
+    assert {row["name"] for row in envelope["data"]["packages"]} == {
+        "echo",
+        "future",
+        "termsy",
+    }
+    assert "skipped" not in envelope["data"]
+
+
+def test_the_future_fixture_is_compatible(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _registry(monkeypatch)
     assert main(["list", "--available", "--json"]) == 0
     rows = _data(capsys)["packages"]
     by_name = {row["name"]: row for row in rows}
-    assert by_name["future"]["compatible"] is False
+    assert by_name["future"]["compatible"] is True
     assert by_name["echo"]["compatible"] is True
     assert by_name["termsy"]["compatible"] is True
 
@@ -618,3 +642,92 @@ def test_describe_reports_multiple_of(
 
     assert main(["describe", "echo.text", "--json"]) == 0
     assert _data(capsys)["inputs"]["properties"]["size"]["multiple_of"] == SIZE_MULTIPLE
+
+
+def test_piece_example_scalar_arrays_nested_arrays_and_objects(tmp_path: Path) -> None:
+    """Scalar-item arrays render inline, and object fields become ``[inputs.name]`` tables."""
+    capability = Capability(
+        id="cad.draw",
+        package="cad",
+        summary="Draw shapes.",
+        kind="cad",
+        inputs=(
+            Field(
+                name="origin",
+                type="array",
+                required=True,
+                min_items=2,
+                max_items=2,
+                item=Field(name="", type="number"),
+            ),
+            Field(
+                name="window",
+                type="array",
+                default=[0, 0, 10, 10],
+                item=Field(name="", type="integer"),
+            ),
+            Field(
+                name="geo",
+                type="object",
+                required=True,
+                fields=(
+                    Field(name="lat", type="number", required=True),
+                    Field(name="lon", type="number", default=1.5),
+                    Field(
+                        name="layers",
+                        type="array",
+                        required=True,
+                        item=Field(name="", type="string"),
+                    ),
+                ),
+            ),
+            Field(
+                name="entities",
+                type="array",
+                required=True,
+                min_items=1,
+                items=(
+                    Field(name="label", type="string", required=True),
+                    Field(
+                        name="layers",
+                        type="array",
+                        required=True,
+                        item=Field(name="", type="string"),
+                    ),
+                ),
+            ),
+        ),
+    )
+    example = introspect._piece_example(capability)
+    assert example == (
+        "[inputs]\n"
+        "origin = [0, 0]\n"
+        "window = [0, 0, 10, 10]\n"
+        "[inputs.geo]\n"
+        "lat = 0\n"
+        "lon = 1.5\n"
+        'layers = ["text"]\n'
+        "[[inputs.entities]]\n"
+        'label = "text"\n'
+        'layers = ["text"]\n'
+    )
+    piece: Any = tomllib.loads(example)
+    schema_module.validate(capability, piece["inputs"], tmp_path)
+
+
+def test_piece_example_unsolvable_scalar_array_pattern_comments_out() -> None:
+    capability = Capability(
+        id="demo.arr",
+        package="demo",
+        summary="Patterned array.",
+        kind="text",
+        inputs=(
+            Field(
+                name="codes",
+                type="array",
+                required=True,
+                item=Field(name="", type="string", pattern="^z+$"),
+            ),
+        ),
+    )
+    assert introspect._piece_example(capability) == "[inputs]\n# set this: codes\n"

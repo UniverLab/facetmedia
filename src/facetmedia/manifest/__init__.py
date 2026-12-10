@@ -17,19 +17,20 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from facetmedia.manifest.binary import read_binary
+from facetmedia.manifest.compat import leaves_out
 from facetmedia.manifest.ffmpeg import read_ffmpeg
-from facetmedia.manifest.field import check_default, check_field_options, read_multiple_of
+from facetmedia.manifest.field import read_field
 from facetmedia.manifest.host import read_host_app
 from facetmedia.manifest.i18n import SUMMARY_LIMIT, read_facets, read_i18n
 from facetmedia.manifest.model import read_models
 from facetmedia.manifest.node import read_node
+from facetmedia.manifest.preview_tool import read_preview_tool
+from facetmedia.manifest.secret import read_secrets
 from facetmedia.manifest.server import read_server, read_source
 from facetmedia.registry_types import (
     CAPABILITY_KINDS,
     DEFAULT_INVOCATION_TEMPLATE,
     FACETS,
-    FIELD_TYPES,
-    MISSING,
     Binary,
     Browser,
     Capability,
@@ -42,6 +43,7 @@ from facetmedia.registry_types import (
     Registry,
     Requirements,
     Server,
+    SkippedPackage,
     Source,
 )
 
@@ -148,6 +150,7 @@ _PACKAGE_KEYS: Final[frozenset[str]] = frozenset(
         "requirements",
         "licenses",
         "models",
+        "secrets",
         "capabilities",
         "uses",
         "browser",
@@ -177,34 +180,33 @@ _REQUIREMENT_KEYS: Final[frozenset[str]] = frozenset(
 )
 _LICENSE_KEYS: Final[frozenset[str]] = frozenset({"subject", "spdx"})
 _CAPABILITY_KEYS: Final[frozenset[str]] = frozenset(
-    {"summary", "kind", "inputs", "verify", "preview", "models", "verify_uses_server", "i18n"}
+    {
+        "summary",
+        "kind",
+        "inputs",
+        "verify",
+        "preview",
+        "preview_tool",
+        "models",
+        "verify_uses_server",
+        "outward",
+        "i18n",
+    }
 )
 _VERIFY_KEYS: Final[frozenset[str]] = frozenset({"thresholds"})
 _PREVIEW_KEYS: Final[frozenset[str]] = frozenset({"viewer"})
-_FIELD_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "type",
-        "required",
-        "default",
-        "description",
-        "min",
-        "max",
-        "multiple_of",
-        "pattern",
-        "values",
-        "min_items",
-        "items",
-    }
-)
 
 
 class RegistryLoader:
     """Collects every problem instead of stopping at the first one."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, strict: bool = False) -> None:
         self.root = root
+        self.strict = strict
         self.problems: list[Problem] = []
         self.model_ids: dict[str, str] = {}
+        self.acceptance_repo_owners: dict[str, str] = {}
+        self.skipped: list[SkippedPackage] = []
 
     def add(self, file: str, key: str, problem: str) -> None:
         found = Problem(file, key, problem)
@@ -316,13 +318,13 @@ class RegistryLoader:
         for name in self.index_packages(index):
             file = f"packages/{name}/package.toml"
             data = self.read_toml(file)
-            if data is None:
+            if data is None or leaves_out(self, name, file, data):
                 continue
             package = self.package(name, file, data)
             if package is not None:
                 packages[name] = package
         self.duplicate_tiers(packages)
-        return Registry(self.root, version, packages, facets)
+        return Registry(self.root, version, packages, facets, tuple(sorted(self.skipped)))
 
     def duplicate_tiers(self, packages: Mapping[str, Package]) -> None:
         """Every ``tier`` is unique within its ``tier_group``."""
@@ -395,6 +397,7 @@ class RegistryLoader:
         requirements = self.requirements(data, file)
         licenses = self.licenses(data.get("licenses"), file)
         models = read_models(self, data.get("models"), file)
+        secrets = read_secrets(self, data.get("secrets"), file)
         capabilities = self.capabilities(data.get("capabilities"), name, file, server is not None)
         dependencies = _dependency_names(self.root / "packages" / name / "pyproject.toml")
         uses = self.uses(data.get("uses"), file, dependencies)
@@ -431,6 +434,7 @@ class RegistryLoader:
             directory=self.root / "packages" / name,
             licenses=licenses,
             models=models,
+            secrets=secrets,
             capabilities=capabilities,
             uses=uses,
             browser=browser,
@@ -667,16 +671,22 @@ class RegistryLoader:
         kind = self.string(item, "kind", file, prefix, required=True)
         if kind is not None and kind not in CAPABILITY_KINDS:
             self.add(file, f"{prefix}kind", "value")
-        inputs = self.fields(item.get("inputs"), file, f"{prefix}inputs.", allow_array=True)
+        inputs = self.fields(item.get("inputs"), file, f"{prefix}inputs.", allow_complex=True)
         thresholds = self.verify(item.get("verify"), file, prefix)
         viewer = self.preview(item.get("preview"), file, prefix)
         models = _read_capability_models(self, item, file, prefix)
         verify_uses_server = self.boolean(item, "verify_uses_server", file, prefix, default=False)
+        outward = self.boolean(item, "outward", file, prefix, default=False)
+        if outward and kind != "post":
+            self.add(file, f"{prefix}outward", "an outward capability must have kind post")
+        if kind == "post" and not outward:
+            self.add(file, f"{prefix}outward", "a post capability must be outward")
         if "verify_uses_server" in item and not has_server:
             self.add(file, f"{prefix}verify_uses_server", "requires engine.server")
         i18n = read_i18n(
             self, item.get("i18n"), file, f"{prefix}i18n.", key="summary", limit=SUMMARY_LIMIT
         )
+        preview_tool = read_preview_tool(self, item.get("preview_tool"), file, prefix)
         if models is not None and any(field.name == "model" for field in inputs):
             self.add(
                 file,
@@ -695,7 +705,9 @@ class RegistryLoader:
             viewer=viewer,
             models=models,
             verify_uses_server=verify_uses_server,
+            outward=outward,
             i18n=i18n,
+            preview_tool=preview_tool,
         )
 
     def verify(self, raw: object, file: str, prefix: str) -> Mapping[str, float]:
@@ -730,7 +742,7 @@ class RegistryLoader:
         return viewer or "generic"
 
     def fields(
-        self, raw: object, file: str, prefix: str, *, allow_array: bool
+        self, raw: object, file: str, prefix: str, *, allow_complex: bool
     ) -> tuple[Field, ...]:
         if raw is None:
             return ()
@@ -746,67 +758,7 @@ class RegistryLoader:
             if not isinstance(spec, dict):
                 self.add(file, f"{prefix}{name}", "type")
                 continue
-            field = self.field(name, spec, file, prefix, allow_array=allow_array)
+            field = read_field(self, name, spec, file, prefix, allow_complex=allow_complex)
             if field is not None:
                 fields.append(field)
         return tuple(fields)
-
-    def field(
-        self,
-        name: str,
-        spec: Mapping[str, Any],
-        file: str,
-        prefix: str,
-        *,
-        allow_array: bool,
-    ) -> Field | None:
-        before = len(self.problems)
-        key = f"{prefix}{name}"
-        self.unknown(spec, _FIELD_KEYS, file, f"{key}.")
-        field_type = self.string(spec, "type", file, f"{key}.", required=True)
-        if field_type is not None and field_type not in FIELD_TYPES:
-            self.add(file, f"{key}.type", "value")
-        if field_type == "array" and not allow_array:
-            self.add(file, f"{key}.type", "value")
-        check_field_options(self, field_type, spec, file, key)
-        multiple_of = read_multiple_of(self, spec, file, f"{key}.", field_type)
-        required = self.boolean(spec, "required", file, f"{key}.", default=False)
-        description = self.string(spec, "description", file, f"{key}.", required=False) or ""
-        values = self.string_list(spec, "values", file, f"{key}.")
-        if field_type == "enum" and not values:
-            self.add(file, f"{key}.values", "required")
-        default = spec.get("default", MISSING)
-        if default is not MISSING:
-            check_default(
-                self, field_type or "", default, values, file, f"{key}.default", multiple_of
-            )
-        minimum = self.number(spec, "min", file, f"{key}.")
-        maximum = self.number(spec, "max", file, f"{key}.")
-        pattern = self.string(spec, "pattern", file, f"{key}.", required=False)
-        if pattern:
-            try:
-                re.compile(pattern)
-            except re.error:
-                self.add(file, f"{key}.pattern", "value")
-        min_items = self.integer(spec, "min_items", file, f"{key}.", required=False)
-        items = self.fields(spec.get("items"), file, f"{key}.items.", allow_array=False)
-        if field_type == "array" and not items:
-            self.add(file, f"{key}.items", "required")
-        if field_type != "array" and spec.get("items") is not None:
-            self.add(file, f"{key}.items", "value")
-        if len(self.problems) != before or field_type is None:
-            return None
-        return Field(
-            name=name,
-            type=field_type,
-            required=required,
-            default=default,
-            description=description,
-            min=minimum,
-            max=maximum,
-            multiple_of=multiple_of,
-            pattern=pattern or None,
-            values=values,
-            min_items=min_items,
-            items=items,
-        )

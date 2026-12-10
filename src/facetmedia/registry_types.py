@@ -22,11 +22,11 @@ from facetmedia.contract import FacetError
 
 PROTOCOL_VERSION: Final[int] = 1
 DEFAULT_INVOCATION_TEMPLATE: Final[str] = (
-    "{{python}} -I {{entry}} {{verb}} --input {{input}} --result {{result}}"
+    "{{python}} -I -u {{entry}} {{verb}} --input {{input}} --result {{result}}"
 )
 
 CAPABILITY_KINDS: Final[frozenset[str]] = frozenset(
-    {"audio", "video", "image", "cad", "presentation", "text", "document"}
+    {"audio", "video", "image", "cad", "presentation", "text", "document", "post"}
 )
 FACETS: Final[tuple[str, ...]] = (
     "voice",
@@ -36,10 +36,11 @@ FACETS: Final[tuple[str, ...]] = (
     "cad",
     "text",
     "presentation",
+    "publish",
 )
 WEIGHT_LIMIT: Final[int] = 100_000_000
 FIELD_TYPES: Final[frozenset[str]] = frozenset(
-    {"string", "integer", "number", "boolean", "enum", "path", "array"}
+    {"string", "integer", "number", "boolean", "enum", "path", "array", "object"}
 )
 
 MISSING: Final[object] = object()
@@ -72,7 +73,10 @@ class Field:
     pattern: str | None = None
     values: tuple[str, ...] = ()
     min_items: int | None = None
+    max_items: int | None = None
+    item: Field | None = None
     items: tuple[Field, ...] = ()
+    fields: tuple[Field, ...] = ()
 
     @property
     def has_default(self) -> bool:
@@ -136,12 +140,33 @@ class Model:
     hf_repo: str = ""
     revision: str = ""
     backend: bool = False
+    acceptance_repos: tuple[str, ...] = ()
 
     @property
     def source(self) -> str:
         if self.url:
             return self.url
         return f"hf:{self.hf_repo}@{self.revision}"
+
+
+@dataclass(frozen=True)
+class Secret:
+    """One credential a package declares in ``[[secrets]]``.
+
+    Only the name, a one-line description and whether a run needs it ever
+    reach a surface: a stored value never leaves the store, the runner's
+    environment and the masked output.  ``obtain`` tells a person where to
+    get the value; ``link`` is the exact page to open for it;
+    ``produced_by`` names what produces it (``"auth"`` for
+    the package's ``auth`` verb, never typed in).
+    """
+
+    name: str
+    description: str
+    required: bool = False
+    obtain: str | None = None
+    link: str | None = None
+    produced_by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +251,14 @@ class Binary:
 
 
 @dataclass(frozen=True)
+class PreviewTool:
+    """A gallery tool one capability offers on matching cards."""
+
+    label: str
+    accepts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Capability:
     """One thing a package can make: ``<package>.<name>``."""
 
@@ -238,13 +271,31 @@ class Capability:
     viewer: str = "generic"
     models: tuple[str, ...] | None = None
     verify_uses_server: bool = False
+    outward: bool = False
     i18n: Mapping[str, str] = dc_field(default_factory=dict)
+    preview_tool: PreviewTool | None = None
 
     def input(self, name: str) -> Field | None:
         for field in self.inputs:
             if field.name == name:
                 return field
         return None
+
+
+@dataclass(frozen=True, order=True)
+class SkippedPackage:
+    """A registry package this facet cannot load yet."""
+
+    name: str
+    requires_facet: str
+
+
+def admits_facet(requires_facet: str) -> bool:
+    """Whether a PEP 440 facet requirement admits this installed version."""
+    try:
+        return SpecifierSet(requires_facet).contains(Version(__version__), prereleases=True)
+    except InvalidSpecifier:
+        return False
 
 
 @dataclass(frozen=True)
@@ -268,6 +319,7 @@ class Package:
     directory: Path
     licenses: tuple[License, ...] = ()
     models: tuple[Model, ...] = ()
+    secrets: tuple[Secret, ...] = ()
     capabilities: tuple[Capability, ...] = ()
     uses: tuple[str, ...] = ()
     browser: Browser | None = None
@@ -298,13 +350,7 @@ class Package:
 
     @property
     def compatible(self) -> bool:
-        if self.protocol != PROTOCOL_VERSION:
-            return False
-        try:
-            specifier = SpecifierSet(self.requires_facet)
-            return specifier.contains(Version(__version__), prereleases=True)
-        except InvalidSpecifier:
-            return False
+        return self.protocol == PROTOCOL_VERSION and admits_facet(self.requires_facet)
 
     def require_compatible(self) -> None:
         if self.compatible:
@@ -375,6 +421,7 @@ class Registry:
     version: int
     packages: Mapping[str, Package]
     facets: Mapping[str, FacetLabel] = dc_field(default_factory=dict)
+    skipped: tuple[SkippedPackage, ...] = ()
 
     def package(self, name: str) -> Package | None:
         return self.packages.get(name)

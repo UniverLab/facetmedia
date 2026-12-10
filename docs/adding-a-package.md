@@ -84,12 +84,14 @@ are unique and match `[a-z][a-z0-9-]*`, and the directory's `package.toml`
 `name` must equal it.
 
 Each facet in facet's own list (`voice`, `audio`, `image`, `video`, `cad`,
-`text`, `presentation`) may carry a `[facets.<facet>]` table with the
+`text`, `presentation`, `publish`) may carry a `[facets.<facet>]` table with the
 facet's English `label` (1 to 40 characters). An optional
 `[facets.<facet>.i18n.<lang>]` table adds one `label` per language, with
 `<lang>` a lowercase language tag (`es`, `pt`). `facet registry validate`
 rejects a facet name outside that list, a missing or over-long `label`, a
-malformed language tag, and any unknown key. Declaring neither is valid.
+malformed language tag, and any unknown key. Older cores ignore facet label
+tables they do not know, including their localized labels. Declaring neither
+is valid.
 `facet list --available --json` reports what `index.toml` declares under
 `data.facets`, keyed by facet name:
 
@@ -107,7 +109,7 @@ protocol = 1                          # runner protocol version
 provider = "the upstream project · the library"   # both, separated by ·
 tool_name = "Textured"
 description = "One line: what this package makes."
-facet = "text"                        # voice | audio | image | video | cad | text | presentation
+facet = "text"                        # voice | audio | image | video | cad | text | presentation | publish
 ```
 
 Every key above is required, and text values may not be empty; unknown
@@ -115,10 +117,12 @@ keys are an error at every level, named by their dotted key. Two of them
 carry facet's compatibility rules:
 
 - `requires_facet` is evaluated with `packaging` against facet's version,
-  prereleases included. An incompatible package stays in the registry but
-  cannot be pulled or run: facet answers `machine_cannot` (exit 5) with
-  the hint `facet update, or upgrade facet`. `facet update` also lists
-  compatibility per package.
+  prereleases included. A package that uses a new core feature raises this
+  floor to the facet release that brought the feature; older cores skip that
+  package before reading the rest of its manifest. `facet list` and `facet
+  pull` name skipped packages and say `uv tool upgrade facetmedia`. An
+  explicitly named skipped package fails with `machine_cannot` (exit 5).
+  `facet update` also lists compatibility per package.
 - `protocol` must equal `1`, the runner protocol this facet speaks.
 
 `facet` names the domain of creation the package belongs to; a package
@@ -143,7 +147,7 @@ entry = "runner.py"   # relative to the package directory for every engine but b
 ```
 
 `invocation_template` may be omitted; the default is
-`{{python}} -I {{entry}} {{verb}} --input {{input}} --result {{result}}`.
+`{{python}} -I -u {{entry}} {{verb}} --input {{input}} --result {{result}}`.
 
 ### `[requirements]`
 
@@ -236,6 +240,158 @@ backend = true                  # served by the backend: never fetched, never ha
 `pull` skips a backend-owned model entirely and reports it as
 `backend-owned`; `run` still requires acceptance for the pieces that select
 it (see [licenses.md](licenses.md)).
+
+Any `[[models]]` entry, backend-owned or not, may declare
+`acceptance_repos`: a list of non-empty backend repo ids whose catalogue
+gate the model conditions. When absent it defaults to an empty list, and
+each repo id may be owned by at most one model across the whole registry.
+
+## Secrets
+
+A package that talks to a network service needs credentials: an app
+password, API keys, or OAuth tokens a browser sign-in produces. It declares
+them — never a value — in an optional top-level `[[secrets]]` list, the same
+per-entry shape `[[models]]` uses:
+
+```toml
+[[secrets]]
+name = "app-password"                # [a-z][a-z0-9-]*, unique in the package
+description = "The app password from the account's settings, not the login one"
+required = false                     # default false; true refuses a run without it
+obtain = "Account settings > Security > App passwords"  # optional: where to get it
+link = "https://account.example.com/settings/security"  # optional: the exact page to open
+produced_by = "auth"                 # optional: only "auth"; the auth verb mints it
+```
+
+`description` is one line, non-empty, and is what `facet secret list` and
+`facet describe` print beside the name. `obtain` is optional: one line of at
+most 300 characters telling the person where to get the value, printed next
+to the description by the same surfaces and by the `facet auth login`
+wizard. `link` is optional: the exact `https://` page to open for the value,
+at most 200 characters with no spaces or newlines, printed as an `open:`
+line of its own by the same surfaces, so the person lands on the page
+instead of hunting through a portal. `produced_by` is optional and its only
+allowed value is `"auth"`:
+it marks a secret the package's `auth` verb produces, so the wizard never
+asks for it by typing and the person sets it only through the browser
+sign-in. `facet registry validate` rejects a malformed or duplicate `name`,
+a missing or empty `description`, a non-boolean `required`, an empty or long
+or multi-line `obtain`, a `link` that is not an `https://` address within
+200 characters and without spaces or newlines, any `produced_by` other than
+`"auth"`, and any unknown key inside an entry.
+
+A value is stored by a person, never by the package: `facet secret set
+<package> <name>` reads it from a masked prompt at a terminal (one `*` per
+character, never the value) or from stdin, `facet secret
+list [<package>]` shows only names and whether each is set, and `facet
+secret rm <package> <name>` removes one. Every package's credentials live in
+one encrypted vault, `<home>/secrets/vault.enc` (owner-only, mode `0600`,
+inside an owner-only `0700` directory), written atomically; it survives every
+`facet remove` and `facet clean`, and only `facet secret rm` deletes a value.
+
+`facet secret passphrase` sets, changes or removes the vault passphrase by
+re-encrypting the vault (read from a hidden prompt at a terminal, from stdin
+otherwise; an empty value removes the passphrase). Without a passphrase the
+vault still uses a machine-bound key, so runs and agents need no prompt.
+With a passphrase, a run that needs a secret asks for it at a terminal;
+without a terminal the passphrase comes from `FACET_SECRETS_PASSPHRASE`, and
+when that is absent the run fails with `machine_cannot` and a hint naming
+that variable.
+
+**What the encryption protects against:** reading the vault file, copying it
+to another machine or user, and backups. **What it does not protect
+against:** a program running as the same user on the same machine when there
+is no passphrase, since that program can derive the same key.
+
+### The `auth` verb
+
+A flow that needs a browser registers an `auth` verb, and `facet auth
+<package>` runs it interactively:
+
+```python
+from facet_runner_sdk import Request, Runner, announce_url
+
+runner = Runner()
+
+
+@runner.verb("auth")
+def auth(req: Request) -> dict:
+    announce_url("https://accounts.example.com/sign-in?client_id=...")
+    token = wait_for_the_browser_flow()  # listen on loopback for the redirect
+    return {"secrets": {"oauth-token": token}}
+```
+
+Announce the sign-in address with `announce_url`: facet prints it unmasked
+so the person can copy it, and opens it once in their browser. The address
+must start with `https://`; anything else is refused with `ValueError`
+and nothing is printed. Any other
+line the runner prints is masked exactly as before, so a secret the runner
+received never leaves facet unmasked. The address may carry the package's
+`client-id`, but a runner must never put a client secret or a token in it:
+announcing one is still showing it to the person, only without the mask.
+
+The verb's only channel back is the result file, so it returns a `secrets`
+map: each key must be a name the manifest declared, and a key it did not
+declare fails the whole flow with `invalid_input` and stores nothing. facet
+writes the returned values into the encrypted vault and removes the verb's
+temporary directory in every case, so nothing the flow wrote survives
+outside the vault. `facet auth` requires the package to be installed and
+holds the lock exclusively; it is never gated by the required-secret check,
+because producing the secrets is its whole job.
+
+### Reading a secret in a runner
+
+The runner of a package that declares secrets receives its own set values as
+environment variables, named `FACET_SECRET_<NAME>`: the manifest's
+`app-password` becomes `FACET_SECRET_APP_PASSWORD`. It never sees another
+package's secrets. Read one through the SDK instead of spelling the variable
+out, so a name's spelling stays facet's business:
+
+```python
+from facet_runner_sdk import Request, Runner, secret
+
+runner = Runner()
+
+
+@runner.verb("run")
+def run(req: Request) -> dict:
+    token = secret("app-password")  # SecretNotSet naming the fix when it is not set
+    ...
+```
+
+`secret(name)` raises `SecretNotSet` (a `KeyError` subclass, so existing
+`except KeyError` handlers keep working) when the value is not set, so a
+runner never sends an empty credential. A verb that raises it (or
+`ValueError`) fails with one `error: <message>` line on stderr and no
+traceback; the message names the exact `facet secret set <package> <name>`
+command. When a package declares a required secret that is
+not stored, `facet run` fails before the runner starts with
+`machine_cannot`, naming the exact `facet secret set` or `facet auth`
+command. Any occurrence of one of the package's stored values in what its
+runner prints is replaced with the fixed mask `***` before facet keeps or
+shows it — except a sign-in address announced with `announce_url`, which
+facet shows unmasked on stderr and still keeps and logs masked.
+
+A verb that refreshes a token must keep the new value so the next run does not
+force the user to sign in again. Call `renew_secret(name, value)` right after
+the network returns a new token; facet stores the declared value after the verb
+ends, by success, failure or exception, and masks it like any stored secret.
+Renewing the same name twice keeps the last value; an empty name or value,
+or one containing a newline, is refused with `KeyError`:
+
+```python
+from facet_runner_sdk import Request, Runner, renew_secret, secret
+
+runner = Runner()
+
+
+@runner.verb("run")
+def run(req: Request) -> dict:
+    token = secret("oauth-token")
+    token = refresh_if_needed(token)  # may return a rotated token
+    renew_secret("oauth-token", token)  # keep it for the next run
+    ...
+```
 
 ## Shared modules
 
@@ -395,6 +551,100 @@ pull that fixes it.
 The build itself is GPL-3.0: `facet describe` and run records list it
 through the package's own `[[licenses]]`, the way every dependency
 licence is declared there.
+
+## An outward capability
+
+A capability of kind `post` sends something out — a post on the lab's brand
+account — instead of writing a file. It is the one kind that must declare
+`outward = true`, and an outward capability must be kind `post`;
+`facet registry validate` rejects either half alone:
+
+```toml
+[capabilities.send]
+summary = "Send text with images to the lab's brand account."
+kind = "post"
+outward = true
+```
+
+The post is irreversible, may cost money and may stay a draft, so facet
+keeps the guarantees in [contract.md](contract.md#an-outward-run-dry-run-yes-and-the-receipt)
+and the package only speaks to its network. It declares three verbs:
+
+- **`dry-run`** sends nothing. For each post it answers the rendered
+  `text`, the target `account`, the `media` paths, its `warnings` and the
+  `cost` estimate (`{"amount", "currency"}`, or `null` when the network does
+  not charge):
+
+  ```python
+  @runner.verb("dry-run")
+  def dry_run(req: Request) -> dict:
+      return {
+          "posts": [
+              {"text": text, "account": account, "media": media, "warnings": warnings, "cost": cost}
+          ],
+          "warnings": [],
+      }
+  ```
+
+- **`run`** sends once and reports what the network answered. It returns the
+  usual `tool` plus a `post` object, and no `assets` of its own: facet writes
+  the receipt.
+
+  ```python
+  @runner.verb("run")
+  def run(req: Request) -> dict:
+      return {
+          "tool": {"name": "bluesky", "version": "0.1.0"},
+          "post": {
+              "network": "bluesky",
+              "account": account,
+              "state": "published",  # published|draft|private|scheduled|unknown
+              "posts": [{"id": post_id, "url": public_url}],
+              "cost": {"amount": "0", "currency": "USD"},
+          },
+      }
+  ```
+
+- **`verify`** re-reads the post and answers what the network holds now
+  (`published`, `draft`, `private`, `scheduled`, or `unknown` when the network
+  forbids read-back). It passes only when that equals the receipt:
+
+  ```python
+  @runner.verb("verify")
+  def verify(req: Request) -> dict:
+      # req.post names the receipt's network, account, state and posts.
+      return {"state": read_state(), "media": read_media()}
+  ```
+
+The **receipt** facet writes is `<piece>.post.json`: `network`, `account`,
+`state`, `posts`, `sources`, `cost`, `sent_at` and `verified_at`. `sources`
+carries each asset the post carried with its record `id` and `generated`,
+which facet derives from the source's own record — a non-empty
+`provenance.models` list means a model made it, and a source with no record
+is not generated. The `dry-run` and `run` requests carry those `sources`, so
+a network with a disclosure flag sets it from `generated` without asking the
+agent; `verify` carries them plus `post`.
+
+Because the post may go out even when a later step fails, the runner must
+report `run` **only** once the request left: facet keeps the receipt then,
+seals it to `unknown`, and never retries. A `verify` that cannot reach the
+network raises, and facet reports the post as unknown instead of guessing.
+
+### The credential check in `doctor`
+
+An outward package declares its credentials (see [Secrets](#secrets)) and
+reads them through the SDK, so a run refuses a missing one before anything
+leaves. Its `doctor` repeats the same question, so a person sees it before a
+piece: a `quick` check that the credential is present, named the way a run
+names it, with the fix a person runs.
+
+### Authentication in the skill
+
+Every publish skill carries an **authentication** section: what to create in
+the network's account settings, which `facet secret set` or `facet auth`
+command stores it, and that a person runs it in their own terminal — an
+agent never asks for a secret in the conversation and never passes one on a
+command line. `facet doctor <capability>` says whether it is set.
 
 ## The document kind
 
@@ -775,12 +1025,13 @@ Each capability is `[capabilities.<name>]`, its id is
 ```toml
 [capabilities.strip]
 summary = "One line, shown by facet list and describe."
-kind = "text"   # audio | video | image | cad | presentation | text | document
+kind = "text"   # audio | video | image | cad | presentation | text | document | post
 ```
 
 `kind` is the asset the capability writes; it alone picks the preview
 schema and the viewer (`textured` tools make `text`; long written
-documents make [`document`](#the-document-kind)).
+documents make [`document`](#the-document-kind); a network post makes
+[`post`](#an-outward-capability), which is the one outward kind).
 
 The `summary` is English and required: it is the default every surface
 shows. A capability may add localized summaries in
@@ -819,10 +1070,21 @@ pattern = "^[^\\n]+$"
 
 `type` is required, one of `string`, `integer`, `number`, `boolean`,
 `enum` (with `values`), `path` (resolved relative to the piece file, must
-exist) and `array` (one level deep, of objects described by `items`).
+exist), `array` and `object`. An `array` is one level deep: `items` is
+either a table of named subfields for arrays of objects
+(`[capabilities.<c>.inputs.<f>.items.<sub>]`) or a single scalar item
+schema (`items = { type = "number", min = 0 }`, one of `string`,
+`integer`, `number`, `boolean`, `enum`, `path`) for coordinate-style
+lists such as `origin = [10, 20]`. An `object` declares its named
+subfields under `fields` the same way (`origin = { lat = ..., lon = ... }`).
+Nesting stops there: inside `items` or `fields` only scalar fields and
+scalar-item arrays are allowed — no arrays of objects, no objects. An
+object-item array may still name a subfield `type`, since its value is a
+table, not a string.
 Optional keys are `required`, `default`, `description`, `min`, `max`,
 `multiple_of` (on `integer` and `number`: the value must be a multiple),
-`pattern` (fullmatch), `min_items` and `values`; each option is only
+`pattern` (fullmatch), `min_items`, `max_items` (on `array`, with
+`max_items` at least `min_items`) and `values`; each option is only
 valid on its types. A `pattern` field's `description` is the rule a caller
 sees when its value fails the pattern, so state the rule in words there
 and never the regular expression. Verify thresholds and the viewer:
@@ -838,6 +1100,44 @@ viewer = "text"     # the viewer must exist under viewers/
 Every capability declares its `[capabilities.<c>.preview]` table —
 `validate` rejects a capability without one, for every kind: no kind
 ships without an agent preview. Omitting `viewer` keeps `generic`.
+
+A capability may offer one gallery tool — a button the folder gallery
+shows on the cards it opens — with an optional
+`[capabilities.<c>.preview_tool]` table:
+
+```toml
+[capabilities.strip.preview_tool]
+label = "Mark up"              # 1 to 24 characters, shown on the button
+accepts = ["text", ".txt"]    # asset kinds or file suffixes with a leading dot
+```
+
+`label` and `accepts` are both required when the table is present.
+`accepts` is a non-empty list where each entry is either an asset kind
+(`audio`, `video`, `image`, `cad`, `presentation`, `text`, `document`,
+`post`) or a file suffix written with a leading dot (for example
+`".png"`). `facet registry validate` rejects a table without `label`
+or `accepts`, a bad value, and the table on a package whose runner
+does not register the `serve` verb:
+
+```python
+@runner.verb("serve")
+def serve(req: Request) -> dict:
+    asset = req.inputs["asset"]    # absolute path of the asset's main file
+    port = int(req.inputs["port"])  # the loopback port facet picked
+    token = req.inputs["token"]    # the random token for this session
+    ...bind 127.0.0.1:<port>, serve until done...
+    return {}
+```
+
+The `serve` verb is long-running: facet starts it with the runner
+protocol's usual machinery — the package's own environment and its
+secrets handoff — with `inputs` holding `asset`, `port` and `token`
+and `out_dir` a temporary directory. The runner binds
+`127.0.0.1:<port>` and serves until the person is done or its own idle
+limit; the result file is written when it exits. The tool is the
+package's own server: facet never proxies it, reads what it writes,
+or sets CORS headers — the package checks its token and `Origin`
+itself.
 
 A capability may declare exactly which manifest models it uses:
 
@@ -865,16 +1165,21 @@ evaluates a piece: the piece is data, the tool runs inside the package's
 own uv environment, and the conversation between facet and a runner is a
 file protocol. facet writes a **request file**,
 `{"protocol": 1, "verb", "capability", "inputs", "out_dir", "piece_dir",
-"models", "assets"}` (a `doctor` request adds `"depth": "quick" |
-"full"`), and the runner writes a **result file**: for `run`, its tool and
+"models", "assets", "renewals_file", "package"}` (a `doctor` request adds
+`"depth": "quick" | "full"`; `package` is the manifest `name`, and older
+requests without it still work), and the runner writes a **result file**: for `run`, its tool and
 one entry per asset; for `verify`, one verdict per asset; for `doctor`, a
-`{"name", "ok", "detail", "fix"}`-list of checks. A `file` is one bare
+`{"name", "ok", "detail", "fix"}`-list of checks; for `auth`, a `secrets`
+map of the values it obtained (see [Secrets](#secrets)). A `file` is one bare
 name inside the run's temporary directory, never a path and never the
-reserved `.facet-` prefix. The runner is invoked through the manifest's
-`transport.invocation_template` with `{{python}}` (the environment's own
-interpreter), `{{entry}}`, `{{verb}}`, `{{input}}` and `{{result}}`, in
-its own process group, with `FACET_MODELS` pointing at the models
-directory.
+reserved `.facet-` prefix. `renewals_file` is the path of a per-call, empty
+UTF-8 file where the runner records a refreshed secret (one `name=value` line
+per renewal); facet stores declared renewals and deletes the file and its
+directory after every verb, by success, failure or exception. The runner is
+invoked through the manifest's `transport.invocation_template` with
+`{{python}}` (the environment's own interpreter), `{{entry}}`, `{{verb}}`,
+`{{input}}` and `{{result}}`, in its own process group, with `FACET_MODELS`
+pointing at the models directory.
 
 The `facet_runner_sdk` module ships with facet and is copied into every
 environment; the registry's shared modules, when a package declares
@@ -915,10 +1220,13 @@ runner.main()
 
 `req` carries the request: `inputs` (validated, defaults filled, paths
 absolute), `out_dir`, `piece_dir`, `assets` (on `verify` and `preview`),
-`depth` (on `doctor`) and `model_path(id)`. An unknown verb or an
-exception exits 1 with the reason on stderr, which facet turns into
-`runner_failed` — with the one exception of a missing `doctor` verb,
-which the SDK answers politely so `facet doctor` can name the fix.
+`depth` (on `doctor`), `renewals_file` and `model_path(id)`; the module-level
+`secret(name)` reads one declared credential and `renew_secret(name, value)`
+records a refreshed one so facet keeps it after the verb ends (see
+[Secrets](#secrets)). An unknown verb or an exception exits 1 with the
+reason on stderr, which facet turns into `runner_failed` — with the one
+exception of a missing `doctor` verb, which the SDK answers politely so
+`facet doctor` can name the fix.
 
 ## The four verbs plus doctor, plus skill
 

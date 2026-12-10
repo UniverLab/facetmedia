@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import IO, Any, Final
 from urllib.parse import urlsplit, urlunsplit
 
-from facetmedia import config
+from facetmedia import config, renewals, runner_open, secrets
 from facetmedia.contract import FacetError
 from facetmedia.env import binary as env_binary
 from facetmedia.home import Home, log_file, uv_env
@@ -54,6 +54,8 @@ __all__ = [
     "model_paths",
     "parse_run_result",
     "parse_verify_result",
+    "with_post",
+    "with_sources",
 ]
 
 logger = logging.getLogger("facetmedia")
@@ -121,6 +123,7 @@ class Invocation:
     run_id: str
     timeout_s: float | None = None
     start_server: bool = True
+    allow_open: bool = True
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,7 @@ class Outcome:
 
     result: Mapping[str, object]
     output: str
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -341,14 +345,39 @@ def make_request(
         "piece_dir": os.path.abspath(str(piece_dir)),
         "models": {key: str(models[key]) for key in sorted(models)},
         "assets": listed,
+        "renewals_file": "",
+        "package": "",
     }
 
 
+def with_sources(
+    request: dict[str, object], sources: Sequence[Mapping[str, object]]
+) -> dict[str, object]:
+    """Add the assets an outward capability carries to a request, and return it.
+
+    Each source names the asset, the record hash facet hashed and whether a
+    model generated it; an empty list leaves the request exactly as it was.
+    """
+    if sources:
+        request["sources"] = [dict(source) for source in sources]
+    return request
+
+
+def with_post(request: dict[str, object], post: Mapping[str, object] | None) -> dict[str, object]:
+    """Add the facts a read-back needs to a request, and return it."""
+    if post is not None:
+        request["post"] = dict(post)
+    return request
+
+
 def runner_env(home: Home, package: Package) -> dict[str, str]:
-    """The runner's environment: uv's, plus the models dir and the GPU flag."""
+    """The runner's environment: uv's, the models dir, the GPU flag, its secrets."""
     from facetmedia import env as env_module  # noqa: PLC0415
+    from facetmedia import secrets as secrets_module  # noqa: PLC0415
 
     env_vars = uv_env(home)
+    # Only the owning package's declared, stored values: never another package's.
+    env_vars.update(secrets_module.env_for(home, package))
     env_vars["FACET_MODELS"] = str(home.models_dir / "direct")
     if package.source is not None:
         env_vars["FACET_SOURCE_DIR"] = str(env_module.source_dir(package, home))
@@ -372,6 +401,7 @@ def runner_env(home: Home, package: Package) -> dict[str, str]:
         env_vars["PATH"] = str(bin_dir) + os.pathsep + env_vars.get("PATH", "")
     if not package.requirements.gpu:
         env_vars["CUDA_VISIBLE_DEVICES"] = ""
+    env_vars["PYTHONUNBUFFERED"] = "1"
     return env_vars
 
 
@@ -383,22 +413,88 @@ def call(inv: Invocation, verb: str, request: Mapping[str, object]) -> Outcome:
     running out, kills the runner's whole process group and fails with
     ``runner_failed``.
     """
-    input_path = inv.temp_dir / REQUEST_NAME
-    result_path = inv.temp_dir / RESULT_NAME
-    input_path.write_text(json.dumps(request, ensure_ascii=False, indent=2), encoding="utf-8")
-    # run and verify share the temp dir: a result an earlier verb left behind
-    # must never be read as this verb's answer to "did you write a result".
-    result_path.unlink(missing_ok=True)
-    argv = build_argv(inv.package, inv.home, inv.env_dir, verb, input_path, result_path)
-    logger.info("runner %s: %s", verb, " ".join(argv))
+    renewals_dir: Path | None = None
+    renewals_path: Path | None = None
     tail: deque[str] = deque(maxlen=TAIL_LINES)
-    # The signal trap is installed before the server and the runner start, so a
-    # signal that arrives the instant either appears is still ours to clean up.
-    with _trapped(), _server_session(inv) as server_url:
-        returncode = _run_client(inv, verb, argv, tail, server_url)
-    if returncode != 0:
-        raise _failure(inv, tail, f"runner {verb} failed with exit code {returncode}")
-    return Outcome(_read_result(result_path, inv, tail), "".join(tail))
+    raised: BaseException | None = None
+    result: Mapping[str, object] | None = None
+    try:
+        renewals_dir, renewals_path = renewals.create(inv.home, inv.run_id, verb)
+        request_copy = dict(request)
+        request_copy["renewals_file"] = str(renewals_path)
+        request_copy["package"] = inv.package.name
+        input_path = inv.temp_dir / REQUEST_NAME
+        result_path = inv.temp_dir / RESULT_NAME
+        input_path.write_text(
+            json.dumps(request_copy, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        # run and verify share the temp dir: a result an earlier verb left behind
+        # must never be read as this verb's answer to "did you write a result".
+        result_path.unlink(missing_ok=True)
+        argv = build_argv(inv.package, inv.home, inv.env_dir, verb, input_path, result_path)
+        logger.info("runner %s: %s", verb, " ".join(argv))
+        # The signal trap is installed before the server and the runner start, so a
+        # signal that arrives the instant either appears is still ours to clean up.
+        with _trapped(), _server_session(inv) as server_url:
+            returncode = _run_client(inv, verb, argv, tail, server_url)
+        if returncode != 0:
+            raise _failure(inv, tail, f"runner {verb} failed with exit code {returncode}")
+        result = _read_result(result_path, inv, tail)
+    except BaseException as exc:
+        raised = exc
+    warnings: list[str] = []
+    extra_values: tuple[str, ...] = ()
+    store_error: FacetError | None = None
+    if renewals_dir is not None and renewals_path is not None:
+        warnings, extra_values, store_error = _process_renewals(inv, renewals_dir, renewals_path)
+    output = secrets.mask("".join(tail), extra_values)
+    if store_error is not None:
+        details = dict(raised.details) if isinstance(raised, FacetError) else _details(inv, output)
+        details["output"] = secrets.mask(str(details.get("output", output)), extra_values)
+        raise FacetError(
+            store_error.code, store_error.message, store_error.hint, details
+        ) from store_error
+    if raised is not None:
+        if isinstance(raised, FacetError):
+            details = dict(raised.details)
+            details["output"] = secrets.mask(str(details.get("output", output)), extra_values)
+            if warnings:
+                existing = details.get("warnings")
+                items = list(existing) if isinstance(existing, list) else []
+                details["warnings"] = [*items, *warnings]
+            raise FacetError(raised.code, raised.message, raised.hint, details)
+        raise raised
+    assert result is not None
+    return Outcome(result, output, tuple(warnings))
+
+
+def _process_renewals(
+    inv: Invocation, directory: Path, path: Path
+) -> tuple[list[str], tuple[str, ...], FacetError | None]:
+    """Store renewals, scrub/mask with their values, clean up, return warnings."""
+    try:
+        values = renewals.parse(path)
+        extra_values = tuple(values.values())
+        store_error: FacetError | None = None
+        try:
+            _stored, skipped = renewals.store(inv.home, inv.package, values)
+            warnings = [
+                f"{inv.package.name} renewed undeclared secret {name} (skipped)" for name in skipped
+            ]
+        except FacetError as exc:
+            store_error = exc
+            warnings = []
+        except Exception as exc:
+            store_error = FacetError(
+                "machine_cannot",
+                "the renewed secret was lost; run facet auth",
+                hint=str(exc) if str(exc) else None,
+            )
+            warnings = []
+        renewals.scrub(inv.run_id, extra_values)
+        return warnings, extra_values, store_error
+    finally:
+        renewals.cleanup(directory)
 
 
 def _maybe_add_wslenv(inv: Invocation, env_vars: dict[str, str]) -> None:
@@ -458,7 +554,10 @@ def _run_client(
     except OSError as exc:
         raise _failure(inv, tail, f"cannot start the runner: {exc}") from exc
     assert process.stdout is not None
-    reader = threading.Thread(target=_stream, args=(process.stdout, tail), daemon=True)
+    values = _secret_values(inv)
+    reader = threading.Thread(
+        target=_stream, args=(process.stdout, tail, values, inv.allow_open), daemon=True
+    )
     reader.start()
     try:
         return _wait(inv, process, verb, tail)
@@ -543,7 +642,9 @@ def _launch_server(
     except OSError as exc:
         raise _failure(inv, tail, f"cannot start the server: {exc}") from exc
     assert process.stdout is not None
-    reader = threading.Thread(target=_stream, args=(process.stdout, tail), daemon=True)
+    reader = threading.Thread(
+        target=_stream, args=(process.stdout, tail, _secret_values(inv), False), daemon=True
+    )
     reader.start()
     try:
         healthy = _await_healthy(process, url, server.timeout_s)
@@ -579,6 +680,7 @@ def _server_env(inv: Invocation, port: int) -> dict[str, str]:
         if DATA_TOKEN in value:
             data_dir.mkdir(parents=True, exist_ok=True)
         env_vars[key] = _substitute(value, ((DATA_TOKEN, str(data_dir)), (PORT_TOKEN, str(port))))
+    env_vars["PYTHONUNBUFFERED"] = "1"
     return env_vars
 
 
@@ -655,13 +757,42 @@ def _trapped() -> Iterator[None]:
             signal.signal(sig, handler)
 
 
-def _stream(stream: IO[str], tail: deque[str]) -> None:
-    """Drain the runner's merged output into the tail, stderr and the log."""
+@contextmanager
+def _muted() -> Iterator[None]:
+    """Ignore SIGINT/SIGTERM in this thread while inside; restore after."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _stream(
+    stream: IO[str], tail: deque[str], values: Sequence[str] = (), allow_open: bool = True
+) -> None:
+    """Drain the runner's merged output into the tail, stderr and the log.
+    Announced addresses go through runner_open unmasked; all else is masked."""
     with stream:
         for line in stream:
-            tail.append(line)
-            sys.stderr.write(line)
-            logger.info("%s", line.rstrip("\n"))
+            if runner_open.handle_line(line, tail, values, allow_open):
+                continue
+            masked = secrets.mask(line, values)
+            tail.append(masked)
+            sys.stderr.write(masked)
+            sys.stderr.flush()
+            logger.info("%s", masked.rstrip("\n"))
+
+
+def _secret_values(inv: Invocation, extra: Sequence[str] = ()) -> tuple[str, ...]:
+    """The owning package's stored and renewed values: what output is masked with."""
+    values = secrets.mask_values(inv.home, inv.package)
+    if not extra:
+        return values
+    return (*values, *tuple(extra))
 
 
 def _wait(inv: Invocation, process: subprocess.Popen[str], verb: str, tail: deque[str]) -> int:
@@ -681,14 +812,15 @@ def _wait(inv: Invocation, process: subprocess.Popen[str], verb: str, tail: dequ
 
 def _kill_group(process: subprocess.Popen[str]) -> None:
     """SIGTERM the runner's process group, SIGKILL it after the grace period."""
-    pgid = process.pid
-    _signal_group(pgid, signal.SIGTERM)
-    deadline = time.monotonic() + KILL_GRACE_S
-    while _group_alive(pgid) and time.monotonic() < deadline:
-        time.sleep(POLL_S)
-    _signal_group(pgid, signal.SIGKILL)
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        process.wait(timeout=KILL_GRACE_S)
+    with _muted():
+        pgid = process.pid
+        _signal_group(pgid, signal.SIGTERM)
+        deadline = time.monotonic() + KILL_GRACE_S
+        while _group_alive(pgid) and time.monotonic() < deadline:
+            time.sleep(POLL_S)
+        _signal_group(pgid, signal.SIGKILL)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=KILL_GRACE_S)
 
 
 def _signal_group(pgid: int, sig: int) -> None:

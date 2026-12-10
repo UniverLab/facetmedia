@@ -14,12 +14,14 @@ import hashlib
 import io
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -33,7 +35,7 @@ from facetmedia.cli import main
 from facetmedia.contract import FacetError
 from facetmedia.home import Home
 from facetmedia.registry import load_registry
-from facetmedia.registry_types import HostApp
+from facetmedia.registry_types import HostApp, Server
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 EXIT_INVALID_INPUT = 2
@@ -331,6 +333,47 @@ runner.main()
 '''
 
 
+#: A runner that renews a secret and then answers with an absent asset.
+RENEW_THEN_BREAK_RUNNER = '''"""Echo run; renews a secret, then answers with an absent asset."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from facet_runner_sdk import Request, Runner, renew_secret
+
+runner = Runner()
+
+
+@runner.verb("run")
+def run(req: Request) -> dict[str, Any]:
+    renew_secret("rotated", "fresh-value")
+    return {
+        "tool": {"name": "echo", "version": "0.1.0"},
+        "assets": [
+            {
+                "file": "missing.txt",
+                "name": "echo",
+                "kind": "text",
+                "mime": "text/plain",
+                "properties": {},
+                "params": {},
+                "seed": None,
+                "inputs": [],
+            }
+        ],
+    }
+
+
+@runner.verb("doctor")
+def doctor(req: Request) -> dict[str, Any]:
+    return {"checks": [{"name": "runner", "ok": True, "detail": "ready", "fix": ""}]}
+
+
+runner.main()
+'''
+
+
 # --- fixtures and helpers.
 
 
@@ -511,6 +554,25 @@ def test_run_echo_writes_the_asset_and_a_passed_record(
     assert license_section["models"] == []
     assert license_section["accepted"] == []
     assert license_section["commercial_use"] is True
+
+
+def test_a_run_renewal_warning_survives_a_later_step_failure(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    facet_home: Path,
+    swap_echo_runner: Callable[[str], None],
+) -> None:
+    """The verb stored a renewal; the result it answered breaks, so say both."""
+    swap_echo_runner(RENEW_THEN_BREAK_RUNNER)
+    piece = _piece(tmp_path)
+    out = tmp_path / "out"
+
+    code = main(["run", "echo.text", str(piece), "--out", str(out), "--json"])
+    error = _envelope(capsys)["error"]
+    assert code == EXIT_RUNNER_FAILED
+    assert error["code"] == "runner_failed"
+    assert error["details"]["warnings"] == ["echo renewed undeclared secret rotated (skipped)"]
+    assert list((facet_home / "tmp").glob(".facet-renewals-*")) == []
 
 
 def test_run_verify_failure_exits_3_and_keeps_asset_and_record(
@@ -967,6 +1029,43 @@ def test_runner_timeout_kills_the_group_and_exits_9(
     _assert_group_gone(pgid)
 
 
+def test_second_sigint_inside_kill_group_returns_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second Ctrl-C inside ``_kill_group`` never escapes as an error."""
+    package = load_registry(FIXTURES).packages["echo"]
+    inv = runner.Invocation(package, Home(tmp_path), tmp_path, tmp_path, "run-1")
+
+    class _FakeProcess:
+        pid = 424242
+
+        def __init__(self) -> None:
+            self.waits = 0
+
+        def wait(self, timeout: float | None = None) -> int:
+            self.waits += 1
+            if self.waits == 1:
+                raise runner.RunnerInterruptedError(signal.SIGINT)
+            return 0
+
+    sent: list[int] = []
+    monkeypatch.setattr(runner, "_signal_group", lambda pgid, sig: sent.append(sig))
+    alive = iter([True, False])
+    monkeypatch.setattr(runner, "_group_alive", lambda pgid: next(alive))
+
+    def fake_sleep(seconds: float) -> None:
+        # The trap turns a signal into a raise; an ignored signal stays silent.
+        if signal.getsignal(signal.SIGINT) is not signal.SIG_IGN:
+            raise runner.RunnerInterruptedError(signal.SIGINT)
+
+    monkeypatch.setattr(runner.time, "sleep", fake_sleep)
+    with pytest.raises(FacetError) as excinfo:
+        runner._wait(inv, _FakeProcess(), "auth", deque())  # type: ignore[arg-type]
+    assert excinfo.value.code == "runner_failed"
+    assert excinfo.value.message == "the auth run was interrupted; the runner was terminated"
+    assert sent == [signal.SIGTERM, signal.SIGKILL]
+
+
 # --- the runner protocol's unit tests (no subprocess, no network).
 
 
@@ -978,6 +1077,7 @@ def test_build_argv_substitutes_the_default_template(tmp_path: Path) -> None:
     assert argv == [
         "/env/venv/bin/python",
         "-I",
+        "-u",
         "/env/package/runner.py",
         "run",
         "--input",
@@ -985,6 +1085,44 @@ def test_build_argv_substitutes_the_default_template(tmp_path: Path) -> None:
         "--result",
         "/tmp/out",
     ]
+
+
+def test_default_template_starts_python_unbuffered(tmp_path: Path) -> None:
+    """`-u` sits right after `-I`: isolated mode ignores `PYTHONUNBUFFERED`."""
+    package = load_registry(FIXTURES).packages["echo"]
+    argv = runner.build_argv(
+        package, Home(tmp_path), Path("/env"), "run", Path("/tmp/in"), Path("/tmp/out")
+    )
+    assert argv[argv.index("-I") + 1] == "-u"
+
+
+def test_default_template_streams_a_line_before_the_runner_exits(tmp_path: Path) -> None:
+    """A print without flush is visible while the runner still sleeps."""
+    package = load_registry(FIXTURES).packages["echo"]
+    staged = tmp_path / "env" / "package"
+    staged.mkdir(parents=True)
+    staged.joinpath(package.entry).write_text(
+        "import time\nprint('hello')\ntime.sleep(30)\n", encoding="utf-8"
+    )
+    argv = runner.build_argv(
+        package,
+        Home(tmp_path),
+        tmp_path / "env",
+        "run",
+        tmp_path / "in",
+        tmp_path / "out",
+    )
+    argv[0] = sys.executable
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        assert process.stdout is not None
+        ready, _, _ = select.select([process.stdout], [], [], 10)
+        assert ready, "no runner line within 10s"
+        assert process.stdout.readline().strip() == "hello"
+        assert process.poll() is None
+    finally:
+        process.kill()
+        process.wait(timeout=10)
 
 
 def test_model_paths_map_ids_onto_models_direct(tmp_path: Path) -> None:
@@ -998,10 +1136,12 @@ def test_make_request_lists_assets_only_for_verify(tmp_path: Path) -> None:
     assert run_request["protocol"] == 1
     assert run_request["verb"] == "run"
     assert run_request["assets"] == []
+    assert run_request["renewals_file"] == ""
     verify_request = runner.make_request(
         "verify", "echo.text", {}, tmp_path, tmp_path, models, [tmp_path / "x.txt"]
     )
     assert verify_request["assets"] == [str(tmp_path / "x.txt")]
+    assert verify_request["renewals_file"] == ""
 
 
 def test_parse_run_result_rejects_a_listed_but_absent_file(tmp_path: Path) -> None:
@@ -1088,6 +1228,240 @@ def test_runner_env_hides_the_gpu_when_the_manifest_says_so(tmp_path: Path) -> N
     env_vars = runner.runner_env(Home(tmp_path), package)
     assert env_vars["CUDA_VISIBLE_DEVICES"] == ""
     assert env_vars["FACET_MODELS"].endswith("/models/direct")
+
+
+def test_runner_env_runs_the_runner_unbuffered(tmp_path: Path) -> None:
+    package = load_registry(FIXTURES).packages["echo"]
+    assert runner.runner_env(Home(tmp_path), package)["PYTHONUNBUFFERED"] == "1"
+
+
+def _server_invocation(tmp_path: Path, env: tuple[tuple[str, str], ...] = ()) -> runner.Invocation:
+    package = load_registry(FIXTURES).packages["echo"]
+    hosted = dataclasses.replace(
+        package,
+        server=Server(
+            repo="https://example.com/server.git",
+            rev="v1",
+            requirements="requirements.txt",
+            launch=("serve",),
+            health_url="http://127.0.0.1:{PORT}/health",
+            env=env,
+        ),
+    )
+    return runner.Invocation(hosted, Home(tmp_path), tmp_path, tmp_path, "run-1")
+
+
+def test_server_env_keeps_the_runner_unbuffered(tmp_path: Path) -> None:
+    assert runner._server_env(_server_invocation(tmp_path), 8123)["PYTHONUNBUFFERED"] == "1"
+
+
+def test_server_env_wins_over_a_manifest_pythonunbuffered(tmp_path: Path) -> None:
+    inv = _server_invocation(tmp_path, env=(("PYTHONUNBUFFERED", "0"),))
+    assert runner._server_env(inv, 8123)["PYTHONUNBUFFERED"] == "1"
+
+
+def test_runner_env_overrides_an_inherited_pythonunbuffered_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHONUNBUFFERED", "0")
+    package = load_registry(FIXTURES).packages["echo"]
+    assert runner.runner_env(Home(tmp_path), package)["PYTHONUNBUFFERED"] == "1"
+    assert runner._server_env(_server_invocation(tmp_path), 8123)["PYTHONUNBUFFERED"] == "1"
+
+
+def test_stream_shows_each_line_before_the_runner_exits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A runner line is on facet's stderr while the runner still runs."""
+    secret = "live-stream-secret-value"
+    read_fd, write_fd = os.pipe()
+    write_file = os.fdopen(write_fd, "w", buffering=8192)
+    monkeypatch.setattr(sys, "stderr", write_file)
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            f"print('signed in {secret}', flush=True); import time; time.sleep(30)",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    assert process.stdout is not None
+    tail: deque[str] = deque(maxlen=10)
+    worker = threading.Thread(target=runner._stream, args=(process.stdout, tail, (secret,)))
+    worker.start()
+    try:
+        seen = ""
+        deadline = time.monotonic() + 10
+        while "***" not in seen and time.monotonic() < deadline:
+            ready, _, _ = select.select([read_fd], [], [], 0.5)
+            if ready:
+                seen += os.read(read_fd, 65536).decode("utf-8")
+        assert "***" in seen
+        assert secret not in seen
+        assert process.poll() is None
+    finally:
+        process.kill()
+        process.wait(timeout=10)
+        worker.join(timeout=10)
+        write_file.close()
+        os.close(read_fd)
+
+
+class _TtyStderr:
+    """Capture facet's stderr with a controllable terminal flag."""
+
+    def __init__(self, tty: bool) -> None:
+        self.writes: list[str] = []
+        self._tty = tty
+
+    def write(self, text: str) -> int:
+        self.writes.append(text)
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+    def isatty(self) -> bool:
+        return self._tty
+
+
+def _announce_line(url: str) -> str:
+    return f"{runner_sdk.ANNOUNCE_MARKER}{url}\n"
+
+
+def test_stream_shows_announced_address_unmasked_but_logs_it_masked(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The marker line reaches stderr whole; the tail and log stay masked."""
+    secret = "sign-in-client-id-value"
+    url = f"https://accounts.example.invalid/sign-in?client_id={secret}"
+    stderr = _TtyStderr(tty=False)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    caplog.set_level("INFO", logger="facetmedia")
+    tail: deque[str] = deque(maxlen=10)
+    runner._stream(io.StringIO(_announce_line(url)), tail, (secret,), False)
+    shown = "".join(stderr.writes)
+    assert "open this address and sign in:\n" in shown
+    assert f"{url}\n" in shown
+    assert "opened in your browser" not in shown
+    tailed = "".join(tail)
+    assert secret not in tailed
+    assert runner_sdk.ANNOUNCE_MARKER not in tailed
+    assert "***" in tailed
+    assert secret not in caplog.text
+    assert runner_sdk.ANNOUNCE_MARKER not in caplog.text
+
+
+def test_stream_masks_a_plain_line_exactly_as_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A line without the marker is masked, kept and shown masked."""
+    secret = "plain-line-secret-value"
+    stderr = _TtyStderr(tty=False)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    tail: deque[str] = deque(maxlen=10)
+    runner._stream(io.StringIO(f"printed {secret}\n"), tail, (secret,), True)
+    assert "".join(stderr.writes) == "printed ***\n"
+    assert "".join(tail) == "printed ***\n"
+
+
+def test_announce_url_refuses_a_plain_http_address(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(ValueError, match="https://"):
+        runner_sdk.announce_url("http://accounts.example.invalid/sign-in")
+    assert capsys.readouterr().out == ""
+
+
+def test_announce_url_prints_the_marker_and_the_address(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    url = "https://accounts.example.invalid/sign-in?client_id=abc"
+    runner_sdk.announce_url(url)
+    assert capsys.readouterr().out == f"{runner_sdk.ANNOUNCE_MARKER}{url}\n"
+
+
+def test_stream_opens_the_announced_address_on_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A successful open prints the confirmation line on stderr."""
+    opened: list[str] = []
+
+    def fake_open(address: str) -> bool:
+        opened.append(address)
+        return True
+
+    monkeypatch.setattr("webbrowser.open", fake_open)
+    secret = "browser-client-id-value"
+    url = f"https://accounts.example.invalid/sign-in?client_id={secret}"
+    stderr = _TtyStderr(tty=True)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    tail: deque[str] = deque(maxlen=10)
+    runner._stream(io.StringIO(_announce_line(url)), tail, (secret,), True)
+    assert opened == [url]
+    shown = "".join(stderr.writes)
+    assert url in shown
+    assert "opened in your browser\n" in shown
+    assert secret not in "".join(tail)
+
+
+def test_stream_stays_silent_when_no_browser_takes_the_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused open prints nothing extra beyond the address itself."""
+    monkeypatch.setattr("webbrowser.open", lambda _address: False)
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    secret = "refused-client-id-value"
+    url = f"https://accounts.example.invalid/sign-in?client_id={secret}"
+    stderr = _TtyStderr(tty=True)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    tail: deque[str] = deque(maxlen=10)
+    runner._stream(io.StringIO(_announce_line(url)), tail, (secret,), True)
+    shown = "".join(stderr.writes)
+    assert url in shown
+    assert "opened in your browser" not in shown
+
+
+def test_stream_never_opens_off_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Off a terminal the address is shown but no open is attempted."""
+    opened: list[str] = []
+
+    def fail_open(address: str) -> bool:
+        opened.append(address)
+        raise AssertionError("must not open off a terminal")
+
+    monkeypatch.setattr("webbrowser.open", fail_open)
+    secret = "off-terminal-client-id"
+    url = f"https://accounts.example.invalid/sign-in?client_id={secret}"
+    stderr = _TtyStderr(tty=False)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    tail: deque[str] = deque(maxlen=10)
+    runner._stream(io.StringIO(_announce_line(url)), tail, (secret,), True)
+    assert url in "".join(stderr.writes)
+    assert opened == []
+
+
+def test_stream_never_opens_when_the_run_disallows_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """allow_open=False (the --json path) shows the address but never opens."""
+    opened: list[str] = []
+
+    def fail_open(address: str) -> bool:
+        opened.append(address)
+        raise AssertionError("must not open when disallowed")
+
+    monkeypatch.setattr("webbrowser.open", fail_open)
+    secret = "disallowed-client-id"
+    url = f"https://accounts.example.invalid/sign-in?client_id={secret}"
+    stderr = _TtyStderr(tty=True)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    tail: deque[str] = deque(maxlen=10)
+    runner._stream(io.StringIO(_announce_line(url)), tail, (secret,), False)
+    assert url in "".join(stderr.writes)
+    assert opened == []
 
 
 # --- the SDK's unit tests.
@@ -1250,6 +1624,7 @@ def test_make_request_writes_absolute_paths(
     assert request["piece_dir"] == os.path.abspath(str(Path("build_foto") / ".facet-tmp-x"))
     assert Path(str(request["out_dir"])).is_absolute()
     assert Path(str(request["piece_dir"])).is_absolute()
+    assert request["renewals_file"] == ""
 
 
 def test_host_arg_converts_the_absolute_path_for_an_exe(

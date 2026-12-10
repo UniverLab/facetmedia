@@ -28,6 +28,8 @@ The two verbs that look similar answer two different questions:
 | `facet describe` | show a capability's full contract | none |
 | `facet skill` | print the skill for facet or one package | none |
 | `facet config` | store where a host application lives | none |
+| `facet secret` | store, list, remove and rekey a tool's credentials | `set`, `rm` and `passphrase` exclusive; `list` none |
+| `facet auth` | guide a tool's sign-in step by step, or sign it out (`login`, `logout`) | exclusive |
 | `facet doctor` | check facet, the tool chain and this machine | shared |
 | `facet check` | re-verify an asset against its record | per manifest |
 | `facet run` | turn a piece into verified assets with records | per manifest |
@@ -74,14 +76,15 @@ the usual failure envelope, code `invalid_input`, instead.
 facet's identity is textual: most of every screen stays the terminal's own
 foreground, on the terminal's own background.
 
-One accent, Señal yellow, marks only what was verified: `passed` in a `run`
-or `check` result line, the `✓` of a finished pull line, `accepted` once a
-licence is accepted. Reasons, paths, sizes, times and hints are secondary
-text in Hueso tenue. Package names in plan tables and pull lines, and the
-wizard's step lines, are bold; no other hue appears anywhere. A failed
-result stays uncoloured, and its error line on stderr is prefixed `✗ `; a
-warning — a gate that timed out, a forced tier in
-the plan — is prefixed `! `.
+One accent, Señal yellow in bold, marks what the person should act on and
+what is verified. Commands, flags, metavars, prompts, the selected menu row,
+wizard step lines, and package names in plan tables and pull lines carry the
+accent; so does verified state: `passed` in a `run` or `check` result line,
+the `✓` of a finished pull line, `accepted` once a licence is accepted.
+Reasons, paths, sizes, times and hints are secondary text in Hueso tenue. No
+other hue appears anywhere. A failed result stays uncoloured, and its error
+line on stderr is prefixed `✗ `; a warning — a gate that timed out, a forced
+tier in the plan — is prefixed `! `.
 
 Styling follows each stream on its own: with `NO_COLOR` set, or on a stream
 that is not a terminal (a pipe or a CI log), every byte is the plain text it
@@ -185,14 +188,19 @@ the terminal, in the narrower TheDraw font ansiltr4 otherwise) and the
 detected machine (GPU and VRAM, RAM, free disk under the facet home, and
 each host app); then a facet checklist driven with the arrow keys and
 toggled with the space bar, each line showing the facet, this machine's
-plan for it, and their total disk. Facets with something installable
-start checked; installed packages are marked. Accepting shows the combined
+plan for it, and their total disk. All facets start unchecked; check the
+ones to install; installed packages are marked. Accepting shows the combined
 plan as a table, asks once (`[default: no]`), and installs with the same
 progress and summary as `facet pull <facet>`. Ctrl+C exits the wizard with
 code 130, printing `cancelled`, and installs nothing that had not already
 completed. Without a terminal, or with `--json`, the bare pull fails with
 `invalid_input` (exit 2), naming the facets and the two forms
 `facet pull <facet>` and `facet pull --package <name>`.
+
+A registry package whose `requires_facet` excludes this core is skipped before
+its manifest is read. Human output names each skipped package and the facet
+version it needs, with `uv tool upgrade facetmedia`; explicitly pulling one
+fails with `machine_cannot` (exit 5). JSON envelopes are unchanged.
 
 Flags: `--package NAME` (repeatable, installs that package explicitly and
 cannot be mixed with positional names), `--tier NAME`, `--cpu`, `--yes`,
@@ -315,7 +323,11 @@ Nothing is written or downloaded before the doctor's readiness checks
 (compatibility, platform, RAM, disk, GPU, host libraries — plus the
 package's own `doctor` verb at quick depth when it is already installed)
 and the licence check pass; a model needing acceptance fails with the
-exact `facet license accept <model>` command instead. A backend-owned
+exact `facet license accept <model>` command instead. A `doctor` row that
+names one of the package's declared `[[secrets]]` credentials never fails
+the pull: after the installed line the pull prints
+`sign in with facet auth login <package>` while one of its required
+secrets is still not stored. A backend-owned
 model (`backend = true`, served by the backend, never fetched) needs no
 download and is reported as `backend-owned`, but its terms still gate the
 run. An interrupted pull
@@ -340,8 +352,10 @@ Packages grouped by facet. Each package line carries its name, its weight
 installed package adds `installed <version>` and, when the snapshot's
 version is newer, `update: <installed> → <snapshot>`.
 
-Flags: `--available` (also list packages not installed; incompatible ones
-appear only in this form), `--facet NAME` (one facet's packages).
+Flags: `--available` (also list packages not installed), `--facet NAME` (one
+facet's packages). A package requiring a newer facet is omitted; human output
+names it, the facet version it needs and `uv tool upgrade facetmedia`. JSON
+continues to list only packages this core loaded, with no new envelope key.
 
 ```console
 $ facet list --available
@@ -393,6 +407,9 @@ inputs: clip (array, required), language (string, default es), speed (number, de
 installed: no
 ```
 
+`preview` names the capability's viewer and `preview_tool` its gallery
+tool (`{"label", "accepts"}`, or `null` when it declares none).
+
 `piece_example` in the `--json` data is the capability's first bundled
 example piece — the text `facet example <capability>` copies, with its
 top-level `capability` key removed — so it validates as it stands. A
@@ -401,7 +418,7 @@ instead, and `example_path` is then `null`; when there is one it is the
 example's path relative to the package directory
 (`examples/demo.toml`). `i18n` carries the capability's localized
 summaries by language tag (`{"es": {"summary": "…"}}`), `{}` when the
-manifest declares none; `summary` stays the English default. Lock: none.
+manifest declares none; `summary` stays the English default. `secrets` carries one `{name, description, required, set, obtain, produced_by}` row per credential the capability's package declares — never a value (`obtain` says where to get it; `produced_by: "auth"` means the package's `auth` verb mints it). Lock: none.
 
 Exit codes: `0`; `2` an unknown capability id, listing the known ids in
 `details.known`; a package name lists its capability ids in
@@ -470,15 +487,230 @@ Resolution tries the config key, then the package's environment variable
 
 ```console
 $ facet config set blender.path "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe" --json
-{"contract": 1, "data": {"key": "blender.path", "path": "/home/me/.facet/config.toml", "value": "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe"}, "facet": "0.1.0b1", "ok": true}
+{"contract": 1, "data": {"key": "blender.path", "path": "/home/me/.facet/config.toml", "value": "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe"}, "facet": "0.1.0b2", "ok": true}
 $ facet config list --json
-{"contract": 1, "data": {"keys": [{"app": "blender", "key": "blender.path", "set": true, "value": "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe"}], "path": "/home/me/.facet/config.toml"}, "facet": "0.1.0b1", "ok": true}
+{"contract": 1, "data": {"keys": [{"app": "blender", "key": "blender.path", "set": true, "value": "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe"}], "path": "/home/me/.facet/config.toml"}, "facet": "0.1.0b2", "ok": true}
 ```
 
 Lock: none.
 
 Exit codes: `0`; `2` an unknown key, an empty value, or a config file that
 is not valid TOML.
+
+## `facet secret`
+
+Holds the credentials a tool needs: an app password, API keys, OAuth tokens.
+A package declares the credentials it uses in its manifest (`[[secrets]]`,
+see [adding-a-package.md](adding-a-package.md#secrets)). Every package's
+credentials live in one encrypted vault, `<home>/secrets/vault.enc` (mode
+`0600`, inside an owner-only `0700` `secrets/` directory), written
+atomically and outside every environment, piece and record. Nothing deletes a
+value but `facet secret rm`: not `facet remove`, not `facet clean`. On first
+use, facet migrates any legacy per-package plain files under `secrets/` into
+the vault and removes them; a migration interrupted halfway loses nothing.
+
+- `facet secret set <package> <name>` — store one declared secret. The value
+  is read from a masked prompt at a terminal (one `*` per character, never
+  the value) and from stdin otherwise; it is
+  never taken from the command line, where the shell's history and the
+  process list would keep it. With no package and no name, when standard
+  input and output are both terminals, `facet secret set` walks the person
+  through choosing an installed package, then a credential, then its value,
+  repeating until every required credential is set or the person quits with
+  `done`. With no installed packages it prints `nothing selected` and exits
+  `0`. With `--json` and no arguments it never prompts: the missing
+  `<package> <name>` is `invalid_input`, exit 2. Off a terminal, bare
+  `facet secret set` also never prompts: `confirmation_required`, exit 11,
+  with a hint to name the package and secret. Cancelling the choice prints
+  `nothing selected` and exits `0` with nothing stored; a package that
+  declares no secrets says so and exits `0`.
+- `facet secret list [<package>]` — every declared secret of one package, or
+  of every package that declares any, with whether each is set. A secret that
+  says where to get it adds an `obtain:` line, one that names its page adds
+  a `link:` line, and one the browser sign-in
+  mints adds a `produced by:` line.
+- `facet secret rm <package> <name>` — remove one; a secret that is not
+  stored is a no-op with exit 0.
+- `facet secret passphrase` — set, change or remove the vault passphrase by
+  re-encrypting the vault. The passphrase is read from a hidden prompt at a
+  terminal and from stdin otherwise; an empty value removes the passphrase.
+
+```console
+$ printf '%s' "$BLUESKY_APP_PASSWORD" | facet secret set bluesky app-password
+bluesky app-password set
+$ facet secret list bluesky
+bluesky app-password required set: the app password from the Bluesky settings
+$ facet secret passphrase
+secrets passphrase set
+```
+
+Without a passphrase the vault still uses a machine-bound key, so runs and
+agents use secrets with no prompt. With a passphrase, a run that needs a
+secret asks for it at a terminal; without a terminal the passphrase comes
+from the environment variable `FACET_SECRETS_PASSPHRASE`, and when that is
+absent the run fails with `machine_cannot` and a hint naming that variable.
+A vault that does not decrypt (another user or machine, a wrong passphrase,
+or a damaged file) fails with `machine_cannot` and a hint to set the secrets
+again, and is never overwritten.
+
+**What the encryption protects against:** reading the vault file, copying it
+to another machine or user, and backups. **What it does not protect
+against:** a program running as the same user on the same machine when there
+is no passphrase, since that program can derive the same key.
+
+A name the package did not declare is `invalid_input`, and so is an empty
+secret value. Neither `list` nor any failure ever prints a stored value: a
+row carries the name, the description, whether the secret is required,
+whether it is set, and — when the manifest declares them — where to get it
+(`obtain`), the exact page to open (`link`), and whether the `auth` verb
+mints it (`produced_by`).
+
+Lock: `set`, `rm` and `passphrase` take it exclusively; `list` takes none.
+
+Exit codes: `0` (including a cancelled choice or a package that declares
+no secrets); `2` an unknown package, a name the package did not declare,
+an empty secret value, or bare `set --json` (missing `<package> <name>`);
+`5` the vault cannot be opened; `11` bare `set` with no terminal to
+choose on.
+
+## `facet auth`
+
+Signs tools in interactively, and signs them out again.
+`facet auth login [<package>]` is the explicit form of the same flow:
+`facet auth <package>` is its alias, so every doc, skill and hook that names
+it keeps working, and bare `facet auth` behaves exactly like
+`facet auth login`. A package may provide an `auth` verb for flows that need
+a browser — OAuth for X, YouTube or TikTok: the verb announces its
+sign-in address with `announce_url` (see
+[adding-a-package.md](adding-a-package.md#the-auth-verb)), facet prints it
+unmasked after `open this address and sign in:` so it can be copied, and
+opens it once in the browser at a terminal, printing `opened in your
+browser`. Under `--json` or off a terminal nothing is opened. The verb then
+listens on a loopback port and writes the tokens it obtained.
+A name the manifest did not declare fails a sign-in with `invalid_input`:
+a sign-in can never store a credential the package did not declare.
+
+With no package, when standard input and output are both terminals,
+`facet auth` and `facet auth login` run a guided wizard. It offers each
+installed package that declares a secret and is not fully signed in, one
+at a time: a single choice with nothing preselected, ending in a `done`
+row. A package that is already signed in is never offered: signed in means every required secret is stored, so an optional secret left unset does not keep the package on offer. A package whose
+installed version is older than the registry's is listed with the suffix
+`, outdated: facet pull <package>`; choosing it prints
+`<package> is outdated; run facet pull <package>, then try again`, returns
+to the menu, and runs nothing and asks for no secret. After the
+chosen package's flow ends, the menu shows again with the states
+recomputed, until the person picks `done`, cancels, or nothing is offered.
+When every package declaring a secret is signed in, it prints
+`every package is signed in; sign out with facet auth logout <package>`
+and exits `0`. For the chosen package the wizard asks only for the typed
+secrets the `auth` verb does not produce that are not already stored: it
+prints the secret's description and where to get it, reads the value with
+masked echo (one `*` per character, never the value), strips surrounding
+whitespace, and stores it through the same
+path `facet secret set` uses. A value already stored is kept silently and
+never asked about; a required secret may not be left empty, an optional
+one is skipped with an empty answer. Afterwards the package's `auth` verb
+runs when it has one; a failure prints the one-line reason and offers
+`retry`, `skip` or `quit`, keeping the secrets already stored. Packages
+with no `auth` verb get the typed prompts and the check only. Each package
+ends with one summary line — `signed in`, `signed in (package out of date)`,
+`partly set`, `failed` or `skipped` — from `facet doctor <package> --full`.
+When only the installed package is out of date, it prints
+`package out of date: facet pull <package>` before
+`<package>: signed in (package out of date)` and does not suggest
+logging out. When the check ends `failed` or `partly set`, the printed
+hint starts with
+`to start over: facet auth logout <package>`, followed by the check's
+detail and fix. The verdict reflects only that package's own readiness
+and doctor checks: an unrelated facet-wide failure (for example orphaned
+environments left by another package) still reports
+`<package>: signed in` with no start-over hint. When no installed package declares a secret, it says so,
+names `facet pull <package>` first, and exits `0`.
+
+With a package, at a terminal and without `--json`, the same per-package
+flow runs for that package alone — unless it is already signed in, which
+prints `<package> is already signed in; sign out first with facet auth
+logout <package>` and exits `0` without running anything. An outdated
+package exits `0` without running anything or asking for secrets — printing
+`<package> is outdated; run facet pull <package>, then try again` at a
+terminal or off a terminal, and returning `{"package": "<package>", "outdated": true}`
+under `--json`. With `--json`,
+or off a terminal, it behaves exactly as before: the package's `auth`
+verb runs once and stores what it returns, with no prompts and no doctor
+check. With `--json` and no package neither prompts: the missing
+`<package>` is `invalid_input`, exit 2. Off a terminal, both also never
+prompt: `confirmation_required`, exit 11, with a hint to name the package
+plus the `facet secret set <package> <name>` command for each typed
+secret still missing. Cancelling at any prompt stops cleanly:
+`nothing changed` when nothing was stored in this run, otherwise the names
+stored, and exit `0`. Interrupting while the browser sign-in is still
+waiting is the same clean cancel — no `retry` question is asked, and a
+second Ctrl-C pressed while the runner is being stopped never becomes an
+internal error. A value is never printed, logged or passed on;
+runners still receive secrets only through their environment.
+
+```console
+$ facet auth login youtube
+youtube oauth-token: the token shown after the browser sign-in
+  where to get it: the provider's developer console
+youtube oauth-token set
+youtube: stored oauth-token
+youtube: signed in
+$ facet auth youtube
+youtube: signed in
+```
+
+A package that is not installed is refused (`not_installed`, exit 7, with
+`facet pull <package>`). The verb's temporary directory is removed in every
+case, so the tokens it wrote exist only in the encrypted vault afterwards.
+
+### `facet auth logout [<package>]`
+
+Removes every stored sign-in secret of a package at once, with no
+per-secret questions. With a package it resolves that package the same way
+the login path does — it must exist, be installed (including an outdated
+version) and declare an `auth` verb — then removes every declared secret
+that currently holds a value in
+one step through `facet secret rm`'s path. With no package, at a terminal,
+it first offers each installed package holding at least one stored secret,
+one at a time: a single choice with nothing preselected, ending in a
+`done` row. A package whose installed version is older than the registry's
+is listed with the same suffix, `, outdated: facet pull <package>`, and
+can still be signed out: the stored secrets it declared are removed
+locally. A blank answer, EOF or `done` removes nothing and exits `0`,
+and a package holding no stored secret stays a no-op that reports
+`removed: []`. Afterwards it prints `<package>: removed a, b, c`, then the
+local-only notice and the `facet auth login <package>` hint.
+
+Logout is local only. It removes stored secrets and never calls the network,
+so it never revokes anything server-side: a token already issued stays valid
+at the provider until it expires. Signing back in is `facet auth login
+<package>`.
+
+```console
+$ facet auth logout x
+x: removed oauth-token, oauth-secret
+removed on this machine only; nothing was revoked on the server
+sign back in with `facet auth login x`
+```
+
+With a package `logout` never prompts, so it also works under `--json`
+(the data keeps its `package`, `removed`, `path` shape); with no package
+the missing `<package>` is `invalid_input`, exit 2, and off a terminal it
+refuses with `confirmation_required`, exit 11, instead of guessing. As a
+locking verb it accepts `--no-wait` and `--wait-timeout`.
+
+Lock: exclusive; `login` holds it around each store and the sign-in,
+`logout` around the removals. Exit codes: `0` (including a cancelled choice,
+`nothing changed`, `nothing stored`, or no package declaring a secret); `2`
+an unknown package, a returned name the manifest did not declare, bare
+`facet auth --json` or `facet auth login --json` (missing `<package>`), or
+bare `facet auth logout --json`; `7` the package is not installed; `9` the
+verb crashed or returned no `secrets` map; `11` bare `facet auth`,
+`facet auth login` or `facet auth logout` with no terminal to choose on.
+With a package, `--json` or off a terminal still refuses a package with no
+`auth` verb.
 
 ## `facet doctor`
 
@@ -491,8 +723,14 @@ repairs.
 
 Flags: `--full` (the full depth), `--quick` (accepted; the default; both
 flags together are `invalid_input`, exit 2), plus a target: nothing (facet
-and every installed package), a package name, or a capability id. The
-readiness list ends with `shared_modules`, which reports a stale `facet_lib`
+and every installed package), a package name, or a capability id. On a
+terminal, stderr carries one live `checking <package> (n/total)` line per
+package (`, full` with `--full`), erased before the report is printed;
+a pipe and `--json` stay silent. The
+`secrets` check lists every credential the package declares with whether it
+is set — never a value — and fails on a required one that is not stored with
+the exact `facet secret set` or `facet auth` command; it never gates a pull
+or a run. The readiness list ends with `shared_modules`, which reports a stale `facet_lib`
 copy with the fix `facet pull <package>`; just before it, `browser` reports a
 declared Chromium extraction whose `.facet-verified` marker does not hold the
 declared sha256 or whose executable is missing, with the same fix, and
@@ -537,7 +775,7 @@ facet:
   ✓ orphans: no orphaned environments, servers or models
   ✓ gpu: none
 ascii (installed):
-  ✓ compatible: requires_facet >=0.1.0b1,<0.2 satisfied by facet 0.1.0b1, protocol 1
+  ✓ compatible: requires_facet >=0.1.0b1,<0.2 satisfied by facet 0.1.0b2, protocol 1
   ✓ platform: linux in [linux]
   ✓ ram: total 19.53 GB, available 16.49 GB, need 1.0 GB
   ✓ disk: free 635.44 GB, need 0.00 GB (1.01 GB already installed)
@@ -545,6 +783,7 @@ ascii (installed):
   ✓ host_libs: the package needs no host libraries
   ✓ installed: installed at /tmp/opencode/facet-docs/envs/ascii/0.1.0
   ✓ licenses: no model requires acceptance
+  ✓ secrets: no secrets declared
   ✓ models: 1 model(s) present
   ✓ browser: no browser declared
   ✓ ffmpeg: no ffmpeg declared
@@ -553,7 +792,7 @@ ascii (installed):
   ✓ figlet_font: dos_rebel is installed with pyfiglet
   ✓ mono_font: sometype-mono 64308 bytes, opens with Pillow
 ffmpeg (installed):
-  ✓ compatible: requires_facet >=0.1.0b1,<0.2 satisfied by facet 0.1.0b1, protocol 1
+  ✓ compatible: requires_facet >=0.1.0b1,<0.2 satisfied by facet 0.1.0b2, protocol 1
   ✓ platform: linux in [linux]
   ✓ ram: total 19.53 GB, available 16.44 GB, need 1.0 GB
   ✓ disk: free 635.43 GB, need 0.00 GB (1.01 GB already installed)
@@ -561,6 +800,7 @@ ffmpeg (installed):
   ✓ host_libs: the package needs no host libraries
   ✓ installed: installed at /tmp/opencode/facet-docs/envs/ffmpeg/0.1.0
   ✓ licenses: no model requires acceptance
+  ✓ secrets: no secrets declared
   ✓ models: the package has no models
   ✓ browser: no browser declared
   ✓ ffmpeg: no ffmpeg declared
@@ -590,7 +830,7 @@ Flags: none; the argument is the asset or its `<asset>.facet.json` record.
 $ facet check /tmp/opencode/facet-docs/assets/canopy.txt
 /tmp/opencode/facet-docs/assets/canopy.txt passed
 $ facet check /tmp/opencode/facet-docs/assets/canopy.txt --json
-{"contract": 1, "data": {"asset": "/tmp/opencode/facet-docs/assets/canopy.txt", "capability": "ascii.banner", "fresh": {"metrics": {"columns": 60, "rows": 9}, "passed": true, "thresholds": {}, "verifier": "ascii-pyfiglet"}, "passed": true, "recorded": {"metrics": {"columns": 60, "rows": 9}, "status": "passed"}}, "facet": "0.1.0b1", "ok": true}
+{"contract": 1, "data": {"asset": "/tmp/opencode/facet-docs/assets/canopy.txt", "capability": "ascii.banner", "fresh": {"metrics": {"columns": 60, "rows": 9}, "passed": true, "thresholds": {}, "verifier": "ascii-pyfiglet"}, "passed": true, "recorded": {"metrics": {"columns": 60, "rows": 9}, "status": "passed"}}, "facet": "0.1.0b2", "ok": true}
 ```
 
 The argument is the asset or its record; the printed line and `data.asset`
@@ -625,8 +865,60 @@ environment, verifies every asset, and writes the records.
 Flags: `--out DIR` (default: the piece's directory), `--no-verify`,
 `--no-pull` (fail `not_installed` instead of pulling an absent or changed
 package), `--timeout SECONDS` (kill the runner's process group),
-`--ephemeral` (install for this run, remove the environment after), and
+`--ephemeral` (install for this run, remove the environment after),
+`--dry-run` and `--yes` (outward capabilities only, see below), and
 `-v`/`--verbose`.
+
+### An outward capability
+
+A capability of kind `post` is outward: it sends the piece out rather than
+writing a file. Two flags shape a run of one, and both are refused on any
+other capability with `invalid_input` (exit 2):
+
+- `--dry-run` calls the runner's `dry-run` verb. It sends nothing, writes
+  nothing into the output folder, and shows what would be sent per post: the
+  rendered text, the media, the target account, warnings (the network's
+  length, a link that raises the cost) and the runner's cost estimate. At a
+  terminal it prints those lines; with `--json` it is `data.preview` and
+  `data.dry_run: true`.
+- `--yes` sends without asking. Without it, a run at a terminal shows the
+  dry-run preview and asks; anything but yes prints `nothing sent` and exits
+  `0`. With `--json` or without a terminal it fails with
+  `confirmation_required` (exit 11) and the preview in `error.details`.
+  No other flag or setting implies `--yes`.
+
+A real outward run writes a **receipt** beside the piece's other outputs —
+`<piece>.post.json`, or `<capability>.post.json` for a piece read from
+stdin — and its record, exactly like any other asset:
+
+```console
+$ facet run bluesky.send talk.toml --yes
+talk.post.json talk.post passed
+out .
+```
+
+The receipt names the network, the account, the post ids and URLs, the state
+the network answered (`published`, `draft`, `private`, `scheduled`, or
+`unknown` when the network forbids read-back), the
+source assets with their record hashes, the cost as the runner reported it,
+and `sent_at`/`verified_at` as ISO 8601 in UTC. Verification reads the post
+back: it passes only when the state and the media count match, so a post the
+network holds as a draft is never reported as published, while a network that
+forbids read-back passes when both `run` and `verify` answer `unknown`.
+`--no-verify` is refused for an outward capability (exit 2).
+
+Before anything is confirmed or sent, a real run refuses an output folder
+that already holds its receipt: `invalid_input` (exit 2), the hint naming
+both ways to send it again on purpose — remove the receipt, or choose
+another output folder with `--out`. A dry run still renders its preview and
+adds a warning. facet never retries an outward run; when the runner reports
+that a request left but a later step failed, the receipt is kept with
+`state: "unknown"` and the error says the post may exist and where to
+check.
+
+A package that talks to a network declares its credentials (see
+[adding-a-package.md](adding-a-package.md#secrets)); the run refuses one
+whose required secret is not stored before the runner starts.
 
 An install this run does itself follows the `facet pull` rules: the live
 phase line at a terminal and the one line naming the package, its version,
@@ -648,6 +940,17 @@ when the run ends — a server lives for one run, never as a daemon.
 For a package that declares `[engine.source]`, the runner's environment
 carries `FACET_SOURCE_DIR` with the path of its pinned checkout; the runner
 puts it on `sys.path` itself.
+
+A package that declares a required secret (`[[secrets]]` with
+`required = true`) refuses a run whose value is not stored, before any pull
+and before the runner starts: `machine_cannot` (exit 5) naming the missing
+secret and the exact `facet secret set <package> <name>` — or
+`facet auth <package>` when the package provides that verb. The runner
+receives its own set secrets as `FACET_SECRET_<NAME>` variables and never
+another package's, and any stored value it prints is replaced with `***`
+before facet keeps or shows that output — except a sign-in address the
+runner announces with `announce_url`, which facet shows unmasked on stderr
+(and still keeps and logs masked).
 
 ```console
 $ facet run ffmpeg.normalize normalize.toml
@@ -672,7 +975,7 @@ $ facet run ffmpeg.normalize empty.toml
 invalid inputs for ffmpeg.normalize
 clip: required
 $ facet run ffmpeg.normalize empty.toml --json
-{"contract": 1, "error": {"code": "invalid_input", "details": {"errors": [{"field": "clip", "problem": "required"}]}, "hint": "clip: required", "message": "invalid inputs for ffmpeg.normalize"}, "facet": "0.1.0b1", "ok": false}
+{"contract": 1, "error": {"code": "invalid_input", "details": {"errors": [{"field": "clip", "problem": "required"}]}, "hint": "clip: required", "message": "invalid inputs for ffmpeg.normalize"}, "facet": "0.1.0b2", "ok": false}
 ```
 
 Each entry in `details.errors` carries `field` and `problem`; a `pattern`
@@ -694,7 +997,8 @@ check; `2` bad arguments, an invalid piece, an unknown capability, or an
 asset that would overwrite a path input of the same run; `4` a model the
 piece selects needs acceptance — only the gated models the piece actually
 selects are required (see [licenses.md](licenses.md)); `5` the machine
-gate refuses; `7` `--no-pull` on an
+gate refuses, including a required secret that is not set (the hint names
+`facet secret set` or `facet auth`); `7` `--no-pull` on an
 absent or changed package; `9` the runner crashed or broke the protocol.
 
 ## `facet example`
@@ -771,10 +1075,23 @@ it gone fails with `not_installed` and the hint `facet pull <package>`.
 
 The argument is optional. A folder, or no argument at all (the current
 directory), previews every asset below it that has a sibling record as one
-gallery, sorted by path; starting the gallery starts no runner and each
-asset is `fresh`, `stale` or `missing`. Opening a `stale` or `missing`
-card whose package is still installed builds its preview through the
-runner's `preview` verb; a failed build answers 500 and leaves the card.
+gallery; `--json` lists them in path order, the served gallery shows them
+newest first — see [preview.md](preview.md). Starting the gallery starts no
+runner and each asset is `fresh`, `stale` or `missing`. Opening a `stale` or
+`missing` card whose package is still installed builds its preview through
+the runner's `preview` verb; a failed build answers 500 and leaves the card.
+
+A gallery card may offer tool buttons from installed packages: each card's
+`tools` lists the `{"package", "label"}` entries whose
+`preview_tool.accepts` matches it, and `/gallery.json` also carries the
+`tool_token`. `POST /tool/<n>/<package>` starts that package's long-running
+`serve` verb for the card's asset — `inputs` of `asset`, `port` and `token` —
+and answers `{"url"}` once the tool's `/health` turns healthy (up to 15 s),
+or 502 with the tool's last lines. The request needs the gallery's own
+`X-Facet-Token`, this server's `Origin` when present, and
+`127.0.0.1:<port>` as `Host`; anything else gets 403. Stopping the gallery
+stops the tools it started. `facet preview --json` and the one-asset
+server are unchanged.
 
 Flags: `--no-open` (print the viewer URL only), `--port PORT`,
 `--idle-timeout SECONDS` (stop the server after idle; default 600),
@@ -782,15 +1099,15 @@ Flags: `--no-open` (print the viewer URL only), `--port PORT`,
 
 ```console
 $ facet preview assets/canopy.txt --json
-{"contract": 1, "data": {"asset": "assets/canopy.txt", "images": [], "preview": {"fields": {"columns": 60, "font": "dos_rebel", "rows": 9}, "kind": "text", "preview": 1, "summary": "DOS Rebel · 60×9"}, "record": {"name": "canopy", "kind": "text", "…": "the full record"}}, "facet": "0.1.0b1", "ok": true}
+{"contract": 1, "data": {"asset": "assets/canopy.txt", "images": [], "preview": {"fields": {"columns": 60, "font": "dos_rebel", "rows": 9}, "kind": "text", "preview": 1, "summary": "DOS Rebel · 60×9"}, "record": {"name": "canopy", "kind": "text", "…": "the full record"}}, "facet": "0.1.0b2", "ok": true}
 $ facet preview out/thesis.pdf --json              # a document: pages ride on images
-{"contract": 1, "data": {"asset": "out/thesis.pdf", "images": ["/abs/out/preview/page-01.png", "…", "/abs/out/preview/page-10.png"], "preview": {"kind": "document", "page_count": 11, "pages": ["preview/page-01.png", "…", "preview/page-11.png"], "preview": 1, "summary": "a footnoted draft", "truncated": true}, "record": {"name": "thesis", "kind": "document", "…": "the full record"}}, "facet": "0.1.0b1", "ok": true}
+{"contract": 1, "data": {"asset": "out/thesis.pdf", "images": ["/abs/out/preview/page-01.png", "…", "/abs/out/preview/page-10.png"], "preview": {"kind": "document", "page_count": 11, "pages": ["preview/page-01.png", "…", "preview/page-11.png"], "preview": 1, "summary": "a footnoted draft", "truncated": true}, "record": {"name": "thesis", "kind": "document", "…": "the full record"}}, "facet": "0.1.0b2", "ok": true}
 $ facet preview assets/canopy.txt --no-open
 http://127.0.0.1:39651/viewer/index.html?asset=canopy.txt
 $ facet preview out/thesis.pdf --no-open           # a document: its viewer, same route
 http://127.0.0.1:39651/viewer/index.html?asset=thesis.pdf
 $ facet preview pieces --kind image --json         # a folder: one entry per asset
-{"contract": 1, "data": {"assets": [{"asset": "caja/caja-product.png", "bytes": 48213, "capability": "conjure.image", "created": "2026-11-12T10:04:11Z", "duration_s": null, "facet": "image", "kind": "image", "preview": {"preview": 1, "…": "the parsed preview"}, "preview_state": "fresh", "verified": true}, "…"], "folder": "pieces"}, "facet": "0.1.0b1", "ok": true}
+{"contract": 1, "data": {"assets": [{"asset": "caja/caja-product.png", "bytes": 48213, "capability": "conjure.image", "created": "2026-11-12T10:04:11Z", "duration_s": null, "facet": "image", "kind": "image", "preview": {"preview": 1, "…": "the parsed preview"}, "preview_state": "fresh", "verified": true}, "…"], "folder": "pieces"}, "facet": "0.1.0b2", "ok": true}
 $ facet preview pieces --no-open                    # the gallery page, one server
 http://127.0.0.1:39651/gallery/index.html
 ```
@@ -895,11 +1212,15 @@ Flags: none; the argument is the directory.
 ```console
 $ facet registry validate ../facetmedia-registry
 $ facet registry validate ../facetmedia-registry --json
-{"contract": 1, "data": {"packages": ["ascii", "cad", "ffmpeg", "kokoro", "whisper"], "path": "../facetmedia-registry", "valid": true}, "facet": "0.1.0b1", "ok": true}
+{"contract": 1, "data": {"packages": ["ascii", "cad", "ffmpeg", "kokoro", "whisper"], "path": "../facetmedia-registry", "valid": true}, "facet": "0.1.0b2", "ok": true}
 ```
 
 A clean registry prints nothing and exits 0 — no news is the clean news.
 Problems print to stderr as `file: key: problem`, and with `--json` the
-same list is in `details.errors`. Lock: none.
+same list is in `details.errors`. Unlike the user commands, which skip what
+they cannot load, validate stays strict: a package needing a newer facet is
+reported as `package.toml: requires_facet: needs facet ...`, and an unknown
+facet label table as `index.toml: facets.<name>: unknown to facet ...`.
+Lock: none.
 
 Exit codes: `0` clean; `2` problems found.

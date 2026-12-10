@@ -16,7 +16,7 @@ MIN_BROKEN_PROBLEMS = 3
 
 MANIFEST_TEMPLATE = """name = "missing"
 version = "0.1.0"
-requires_facet = ">=0.1.0"
+requires_facet = ">=0.1.0b1,<0.2"
 protocol = 1
 provider = "test"
 tool_name = "Test"
@@ -129,6 +129,24 @@ def test_validate_clean_json_output(capsys: pytest.CaptureFixture[str]) -> None:
     assert envelope["data"]["packages"] == ["echo", "future", "termsy"]
 
 
+def test_validate_ahead_registry_reports_floor_and_unknown_index_facet(
+    ahead_registry: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["registry", "validate", str(ahead_registry), "--json"]) == EXIT_INVALID
+    envelope = json.loads(capsys.readouterr().out)
+    errors = envelope["error"]["details"]["errors"]
+    found = {(item["file"], item["key"], item["problem"]) for item in errors}
+    assert (
+        "packages/ahead/package.toml",
+        "requires_facet",
+        "needs facet >=9",
+    ) in found
+    assert ("index.toml", "facets.hologram", "unknown to facet 0.1.0b2") in found
+    assert not any(item["key"] == "facet" for item in errors)
+    assert not any(item["key"] == "capabilities.future.kind" for item in errors)
+    assert not any(item["key"] == "future.section" for item in errors)
+
+
 def test_validate_broken_exit_2() -> None:
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
@@ -233,14 +251,19 @@ def _inline_viewer(root: Path, name: str) -> None:
 
 
 def _manifest_with_capability(kind: str, *, preview: bool) -> str:
-    """The template manifest plus one `test` capability of kind `kind`."""
+    """The template manifest plus one `test` capability of kind `kind`.
+
+    A `post` capability must also be declared outward and every other kind
+    must not be; the validation pair below covers the preview rule alone.
+    """
     table = '\n[capabilities.test.preview]\nviewer = "generic"\n' if preview else ""
+    outward = "\noutward = true" if kind == "post" else ""
     return (
         MANIFEST_TEMPLATE
         + f"""
 [capabilities.test]
 summary = "test"
-kind = "{kind}"
+kind = "{kind}"{outward}
 {table}"""
     )
 
@@ -294,6 +317,46 @@ def test_validate_rejects_a_runner_without_a_doctor_verb(tmp_path: Path) -> None
     found = _problems(tmp_path)
     assert ("packages/missing/runner.py", "runner.verb", "missing doctor verb") in found
     assert main(["registry", "validate", str(tmp_path)]) == EXIT_INVALID
+
+
+SERVE_STUB = (
+    DOCTOR_STUB
+    + """
+@runner.verb("serve")
+def serve(req: Request) -> dict[str, Any]:
+    return {}
+"""
+)
+
+
+def _manifest_with_tool() -> str:
+    """One text capability declaring a gallery tool."""
+    return _manifest_with_capability("text", preview=True) + (
+        '\n[capabilities.test.preview_tool]\nlabel = "Mark"\naccepts = ["text", ".txt"]\n'
+    )
+
+
+def _complete_tool_package(tmp_path: Path, runner_text: str) -> None:
+    """A complete tool-declaring package with ``runner_text`` as its runner."""
+    pkg_dir = _write_package(tmp_path, _manifest_with_tool())
+    (pkg_dir / "pyproject.toml").write_text(
+        '[project]\nname = "test"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    (pkg_dir / "uv.lock").write_text("", encoding="utf-8")
+    (pkg_dir / "runner.py").write_text(runner_text, encoding="utf-8")
+    _inline_viewer(tmp_path, "generic")
+
+
+def test_validate_rejects_a_tool_without_a_serve_verb(tmp_path: Path) -> None:
+    _complete_tool_package(tmp_path, DOCTOR_STUB)
+    found = _problems(tmp_path)
+    assert ("packages/missing/runner.py", "runner.verb", "missing serve verb") in found
+    assert main(["registry", "validate", str(tmp_path)]) == EXIT_INVALID
+
+
+def test_validate_accepts_a_tool_with_a_serve_verb(tmp_path: Path) -> None:
+    _complete_tool_package(tmp_path, SERVE_STUB)
+    assert _problems(tmp_path) == set()
 
 
 def _package_with_uses(

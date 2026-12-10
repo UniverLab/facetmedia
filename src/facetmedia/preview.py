@@ -59,6 +59,7 @@ from facetmedia.preview_server import (
     make_server,
     serve,
 )
+from facetmedia.preview_tool import card_tools
 from facetmedia.registry import Capability
 
 __all__ = [
@@ -98,10 +99,11 @@ def _single_mode(args: argparse.Namespace, run_id: str) -> tuple[dict[str, objec
     stored = record.read_record(args.asset)
     capability_id = _capability_of(stored, args.asset)
     preview_file = asset_path.parent / (asset_path.name + PREVIEW_SUFFIX)
+    warnings: list[str] = []
     if preview_state(asset_path, preview_file) == FRESH:
         preview_data = _load_preview(preview_file)
     else:
-        preview_data = rebuild(home, run_id, capability_id, stored, asset_path)
+        preview_data, warnings = rebuild(home, run_id, capability_id, stored, asset_path)
     images = _images(preview_data, asset_path.parent)
     _mark_truncated(preview_data)
     shown = images[:PAGE_LIMIT] if isinstance(preview_data.get("pages"), list) else images
@@ -111,6 +113,8 @@ def _single_mode(args: argparse.Namespace, run_id: str) -> tuple[dict[str, objec
         "preview": preview_data,
         "images": [str(path) for path in shown],
     }
+    if warnings:
+        data["warnings"] = list(warnings)
     if bool(getattr(args, "json", False)):
         return data, 0
     _show(args, preview_data, _capability(capability_id), asset_path, preview_file)
@@ -125,15 +129,22 @@ def _folder_mode(args: argparse.Namespace, folder: Path) -> tuple[dict[str, obje
     if bool(getattr(args, "json", False)):
         return {"folder": name, "assets": [entry_data(entry) for entry in entries]}, 0
     openable = installed_packages(entry.package for entry in entries)
+    tools = card_tools(entries)
     gallery_root = registry.registry_dir() / "viewers" / "gallery"
     if not (gallery_root / "index.html").is_file():
         print(text_table(entries, name))
-        return gallery_data(entries, name, openable=openable), 0
+        return gallery_data(entries, name, openable=openable, tools=tools), 0
     if not _is_tty():
-        print(json.dumps(gallery_data(entries, name, openable=openable), indent=2, sort_keys=True))
-        return gallery_data(entries, name, openable=openable), 0
-    _serve_gallery(args, entries, gallery_root, name)
-    return gallery_data(entries, name, openable=openable), 0
+        print(
+            json.dumps(
+                gallery_data(entries, name, openable=openable, tools=tools),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+        return gallery_data(entries, name, openable=openable, tools=tools), 0
+    _serve_gallery(args, entries, gallery_root, name, folder, kinds)
+    return gallery_data(entries, name, openable=openable, tools=tools), 0
 
 
 def _kind_filter(kind: object) -> frozenset[str] | None:
@@ -151,6 +162,8 @@ def _serve_gallery(
     entries: tuple[FolderAsset, ...],
     gallery_root: Path,
     folder_name: str,
+    folder: Path,
+    kinds: frozenset[str] | None,
 ) -> None:
     """Serve the cards and their assets on 127.0.0.1 until Ctrl+C or idle."""
     site = GallerySite(
@@ -158,6 +171,8 @@ def _serve_gallery(
         kit_root=gallery_root.parent / "_kit",
         folder_name=folder_name,
         assets=entries,
+        folder=folder,
+        kinds=kinds,
     )
     try:
         server = make_gallery_server(getattr(args, "port", None), site)
