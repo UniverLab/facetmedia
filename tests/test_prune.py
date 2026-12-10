@@ -18,6 +18,7 @@ import pytest
 from facetmedia import prune as prune_module
 from facetmedia.cli import main
 from facetmedia.home import Home
+from facetmedia.registry import load_active_registry
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 TERMSY_MODEL = "termsy-weights"
@@ -367,6 +368,58 @@ def test_clean_removes_old_and_partial_snapshots_offline(
     assert not partial.exists()
     assert (in_use / "index.toml").is_file()
     assert CURRENT_COMMIT not in reasons
+
+
+# --- orphans() under and without a FACET_REGISTRY override.
+
+
+def test_orphans_full_without_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FACET_REGISTRY", raising=False)
+    home = Home.from_env()
+    in_use = home.registry_dir(CURRENT_COMMIT)
+    shutil.copytree(FIXTURES, in_use)
+    (in_use / ".complete").write_text(f"{CURRENT_COMMIT}\n", encoding="utf-8")
+    home.state_file("registry.json").write_text(
+        json.dumps({"commit": CURRENT_COMMIT, "ref": "main"}),
+        encoding="utf-8",
+    )
+    reg = load_active_registry()
+    stale = _plant_env(home, "echo", "0.0.9")
+    unknown = _plant_env(home, "gone-package", "0.1.0")
+    orphan = home.model_dir("unlisted-weights")
+    orphan.mkdir(parents=True)
+    (orphan / "blob").write_bytes(PAYLOAD)
+
+    reasons = {item.path: item.reason for item in prune_module.orphans(home, reg)}
+    assert reasons[stale] == "stale-version"
+    assert reasons[unknown] == "orphan-package"
+    assert reasons[orphan] == "orphan-model"
+
+
+def test_orphans_skips_cross_registry_with_override(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    local = tmp_path / "local-registry"
+    shutil.copytree(FIXTURES, local)
+    _registry(monkeypatch, local)
+    home = Home.from_env()
+    reg = load_active_registry()
+    unfinished = _plant_env(home, "termsy", "0.1.0", complete=False)
+    part = home.tmp_dir / "hf-weights.1a2b.part"
+    part.write_bytes(PAYLOAD)
+    stale = _plant_env(home, "echo", "0.0.9")
+    unknown = _plant_env(home, "gone-package", "0.1.0")
+    orphan = home.model_dir("unlisted-weights")
+    orphan.mkdir(parents=True)
+    (orphan / "blob").write_bytes(PAYLOAD)
+
+    items = prune_module.orphans(home, reg)
+    by_path = {item.path: item.reason for item in items}
+    assert by_path[unfinished] == "incomplete-env"
+    assert stale not in by_path
+    assert unknown not in by_path
+    assert orphan not in by_path
+    assert part.exists()
 
 
 def test_clean_removes_old_log_directories_only(

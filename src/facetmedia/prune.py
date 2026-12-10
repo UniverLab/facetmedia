@@ -248,11 +248,14 @@ def orphans(home: Home, registry: Registry) -> list[GcItem]:
     Only these families, so ``facet doctor`` can report the disk an orphaned
     install is holding without listing logs or scratch as a problem.
     """
-    return [
+    items = [
         *_env_items(home, registry),
         *_server_items(home, registry),
         *_model_items(home, registry),
     ]
+    if override_dir() is not None:
+        return [i for i in items if i.reason in (INCOMPLETE_ENV, INCOMPLETE_SERVER)]
+    return items
 
 
 def gc_sweep(home: Home, registry: Registry, dry_run: bool = False) -> dict[str, object]:
