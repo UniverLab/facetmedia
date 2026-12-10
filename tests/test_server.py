@@ -790,8 +790,14 @@ def test_orphaned_server_checkouts_are_listed_then_freed_by_clean(
     tmp_path: Path,
 ) -> None:
     monkeypatch.setenv("FACET_HOME", str(tmp_path / "facet-home"))
-    monkeypatch.setenv("FACET_REGISTRY", str(world.registry))
+    monkeypatch.delenv("FACET_REGISTRY", raising=False)
     home = Home.from_env()
+    snapshot = home.registry_dir("a" * 40)
+    shutil.copytree(world.registry, snapshot)
+    (snapshot / ".complete").write_text(f"{'a' * 40}\n", encoding="utf-8")
+    home.state_file("registry.json").write_text(
+        json.dumps({"commit": "a" * 40, "ref": "main"}), encoding="utf-8"
+    )
     registry = load_registry(world.registry)
     gone = _plant_checkout(home, "gone", "1.0.0", "b" * SHORT_REV)
     version_dir = gone.parent

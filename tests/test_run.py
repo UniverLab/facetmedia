@@ -834,6 +834,72 @@ def test_run_runner_exit_1_is_runner_failed_with_its_output(
     assert list(out.glob(".facet-tmp-*/.facet-request")) != []
 
 
+def _unit_inv(tmp_path: Path) -> runner.Invocation:
+    package = load_registry(FIXTURES).packages["echo"]
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    return runner.Invocation(package, Home(tmp_path), tmp_path, temp_dir, "run-1")
+
+
+def test_call_exit_2_is_invalid_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    inv = _unit_inv(tmp_path)
+
+    def fake_run_client(
+        _inv: runner.Invocation, _verb: str, _argv: Any, tail: Any, _server_url: Any
+    ) -> int:
+        tail.append("noise\n")
+        tail.append("error: bad crs\n")
+        return 2
+
+    monkeypatch.setattr(runner, "_run_client", fake_run_client)
+    request = runner.make_request("run", "echo.text", {}, tmp_path, tmp_path, {})
+    with pytest.raises(FacetError) as excinfo:
+        runner.call(inv, "run", request)
+    err = excinfo.value
+    assert err.code == "invalid_input"
+    assert "bad crs" in err.message
+    assert "bad crs" in str(err.details.get("output", ""))
+    assert Path(str(err.details.get("log", ""))).name != ""
+    assert Path(str(err.details.get("temp", ""))).name != ""
+
+
+def test_call_exit_2_without_error_line_uses_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inv = _unit_inv(tmp_path)
+
+    def fake_run_client(
+        _inv: runner.Invocation, _verb: str, _argv: Any, tail: Any, _server_url: Any
+    ) -> int:
+        tail.append("some warning\n")
+        return 2
+
+    monkeypatch.setattr(runner, "_run_client", fake_run_client)
+    request = runner.make_request("run", "echo.text", {}, tmp_path, tmp_path, {})
+    with pytest.raises(FacetError) as excinfo:
+        runner.call(inv, "run", request)
+    assert excinfo.value.code == "invalid_input"
+    assert excinfo.value.message == "runner run rejected the input"
+
+
+def test_call_exit_1_is_runner_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    inv = _unit_inv(tmp_path)
+
+    def fake_run_client(
+        _inv: runner.Invocation, _verb: str, _argv: Any, tail: Any, _server_url: Any
+    ) -> int:
+        tail.append("error: boom\n")
+        return 1
+
+    monkeypatch.setattr(runner, "_run_client", fake_run_client)
+    request = runner.make_request("run", "echo.text", {}, tmp_path, tmp_path, {})
+    with pytest.raises(FacetError) as excinfo:
+        runner.call(inv, "run", request)
+    err = excinfo.value
+    assert err.code == "runner_failed"
+    assert "exit code 1" in err.message
+
+
 def test_run_verify_exit_0_without_a_result_is_runner_failed(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,

@@ -10,6 +10,9 @@ import pytest
 
 from facetmedia import runner_sdk
 
+#: The SDK's exit code for caller bad input; mirrors ``runner_sdk.INVALID_INPUT_EXIT``.
+INVALID_INPUT_EXIT = 2
+
 
 def _request_file(tmp_path: Path, package: str | None) -> Path:
     data: dict[str, Any] = {
@@ -43,10 +46,41 @@ def test_value_error_prints_one_line_without_traceback(
     def handle(_req: runner_sdk.Request) -> dict[str, Any]:
         raise ValueError("bad input")
 
-    assert _run(sdk, tmp_path, "echo") == 1
+    assert runner_sdk.INVALID_INPUT_EXIT == INVALID_INPUT_EXIT
+    assert _run(sdk, tmp_path, "echo") == INVALID_INPUT_EXIT
     err = capsys.readouterr().err
     assert "error: bad input" in err
     assert "Traceback" not in err
+
+
+def test_value_error_bad_crs_exits_2_without_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sdk = runner_sdk.Runner()
+
+    @sdk.verb("run")
+    def handle(_req: runner_sdk.Request) -> dict[str, Any]:
+        raise ValueError("bad crs")
+
+    assert _run(sdk, tmp_path, "echo") == INVALID_INPUT_EXIT
+    err = capsys.readouterr().err
+    assert "error: bad crs" in err
+    assert "Traceback" not in err
+
+
+def test_runtime_error_boom_exits_1_with_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sdk = runner_sdk.Runner()
+
+    @sdk.verb("run")
+    def handle(_req: runner_sdk.Request) -> dict[str, Any]:
+        raise RuntimeError("boom")
+
+    assert _run(sdk, tmp_path, "echo") == 1
+    err = capsys.readouterr().err
+    assert "Traceback" in err
+    assert "boom" in err
 
 
 def test_unset_secret_names_the_fix_command(

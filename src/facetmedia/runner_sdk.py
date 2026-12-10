@@ -24,6 +24,8 @@ from typing import Any, Final, NoReturn
 __all__ = ["Request", "Runner", "SecretNotSet", "announce_url", "renew_secret", "secret"]
 
 PROTOCOL_VERSION: Final[int] = 1
+#: Exit code a runner uses when the caller's input is invalid (``ValueError``).
+INVALID_INPUT_EXIT: Final[int] = 2
 #: The environment prefix ``facet`` exports a declared secret under.
 SECRET_PREFIX: Final[str] = "FACET_SECRET_"
 #: The default depth for a request that carries none (older callers).
@@ -140,8 +142,19 @@ class Runner:
             known = ", ".join(sorted(self._verbs)) or "none"
             print(f"unknown verb: {verb} (this runner has: {known})", file=sys.stderr)
             return 1
+        request = _load_request(input_path)
+        if request is None:
+            return 1
+        return self._run_handler(handler, request, result_path)
+
+    def _run_handler(
+        self,
+        handler: Callable[[Request], dict[str, Any]],
+        request: Request,
+        result_path: Path,
+    ) -> int:
+        """Run one verb's handler; ``ValueError`` is the caller's bad input."""
         try:
-            request = Request.from_file(input_path)
             globals()["_current_renewals_file"] = request.renewals_file
             globals()["_current_package"] = request.package
             try:
@@ -149,13 +162,32 @@ class Runner:
             finally:
                 globals()["_current_renewals_file"] = ""
                 globals()["_current_package"] = ""
-        except (ValueError, SecretNotSet) as exc:
-            print(f"error: {exc.args[0] if exc.args else exc}", file=sys.stderr)
+        except SecretNotSet as exc:
+            _print_error(exc)
             return 1
+        except ValueError as exc:
+            _print_error(exc)
+            return INVALID_INPUT_EXIT
         except Exception:
             traceback.print_exc()
             return 1
         return _write(result_path, result)
+
+
+def _print_error(exc: BaseException) -> None:
+    print(f"error: {exc.args[0] if exc.args else exc}", file=sys.stderr)
+
+
+def _load_request(input_path: Path) -> Request | None:
+    """Read the runner's request file; protocol and IO failures exit 1."""
+    try:
+        return Request.from_file(input_path)
+    except ValueError as exc:
+        _print_error(exc)
+        return None
+    except Exception:
+        traceback.print_exc()
+        return None
 
 
 def _write(result_path: Path, result: Any) -> int:

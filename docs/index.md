@@ -177,7 +177,9 @@ facet update --ref <40-hex commit>  # pin one commit
 
 For development and tests, `FACET_REGISTRY=/path/to/checkout` selects a
 local checkout instead — facet validates it, as `facet registry validate`
-does, and never downloads.
+does, and never downloads. While `FACET_REGISTRY` is set, `facet doctor`'s
+orphans check reports only incomplete installs: environments and models
+installed from the pinned registry are never flagged as stale or orphaned.
 
 ## How an agent starts
 

@@ -993,8 +993,9 @@ code is 3; `facet example --run` inherits the same envelope. Lock:
 exclusive or shared per the manifest.
 
 Exit codes: `0` every asset passed; `3` an asset was made but failed its
-check; `2` bad arguments, an invalid piece, an unknown capability, or an
-asset that would overwrite a path input of the same run; `4` a model the
+check; `2` bad arguments, an invalid piece, an unknown capability, a runner
+that rejected the input, or an asset that would overwrite a path input of the
+same run; `4` a model the
 piece selects needs acceptance — only the gated models the piece actually
 selects are required (see [licenses.md](licenses.md)); `5` the machine
 gate refuses, including a required secret that is not set (the hint names

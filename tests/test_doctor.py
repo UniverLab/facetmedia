@@ -750,6 +750,14 @@ def test_doctor_reports_orphaned_environments_with_the_gc_fix(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     home = _fresh_home(monkeypatch, tmp_path)
+    monkeypatch.delenv("FACET_REGISTRY", raising=False)
+    pinned = Home.from_env()
+    snapshot = pinned.registry_dir("a" * 40)
+    shutil.copytree(FIXTURES, snapshot)
+    (snapshot / ".complete").write_text(f"{'a' * 40}\n", encoding="utf-8")
+    pinned.state_file("registry.json").write_text(
+        json.dumps({"commit": "a" * 40, "ref": "main"}), encoding="utf-8"
+    )
     (home / "envs" / "ghost" / "1.0.0").mkdir(parents=True)
 
     code = main(["doctor", "--json"])
