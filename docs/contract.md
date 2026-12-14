@@ -200,7 +200,7 @@ real run and absent for a dry run:
   ],
   "cost": {"amount": "0", "currency": "USD"},   // as the runner reported it; null when free
   "sent_at": "2026-11-17T19:44:03Z",  // ISO 8601, UTC
-  "verified_at": "2026-11-17T19:44:03Z"         // null when no read-back happened
+  "verified_at": "2026-11-17T19:44:03Z"         // null when unverified or still processing
 }
 ```
 
@@ -246,8 +246,9 @@ this order:
 2. Read-back is `processing` within 24 hours of `sent_at` (UTC): passes (`0`,
    `settled: false`), leaves the receipt in `processing`, adds `"still
    processing"` to `data.warnings` and prints `warning: still processing`.
-3. Any other read-back within 24 hours: fails with `verification_failed`
-   (`3`, `settled: false`) and leaves the receipt in `processing`.
+3. Any other read-back within 24 hours: fails verification (`3`, `ok: true`
+   with `data.passed: false`, `settled: false`) and leaves the receipt in
+   `processing`.
 4. Any non-settled read-back more than 24 hours past `sent_at`: fails with
    `verification_failed` (`3`, `ok: false` carrying `data` and error message
    `the upload has been processing for more than 24 hours; check the network`),

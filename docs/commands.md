@@ -850,8 +850,9 @@ back first and settles it when the network finishes:
 - If the read-back is still `processing` within 24 hours of `sent_at` (UTC),
   the check passes (`0`, `settled: false`), leaves the receipt as it is,
   adds `still processing` to `warnings` and prints `warning: still processing`.
-- Any other read-back within 24 hours fails (`3`, `settled: false`) and
-  keeps the receipt in `processing`.
+- Any other read-back within 24 hours fails (`3`, `ok: true` with
+  `passed: false`, `settled: false`) and keeps the receipt in
+  `processing`.
 - Any non-settled read-back more than 24 hours past `sent_at` fails (`3`,
   `ok: false` envelope carrying `data` and error `verification_failed` with
   `the upload has been processing for more than 24 hours; check the network`)
@@ -871,9 +872,10 @@ the pull is refused the same way, with
 the waiting flags.
 
 Exit codes: `0` when the fresh verdict passes (including a `processing`
-receipt within 24 hours); `3` `verification_failed` when it does not (the
-envelope stays `ok: true` except when a `processing` receipt times out past
-24 hours, which emits `ok: false` with `data`);
+receipt whose read-back is still `processing` within 24 hours); `3`
+`verification_failed` when it does not (the envelope stays `ok: true` except
+when a `processing` receipt times out past 24 hours, which emits `ok: false`
+with `data`);
 `2` a missing file or a record whose capability is unknown; `4` a model
 whose acceptance lapsed; `7` the package is not installed, or its files
 changed in the registry since the pull.
