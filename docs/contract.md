@@ -270,7 +270,7 @@ Branch on the exit code without parsing prose:
 | `invalid_input` | 2 | bad arguments, a piece file that fails validation, an unknown capability, a registry checkout that fails `facet registry validate`, a runner that rejected the input (exiting `2`, e.g., a `ValueError` in the SDK), a `run` asset that would overwrite one of the run's inputs, `--dry-run` or `--yes` on a capability that is not outward, `--no-verify` on one that is, and a real outward run whose receipt already exists |
 | `verification_failed` | 3 | the asset was made but its check did not pass; for a `post`, the state the network holds is not the state the receipt reports |
 | `license_not_accepted` | 4 | a model needs a person's acceptance that is not recorded |
-| `machine_cannot` | 5 | the machine or facet's own health does not meet the requirements (RAM, disk, platform, a failing `facet doctor` check), or a `run` whose package needs a required secret that is not stored |
+| `machine_cannot` | 5 | the machine or facet's own health does not meet the requirements (RAM, disk, platform, a failing `facet doctor` check when no target is named; a named target is judged on its own package), or a `run` whose package needs a required secret that is not stored |
 | `lock_busy` | 6 | the lock is held and `--no-wait` was given, or the wait timed out |
 | `not_installed` | 7 | the package is not installed, or its files changed in the registry since it was installed: `run --no-pull`, re-verifying an asset of it, or a `facet doctor` target |
 | `download_failed` | 8 | a model, environment, server or source, or registry download failed, or its sha256 did not match |
