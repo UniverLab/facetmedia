@@ -1497,9 +1497,12 @@ def _assert_erased(text: str) -> None:
     """The transient line ends erased: ``\r``, only spaces, ``\r``."""
     end = text.rfind("\r")
     start = text.rfind("\r", 0, end)
-    assert end > 0 and start >= 0 and end > start
+    assert end > 0
+    assert start >= 0
+    assert end > start
     gap = text[start + 1 : end]
-    assert gap and not gap.strip()
+    assert gap
+    assert not gap.strip()
 
 
 def test_doctor_progress_draws_one_line_per_package_and_erases(

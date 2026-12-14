@@ -77,7 +77,8 @@ def _dead_pid() -> int:
     proc.start()
     pid = proc.pid
     proc.join(timeout=JOIN_S)
-    assert pid is not None and not proc.is_alive()
+    assert pid is not None
+    assert not proc.is_alive()
     return pid
 
 

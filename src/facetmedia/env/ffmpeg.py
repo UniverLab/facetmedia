@@ -127,6 +127,24 @@ def fetch_ffmpeg(
     return size
 
 
+def _validated_ffmpeg_top(ffmpeg: FFmpeg, unpacked: Path) -> Path:
+    tops = sorted(unpacked.iterdir())
+    if len(tops) != 1 or not tops[0].is_dir():
+        raise FacetError(
+            "download_failed",
+            f"{ffmpeg.version}: the archive has no single top directory",
+            details={"ffmpeg": ffmpeg.version},
+        )
+    top = tops[0]
+    if not (top / "bin" / "ffmpeg").is_file() or not (top / "bin" / "ffprobe").is_file():
+        raise FacetError(
+            "download_failed",
+            f"{ffmpeg.version}: the archive is missing bin/ffmpeg or bin/ffprobe",
+            details={"ffmpeg": ffmpeg.version},
+        )
+    return top
+
+
 def _extract_ffmpeg(ffmpeg: FFmpeg, archive: Path, staging: Path) -> None:
     """Unpack the verified archive into ``staging``; a failure leaves nothing."""
     unpacked = staging.parent / f"{staging.name}.{secrets.token_hex(4)}.unpacked"
@@ -134,20 +152,7 @@ def _extract_ffmpeg(ffmpeg: FFmpeg, archive: Path, staging: Path) -> None:
     try:
         with tarfile.open(archive, "r:xz") as bundle:
             bundle.extractall(unpacked, filter="data")
-        tops = sorted(unpacked.iterdir())
-        if len(tops) != 1 or not tops[0].is_dir():
-            raise FacetError(
-                "download_failed",
-                f"{ffmpeg.version}: the archive has no single top directory",
-                details={"ffmpeg": ffmpeg.version},
-            )
-        top = tops[0]
-        if not (top / "bin" / "ffmpeg").is_file() or not (top / "bin" / "ffprobe").is_file():
-            raise FacetError(
-                "download_failed",
-                f"{ffmpeg.version}: the archive is missing bin/ffmpeg or bin/ffprobe",
-                details={"ffmpeg": ffmpeg.version},
-            )
+        top = _validated_ffmpeg_top(ffmpeg, unpacked)
         os.replace(top, staging)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)

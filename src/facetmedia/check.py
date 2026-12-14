@@ -27,10 +27,10 @@ from facetmedia.registry import Capability, Package, load_active_registry
 
 __all__ = [
     "VERIFY_TIMEOUT_S",
-    "reverify",
-    "reverify_outcome",
     "record_capability",
     "resolve",
+    "reverify",
+    "reverify_outcome",
 ]
 
 #: How long ``facet check`` waits for the runner's ``verify`` verb.
@@ -75,7 +75,8 @@ def reverify_outcome(
     capability_id = record_capability(asset)
     stored = record.read_record(asset)
     provenance = stored["provenance"]
-    assert isinstance(provenance, dict)
+    if not isinstance(provenance, dict):
+        raise FacetError("invalid_input", f"{asset}: the record has no provenance")
     if not record.verify_integrity(asset):
         raise FacetError(
             "verification_failed",
@@ -374,37 +375,33 @@ def _verify_asset(
     """Run the runner's ``verify`` verb on one asset with the record's params."""
     temp_dir = home.tmp_dir / f".facet-check-verify-{run_id}"
     temp_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        capability = next((item for item in package.capabilities if item.id == capability_id), None)
-        invocation = runner.Invocation(
-            package,
-            home,
-            env_dir,
-            temp_dir,
-            run_id,
-            VERIFY_TIMEOUT_S,
-            capability is not None and capability.verify_uses_server,
-        )
-        models = runner.model_paths(package, home)
-        request = runner.make_request(
-            "verify",
-            capability_id,
-            params,
-            temp_dir,
-            asset_path.parent,
-            models,
-            [asset_path],
-        )
-        outcome = runner.call(invocation, "verify", request)
-        stub = runner.RunAsset(
-            file=asset_path.name,
-            name=asset_path.name,
-            kind="asset",
-            mime="application/octet-stream",
-        )
-        verdicts = runner.parse_verify_result(outcome.result, [stub], temp_dir)
-    except FacetError:
-        raise
-    else:
-        shutil.rmtree(temp_dir)
-        return verdicts[asset_path.name], list(outcome.warnings)
+    capability = next((item for item in package.capabilities if item.id == capability_id), None)
+    invocation = runner.Invocation(
+        package,
+        home,
+        env_dir,
+        temp_dir,
+        run_id,
+        VERIFY_TIMEOUT_S,
+        capability is not None and capability.verify_uses_server,
+    )
+    models = runner.model_paths(package, home)
+    request = runner.make_request(
+        "verify",
+        capability_id,
+        params,
+        temp_dir,
+        asset_path.parent,
+        models,
+        [asset_path],
+    )
+    outcome = runner.call(invocation, "verify", request)
+    stub = runner.RunAsset(
+        file=asset_path.name,
+        name=asset_path.name,
+        kind="asset",
+        mime="application/octet-stream",
+    )
+    verdicts = runner.parse_verify_result(outcome.result, [stub], temp_dir)
+    shutil.rmtree(temp_dir)
+    return verdicts[asset_path.name], list(outcome.warnings)

@@ -22,7 +22,6 @@ import subprocess
 import sys
 import time
 import urllib.parse
-import urllib.request
 from collections import deque
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -74,7 +73,7 @@ from facetmedia.env.package_marker import (
     package_stale,
 )
 from facetmedia.env.source import fetch_source, source_dir, source_present
-from facetmedia.home import Home, atomic_write_text, require_linux, uv_env
+from facetmedia.home import Home, atomic_write_text, open_checked_url, require_linux, uv_env
 from facetmedia.progress import Progress, one_line, verbose
 from facetmedia.registry_types import (
     Model,
@@ -92,12 +91,13 @@ __all__ = [
     "browser_dir",
     "browser_executable",
     "browser_present",
+    "client_env_present",
+    "fetch_source",
     "ffmpeg_bin_dir",
     "ffmpeg_dir",
     "ffmpeg_executable",
     "ffmpeg_present",
     "ffprobe_executable",
-    "client_env_present",
     "is_installed",
     "model_present",
     "node_package_present",
@@ -108,7 +108,6 @@ __all__ = [
     "package_fingerprint",
     "package_stale",
     "pull",
-    "fetch_source",
     "server_dir",
     "server_present",
     "server_root",
@@ -246,7 +245,8 @@ def _environment_node(
 ) -> tuple[bool, int]:
     """The ``node`` engine: the verified runtime, then the staged entry."""
     node = package.node
-    assert node is not None
+    if node is None:
+        raise RuntimeError(f"{package.name}: node engine is not declared")
     stale = package_stale(package, home)
     up_to_date = node_present(package, home) and node_staged_current(package, home) and not stale
     downloaded = _fetch_runtime(node, home, reporter.advance, reporter.phase_total)
@@ -345,7 +345,8 @@ def _pull_host_app(
     what the preflight gate already reported.
     """
     app = package.host_app
-    assert app is not None
+    if app is None:
+        raise RuntimeError(f"{package.name}: host_app is not declared")
     problem = config_module.host_app_problem(app, home)
     if problem is not None:
         raise FacetError(
@@ -491,7 +492,8 @@ def _stream_output(argv: list[str], env_vars: dict[str, str]) -> None:
     except OSError as exc:
         raise FacetError("download_failed", f"{argv[0]}: {exc}") from exc
     tail: deque[str] = deque(maxlen=UV_TAIL_LINES)
-    assert process.stdout is not None
+    if process.stdout is None:
+        raise RuntimeError("uv process stdout pipe is missing")
     with process.stdout:
         for line in process.stdout:
             tail.append(line)
@@ -695,9 +697,10 @@ def _model_hf_file(
 def _hf_listing(model: Model) -> dict[str, tuple[str, int | None]]:
     """The files of the pinned revision: path -> (lfs sha256, size)."""
     url = f"{HF_API}/api/models/{model.hf_repo}/revision/{model.revision}?blobs=true"
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
+        with open_checked_url(
+            url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT_S
+        ) as response:
             data = json.load(response)
     except (OSError, ValueError) as exc:
         raise FacetError("download_failed", f"{url}: {exc}", details={"url": url}) from exc
@@ -741,7 +744,8 @@ def server_root(package: Package, home: Home) -> Path:
 def server_dir(package: Package, home: Home) -> Path:
     """The checkout itself: ``<home>/servers/<package>/<version>/<shortrev>``."""
     server = package.server
-    assert server is not None
+    if server is None:
+        raise RuntimeError(f"{package.name}: server is not declared")
     return server_root(package, home) / server.rev[:SHORT_REV]
 
 

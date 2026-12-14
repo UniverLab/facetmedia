@@ -67,7 +67,8 @@ def app_doctor(
     config fix as its hint.
     """
     app = package.host_app
-    assert app is not None
+    if app is None:
+        raise RuntimeError(f"{package.name}: host_app is not declared")
     problem = config.host_app_problem(app, home)
     if problem is None:
         return [_entry(True, f"{app.app} {app.min_version}+ found", "")], None, []

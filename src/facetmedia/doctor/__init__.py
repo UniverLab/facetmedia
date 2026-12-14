@@ -59,10 +59,10 @@ from facetmedia.registry import (
 from facetmedia.registry_types import is_backend
 
 __all__ = [
+    "FULL_TIMEOUT_S",
     "GB",
     "NO_HOST_LIBS_HINT",
     "QUICK_TIMEOUT_S",
-    "FULL_TIMEOUT_S",
     "execute",
     "facet_checks",
     "gpu_info",
@@ -205,8 +205,8 @@ def _timeout_warning(error: FacetError) -> str | None:
     if error.details.get("doctor_timeout") is not True:
         return None
     return (
-        f"{str(error.details['package'])} doctor did not answer within "
-        f"{str(error.details['timeout_s'])} s; running anyway"
+        f"{error.details['package']!s} doctor did not answer within "
+        f"{error.details['timeout_s']!s} s; running anyway"
     )
 
 
@@ -560,7 +560,7 @@ def _uv_check() -> Check:
         completed = subprocess.run(
             [binary, "--version"], capture_output=True, text=True, check=False, timeout=UV_TIMEOUT_S
         )
-    except Exception as exc:  # noqa: PLW0718 - uv errors are not facet's contract
+    except (OSError, subprocess.SubprocessError) as exc:
         return Check(False, f"uv cannot run: {exc}", "reinstall facet; uv ships with it")
     if completed.returncode != 0:
         output = (completed.stderr or completed.stdout).strip()

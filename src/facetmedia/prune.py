@@ -1,6 +1,6 @@
 """``facet remove`` and ``facet clean``: giving the disk back.
 
-Environments are persistent by default — re-downloading 2–4 GB of torch or
+Environments are persistent by default — re-downloading 2-4 GB of torch or
 onnx for every run costs more than keeping them — so removing one is always an
 explicit act.  ``facet remove`` removes one package's environments (and, on
 request, the models only it lists); ``facet clean`` sweeps what nothing uses any

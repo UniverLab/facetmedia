@@ -807,7 +807,8 @@ def test_check_settles_processing_receipt_to_draft_with_matching_media(
 
     after = _receipt(receipt_path)
     assert after["state"] == "draft"
-    assert isinstance(after["verified_at"], str) and after["verified_at"].endswith("Z")
+    assert isinstance(after["verified_at"], str)
+    assert after["verified_at"].endswith("Z")
     for field in ("receipt", "network", "account", "posts", "sources", "cost", "sent_at"):
         assert after[field] == before[field]
     assert record.verify_integrity(receipt_path) is True

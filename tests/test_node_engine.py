@@ -29,8 +29,10 @@ import pytest
 from facetmedia import doctor as doctor_module
 from facetmedia import env as env_module
 from facetmedia.cli import main
+from facetmedia.contract import FacetError
 from facetmedia.env import browser as env_browser
 from facetmedia.env import ffmpeg as env_ffmpeg
+from facetmedia.env import node as env_node
 from facetmedia.home import Home
 from facetmedia.registry import load_registry, validate_registry
 from facetmedia.registry_types import Node, NodePackage, Package
@@ -332,7 +334,9 @@ def _redirect_downloads(monkeypatch: pytest.MonkeyPatch, server: NodeTarballs) -
             headers = (
                 dict(request.header_items()) if isinstance(request, urllib.request.Request) else {}
             )
-            request = urllib.request.Request(server.base + parts.path, headers=headers)
+            request = urllib.request.Request(  # noqa: S310 - loopback
+                server.base + parts.path, headers=headers
+            )
         return real_urlopen(request, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(urllib.request, "urlopen", redirected)
@@ -780,3 +784,59 @@ def test_doctor_reports_machine_cannot_when_the_binary_cannot_run(
     assert checks["node"]["ok"] is False
     assert checks["node"]["fix"] != "facet pull nodepkg"
     assert any(error.code == "machine_cannot" for error in doctor_errors)
+
+
+def _write_custom_tarball(
+    path: Path, entries: list[tuple[str, bytes | str | tuple[str, bytes]]]
+) -> Path:
+    with tarfile.open(path, "w:gz") as tar:
+        for name, payload in entries:
+            info = tarfile.TarInfo(name)
+            if isinstance(payload, tuple):
+                link_kind, link_target = payload
+                info.type = tarfile.LNKTYPE if link_kind == "hard" else tarfile.SYMTYPE
+                info.linkname = link_target.decode("utf-8")
+                info.mode = 0o777
+                tar.addfile(info)
+            elif isinstance(payload, str):
+                info.type = tarfile.SYMTYPE
+                info.linkname = payload
+                info.mode = 0o777
+                tar.addfile(info)
+            else:
+                info.size = len(payload)
+                info.mode = 0o644
+                tar.addfile(info, io.BytesIO(payload))
+    return path
+
+
+def test_tarball_filter(tmp_path: Path) -> None:
+    home = Home(tmp_path / "home").ensure()
+    bad_cases: list[tuple[str, list[tuple[str, bytes | str | tuple[str, bytes]]]]] = [
+        ("abs", [("/etc/evil", b"evil\n")]),
+        ("dotdot", [("node-v22/../../evil", b"evil\n")]),
+        ("symlink", [("node-v22/bin/evil", "../../../etc/passwd")]),
+        ("hardlink", [("node-v22/bin/evil", ("hard", b"../outside"))]),
+    ]
+    for label, entries in bad_cases:
+        archive = _write_custom_tarball(tmp_path / f"{label}.tgz", entries)
+        target = tmp_path / f"target-{label}"
+        target.mkdir()
+        with pytest.raises(FacetError) as exc:
+            env_node._install_tarball(archive, target, "sha256-test", home, label)
+        assert exc.value.code == "download_failed"
+        assert list(target.iterdir()) == []
+
+    good_archive = _write_custom_tarball(
+        tmp_path / "good.tgz",
+        [
+            ("node-v22/lib/cli.js", b"console.log(1)\n"),
+            ("node-v22/bin/npm", "../lib/cli.js"),
+        ],
+    )
+    good_target = tmp_path / "target-good"
+    env_node._install_tarball(good_archive, good_target, "sha256-ok", home, "good")
+    assert (good_target / "lib" / "cli.js").read_text(encoding="utf-8") == "console.log(1)\n"
+    npm_link = good_target / "bin" / "npm"
+    assert npm_link.is_symlink()
+    assert npm_link.read_text(encoding="utf-8") == "console.log(1)\n"

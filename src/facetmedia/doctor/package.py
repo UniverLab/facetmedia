@@ -57,7 +57,8 @@ def _browser_doctor_check(package: Package, home: Home) -> dict[str, object]:
     """The doctor entry for a declared browser whose extraction is not verified."""
     from facetmedia import env as env_module  # noqa: PLC0415
 
-    assert package.browser is not None
+    if package.browser is None:
+        raise RuntimeError(f"{package.name}: browser is not declared")
     target = env_module.browser_dir(package.browser, home)
     return {
         "name": "browser",
@@ -82,7 +83,8 @@ def _ffmpeg_doctor_check(package: Package, home: Home) -> dict[str, object]:
     """The doctor entry for a declared FFmpeg build whose extraction is not verified."""
     from facetmedia import env as env_module  # noqa: PLC0415
 
-    assert package.ffmpeg is not None
+    if package.ffmpeg is None:
+        raise RuntimeError(f"{package.name}: ffmpeg is not declared")
     target = env_module.ffmpeg_dir(package.ffmpeg, home)
     return {
         "name": "ffmpeg",

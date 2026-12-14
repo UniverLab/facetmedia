@@ -255,7 +255,7 @@ def test_pull_reports_a_failed_phase_with_its_error(
     monkeypatch.setattr(env_module, "_rebuild", boom)
     stream = io.StringIO()
 
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="disk full"):
         env_module.pull(package, home, progress=Progress("plain", stream))
 
     assert "end ✗ environment: disk full" in stream.getvalue()

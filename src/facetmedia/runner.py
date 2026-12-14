@@ -19,13 +19,13 @@ import json
 import logging
 import os
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
-import urllib.request
 from collections import deque
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -37,7 +37,7 @@ from urllib.parse import urlsplit, urlunsplit
 from facetmedia import config, renewals, runner_open, secrets
 from facetmedia.contract import FacetError
 from facetmedia.env import binary as env_binary
-from facetmedia.home import Home, log_file, uv_env
+from facetmedia.home import Home, log_file, open_checked_url, uv_env
 from facetmedia.registry import PROTOCOL_VERSION, Package
 from facetmedia.registry_types import is_backend
 from facetmedia.runner_result import (
@@ -74,9 +74,9 @@ SERVER_URL_ENV: Final[str] = "FACET_SERVER_URL"
 #: The variable a launched server reads the port facet picked from.
 SERVER_PORT_ENV: Final[str] = "PORT"
 #: The manifest's port token; the same spelling ``[engine.server]`` declares.
-PORT_TOKEN: Final[str] = "{{port}}"
+PORT_TOKEN: Final[str] = "{{port}}"  # noqa: S105 - non-secret
 #: The manifest's data token: the package's persistent directory under the home.
-DATA_TOKEN: Final[str] = "{{data}}"
+DATA_TOKEN: Final[str] = "{{data}}"  # noqa: S105 - non-secret
 HEALTH_TIMEOUT_S: Final[float] = 1.0
 SERVER_POLL_S: Final[float] = 0.2
 HEALTHY_STATUS: Final[tuple[int, int]] = (200, 300)
@@ -183,7 +183,8 @@ def _host_app_argv(
     and version-checked here as well, so a direct call cannot run the wrong one.
     """
     app = package.host_app
-    assert app is not None
+    if app is None:
+        raise RuntimeError(f"{package.name}: host_app is not declared")
     problem = config.host_app_problem(app, home)
     resolved = config.resolve(home, app)
     if problem is not None or resolved is None:
@@ -217,7 +218,8 @@ def _binary_argv(
     version; the template's remaining tokens follow it.
     """
     binary = package.binary
-    assert binary is not None
+    if binary is None:
+        raise RuntimeError(f"{package.name}: binary is not declared")
     problem = env_binary.binary_problem(package, home)
     resolved = env_binary.binary_path(binary, home)
     if problem is not None:
@@ -228,9 +230,9 @@ def _binary_argv(
         ("{{result}}", str(result_path)),
     )
     remaining = [
-        _substitute(token, replacements)
-        for token in shlex.split(package.invocation_template)
-        if token != "{{binary}}"
+        _substitute(part, replacements)
+        for part in shlex.split(package.invocation_template)
+        if part != "{{binary}}"
     ]
     return [str(resolved), *remaining]
 
@@ -251,9 +253,12 @@ def _host_arg(value: str, binary: str) -> str:
 
 def _wslpath(value: str) -> str:
     """``wslpath -w`` of ``value``; the value itself when wslpath cannot answer."""
+    wslpath = shutil.which("wslpath")
+    if wslpath is None:
+        return value
     try:
         result = subprocess.run(
-            ["wslpath", "-w", value],
+            [wslpath, "-w", value],
             capture_output=True,
             text=True,
             check=False,
@@ -280,7 +285,8 @@ def _entry_points(package: Package, home: Home, env_dir: Path) -> tuple[str, str
 def _node_paths(package: Package, home: Home) -> tuple[Path, Path]:
     """``(bin/node, entry package dir)`` under the facet home for ``package``."""
     node = package.node
-    assert node is not None
+    if node is None:
+        raise RuntimeError(f"{package.name}: node engine is not declared")
     first = node.packages[0]
     return (
         home.node_runtime_dir(node.runtime) / "bin" / "node",
@@ -399,35 +405,53 @@ def call(inv: Invocation, verb: str, request: Mapping[str, object]) -> Outcome:
     renewals_dir: Path | None = None
     renewals_path: Path | None = None
     tail: deque[str] = deque(maxlen=TAIL_LINES)
-    raised: BaseException | None = None
-    result: Mapping[str, object] | None = None
     try:
         renewals_dir, renewals_path = renewals.create(inv.home, inv.run_id, verb)
-        request_copy = dict(request)
-        request_copy["renewals_file"] = str(renewals_path)
-        request_copy["package"] = inv.package.name
-        input_path = inv.temp_dir / REQUEST_NAME
-        result_path = inv.temp_dir / RESULT_NAME
-        input_path.write_text(
-            json.dumps(request_copy, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        # run and verify share the temp dir: a result an earlier verb left behind
-        # must never be read as this verb's answer to "did you write a result".
-        result_path.unlink(missing_ok=True)
-        argv = build_argv(inv.package, inv.home, inv.env_dir, verb, input_path, result_path)
-        logger.info("runner %s: %s", verb, " ".join(argv))
-        # The signal trap is installed before the server and the runner start, so a
-        # signal that arrives the instant either appears is still ours to clean up.
-        with _trapped(), _server_session(inv) as server_url:
-            returncode = _run_client(inv, verb, argv, tail, server_url)
-        if returncode == INVALID_INPUT_EXIT:
-            message = _invalid_input_message(tail, verb)
-            raise FacetError("invalid_input", message, details=_details(inv, "".join(tail)))
-        if returncode != 0:
-            raise _failure(inv, tail, f"runner {verb} failed with exit code {returncode}")
-        result = _read_result(result_path, inv, tail)
+        result = _call_verb(inv, verb, request, renewals_path, tail)
     except BaseException as exc:
-        raised = exc
+        _finalize_call(inv, tail, renewals_dir, renewals_path, exc)
+        raise
+    output, warnings = _finalize_call(inv, tail, renewals_dir, renewals_path, None)
+    return Outcome(result, output, warnings)
+
+
+def _call_verb(
+    inv: Invocation,
+    verb: str,
+    request: Mapping[str, object],
+    renewals_path: Path,
+    tail: deque[str],
+) -> Mapping[str, object]:
+    request_copy = dict(request)
+    request_copy["renewals_file"] = str(renewals_path)
+    request_copy["package"] = inv.package.name
+    input_path = inv.temp_dir / REQUEST_NAME
+    result_path = inv.temp_dir / RESULT_NAME
+    input_path.write_text(json.dumps(request_copy, ensure_ascii=False, indent=2), encoding="utf-8")
+    # run and verify share the temp dir: a result an earlier verb left behind
+    # must never be read as this verb's answer to "did you write a result".
+    result_path.unlink(missing_ok=True)
+    argv = build_argv(inv.package, inv.home, inv.env_dir, verb, input_path, result_path)
+    logger.info("runner %s: %s", verb, " ".join(argv))
+    # The signal trap is installed before the server and the runner start, so a
+    # signal that arrives the instant either appears is still ours to clean up.
+    with _trapped(), _server_session(inv) as server_url:
+        returncode = _run_client(inv, verb, argv, tail, server_url)
+    if returncode == INVALID_INPUT_EXIT:
+        message = _invalid_input_message(tail, verb)
+        raise FacetError("invalid_input", message, details=_details(inv, "".join(tail)))
+    if returncode != 0:
+        raise _failure(inv, tail, f"runner {verb} failed with exit code {returncode}")
+    return _read_result(result_path, inv, tail)
+
+
+def _finalize_call(
+    inv: Invocation,
+    tail: deque[str],
+    renewals_dir: Path | None,
+    renewals_path: Path | None,
+    raised: BaseException | None,
+) -> tuple[str, tuple[str, ...]]:
     warnings: list[str] = []
     extra_values: tuple[str, ...] = ()
     store_error: FacetError | None = None
@@ -440,18 +464,15 @@ def call(inv: Invocation, verb: str, request: Mapping[str, object]) -> Outcome:
         raise FacetError(
             store_error.code, store_error.message, store_error.hint, details
         ) from store_error
-    if raised is not None:
-        if isinstance(raised, FacetError):
-            details = dict(raised.details)
-            details["output"] = secrets.mask(str(details.get("output", output)), extra_values)
-            if warnings:
-                existing = details.get("warnings")
-                items = list(existing) if isinstance(existing, list) else []
-                details["warnings"] = [*items, *warnings]
-            raise FacetError(raised.code, raised.message, raised.hint, details)
-        raise raised
-    assert result is not None
-    return Outcome(result, output, tuple(warnings))
+    if isinstance(raised, FacetError):
+        details = dict(raised.details)
+        details["output"] = secrets.mask(str(details.get("output", output)), extra_values)
+        if warnings:
+            existing = details.get("warnings")
+            items = list(existing) if isinstance(existing, list) else []
+            details["warnings"] = [*items, *warnings]
+        raise FacetError(raised.code, raised.message, raised.hint, details) from raised
+    return output, tuple(warnings)
 
 
 def _process_renewals(
@@ -470,7 +491,7 @@ def _process_renewals(
         except FacetError as exc:
             store_error = exc
             warnings = []
-        except Exception as exc:
+        except OSError as exc:
             store_error = FacetError(
                 "machine_cannot",
                 "the renewed secret was lost; run facet auth",
@@ -539,7 +560,8 @@ def _run_client(
         )
     except OSError as exc:
         raise _failure(inv, tail, f"cannot start the runner: {exc}") from exc
-    assert process.stdout is not None
+    if process.stdout is None:
+        raise RuntimeError("runner stdout pipe is missing")
     values = _secret_values(inv)
     reader = threading.Thread(
         target=_stream, args=(process.stdout, tail, values, inv.allow_open), daemon=True
@@ -593,7 +615,7 @@ def _base_url(url: str) -> str:
 def _healthy(url: str) -> bool:
     """True when ``url`` answers 2xx within the short health timeout."""
     try:
-        with urllib.request.urlopen(url, timeout=HEALTH_TIMEOUT_S) as response:
+        with open_checked_url(url, timeout=HEALTH_TIMEOUT_S) as response:
             status: int = response.status
             return HEALTHY_STATUS[0] <= status < HEALTHY_STATUS[1]
     except (OSError, ValueError):
@@ -607,7 +629,8 @@ def _launch_server(
     from facetmedia import env as env_module  # noqa: PLC0415
 
     server = inv.package.server
-    assert server is not None
+    if server is None:
+        raise RuntimeError(f"{inv.package.name}: server is not declared")
     argv = [_substitute(token, ((PORT_TOKEN, str(port)),)) for token in server.launch]
     checkout = env_module.server_dir(inv.package, inv.home)
     env_vars = _server_env(inv, port)
@@ -627,7 +650,8 @@ def _launch_server(
         )
     except OSError as exc:
         raise _failure(inv, tail, f"cannot start the server: {exc}") from exc
-    assert process.stdout is not None
+    if process.stdout is None:
+        raise RuntimeError("server stdout pipe is missing")
     reader = threading.Thread(
         target=_stream, args=(process.stdout, tail, _secret_values(inv), False), daemon=True
     )
@@ -660,7 +684,8 @@ def _server_env(inv: Invocation, port: int) -> dict[str, str]:
     env_vars[SERVER_PORT_ENV] = str(port)
     env_vars.pop(SERVER_URL_ENV, None)
     server = inv.package.server
-    assert server is not None
+    if server is None:
+        raise RuntimeError(f"{inv.package.name}: server is not declared")
     data_dir = inv.home.data_dir(inv.package.name)
     for key, value in server.env:
         if DATA_TOKEN in value:

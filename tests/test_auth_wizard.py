@@ -1205,7 +1205,8 @@ def test_styled_wizard_marks_prompts_signed_in_and_hints(use_registry, monkeypat
     monkeypatch.setattr("facetmedia.masked_input.read_masked", fake_read_masked)
     assert main(["auth", "login", "a"]) == 0
     out = capsys.readouterr().out
-    assert prompts and SENAL_SGR in prompts[0]
+    assert prompts
+    assert SENAL_SGR in prompts[0]
     assert SENAL_SGR in out
     assert MUTED_SGR in out
     assert "a token:" in out

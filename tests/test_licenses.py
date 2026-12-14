@@ -98,8 +98,10 @@ def test_accept_yes_records_flag_and_warns(
     assert record["model"] == MODEL_ID
     assert record["spdx"] == "CC-BY-NC-4.0"
     assert record["method"] == "flag"
-    assert isinstance(record["by"], str) and record["by"]
-    assert isinstance(record["at"], str) and record["at"].endswith("Z")
+    assert isinstance(record["by"], str)
+    assert record["by"]
+    assert isinstance(record["at"], str)
+    assert record["at"].endswith("Z")
     # Accepting again replaces the earlier record instead of appending.
     assert main(["license", "accept", MODEL_ID, "--yes"]) == 0
     capsys.readouterr()
@@ -308,8 +310,10 @@ def test_license_list_json_shape(
     assert row["package"] == "termsy"
     assert row["spdx"] == "CC-BY-NC-4.0"
     assert row["accepted"] is True
-    assert isinstance(row["by"], str) and row["by"]
-    assert isinstance(row["at"], str) and row["at"]
+    assert isinstance(row["by"], str)
+    assert row["by"]
+    assert isinstance(row["at"], str)
+    assert row["at"]
     assert row["method"] == "flag"
 
 
@@ -338,7 +342,8 @@ def test_record_backend_attaches_receipt(
     record = licenses_module.record_backend(MODEL_ID, "backend-repo", "fp-one")
     receipt = record["backend"]["backend-repo"]
     assert receipt["fingerprint"] == "fp-one"
-    assert isinstance(receipt["at"], str) and receipt["at"].endswith("Z")
+    assert isinstance(receipt["at"], str)
+    assert receipt["at"].endswith("Z")
     (persisted,) = _acceptance_records()
     assert persisted["backend"]["backend-repo"]["fingerprint"] == "fp-one"
     package = load_registry(FIXTURES).packages["termsy"]

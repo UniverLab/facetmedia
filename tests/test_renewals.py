@@ -242,11 +242,13 @@ def test_renew_secret_appends_flushes_and_survives_raise(
     monkeypatch.setattr(runner_sdk, "_current_renewals_file", str(path))
     runner_sdk.renew_secret("tok", "first")
     assert path.read_text(encoding="utf-8") == "tok=first\n"
-    try:
+
+    def _renew_and_fail() -> None:
         runner_sdk.renew_secret("tok", "second")
         raise RuntimeError("boom")
-    except RuntimeError:
-        pass
+
+    with pytest.raises(RuntimeError, match="boom"):
+        _renew_and_fail()
     assert path.read_text(encoding="utf-8") == "tok=first\ntok=second\n"
     monkeypatch.setattr(runner_sdk, "_current_renewals_file", "")
 

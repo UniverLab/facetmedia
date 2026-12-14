@@ -14,6 +14,7 @@ must never be needed to speak the protocol.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import traceback
@@ -27,7 +28,7 @@ PROTOCOL_VERSION: Final[int] = 1
 #: Exit code a runner uses when the caller's input is invalid (``ValueError``).
 INVALID_INPUT_EXIT: Final[int] = 2
 #: The environment prefix ``facet`` exports a declared secret under.
-SECRET_PREFIX: Final[str] = "FACET_SECRET_"
+SECRET_PREFIX: Final[str] = "FACET_SECRET_"  # noqa: S105 - non-secret
 #: The default depth for a request that carries none (older callers).
 DEFAULT_DEPTH: Final[str] = "quick"
 #: What the SDK answers when a package never registered its ``doctor`` verb.
@@ -90,9 +91,9 @@ class Request:
     @classmethod
     def from_file(cls, path: Path) -> Request:
         loaded: Any = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(loaded, dict):
-            raise ValueError(f"{path}: the request is not a JSON object")
-        return cls(loaded)
+        if isinstance(loaded, dict):
+            return cls(loaded)
+        raise ValueError(f"{path}: the request is not a JSON object")
 
     def model_path(self, model_id: str) -> Path:
         """The absolute path of ``model_id`` under ``<home>/models/direct``."""
@@ -169,7 +170,9 @@ class Runner:
             _print_error(exc)
             return INVALID_INPUT_EXIT
         except Exception:
-            traceback.print_exc()
+            sdk_logger = logging.Logger("facet_runner_sdk")
+            sdk_logger.addHandler(logging.StreamHandler(sys.stderr))
+            sdk_logger.exception("runner handler failed")
             return 1
         return _write(result_path, result)
 
@@ -185,7 +188,7 @@ def _load_request(input_path: Path) -> Request | None:
     except ValueError as exc:
         _print_error(exc)
         return None
-    except Exception:
+    except (OSError, TypeError):
         traceback.print_exc()
         return None
 

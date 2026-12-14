@@ -87,7 +87,7 @@ def _handle_config_get(args: argparse.Namespace) -> int:
     return 0
 
 
-def _handle_config_list(args: argparse.Namespace) -> int:
+def _handle_config_list(_args: argparse.Namespace) -> int:
     data = config.list_values(Home.from_env(), load_active_registry())
     contract.emit(contract.ok(data), True)
     return 0
@@ -817,7 +817,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("cancelled")
         return 130
-    except Exception:
+    except OSError:
         traceback.print_exc(file=sys.stderr)
         fallback = FacetError("internal", "internal error, see stderr", details={"log": "stderr"})
         contract.emit(contract.failure(fallback), as_json)
@@ -848,11 +848,6 @@ def _run_logged(argv: list[str] | None, run_id: str) -> int:
                 notices = updates.begin(Home.from_env())
                 contract.set_notices(notices)
             code = handler_fn(args)
-            try:
-                updates.print_notice(notices, as_json)
-            except Exception:
-                logger.exception("update notice failed")
-            return code
         except FacetError as exc:
             contract.emit(contract.failure(exc), as_json)
             return exc.exit_code
@@ -867,6 +862,12 @@ def _run_logged(argv: list[str] | None, run_id: str) -> int:
             )
             contract.emit(contract.failure(fallback), as_json)
             return 1
+        else:
+            try:
+                updates.print_notice(notices, as_json)
+            except Exception:
+                logger.exception("update notice failed")
+            return code
     finally:
         logger.removeHandler(handler)
         handler.close()

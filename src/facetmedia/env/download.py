@@ -13,15 +13,14 @@ import hashlib
 import secrets
 import time
 import urllib.parse
-import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, Final
+from typing import Final, Protocol
 
 from facetmedia import __version__
 from facetmedia.contract import FacetError
-from facetmedia.home import Home
+from facetmedia.home import Home, open_checked_url
 
 CHUNK_BYTES: Final[int] = 1024 * 1024
 TIMEOUT_S: Final[float] = 60.0
@@ -95,8 +94,12 @@ def _content_length(source: object) -> int | None:
         return None
 
 
+class _Readable(Protocol):
+    def read(self, size: int = ..., /) -> bytes: ...
+
+
 @contextmanager
-def _opened(url: str) -> Iterator[IO[bytes]]:
+def _opened(url: str) -> Iterator[_Readable]:
     """Open ``url`` for reading: ``file://`` is a path relative to the cwd."""
     if url.startswith("file://"):
         path = Path(urllib.parse.unquote(url.removeprefix("file://")))
@@ -105,6 +108,10 @@ def _opened(url: str) -> Iterator[IO[bytes]]:
         with path.open("rb") as handle:
             yield handle
         return
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
-        yield response
+    try:
+        with open_checked_url(
+            url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT_S
+        ) as response:
+            yield response
+    except ValueError as exc:
+        raise FacetError("download_failed", f"{url}: {exc}", details={"url": url}) from exc

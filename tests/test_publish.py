@@ -236,7 +236,8 @@ def test_the_text_table_gives_a_post_its_own_line(tmp_path: Path) -> None:
     _post_record(tmp_path / "out", "talk.post.json")
     table = text_table(collect(tmp_path / "out"), "out")
     lines = table.splitlines()
-    assert "network" in lines[1] and "url" in lines[1]
+    assert "network" in lines[1]
+    assert "url" in lines[1]
     assert "bluesky" in lines[2]
     assert "draft" in lines[2]
     assert "https://bsky.app/profile/lab.test/post/at://1" in lines[2]

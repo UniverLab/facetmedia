@@ -89,7 +89,7 @@ def test_exit_codes_table_is_exhaustive() -> None:
     assert EXIT_CODES == EXPECTED_EXIT_MAP
 
 
-@pytest.mark.parametrize("code,exit_code", sorted(EXPECTED_EXIT_MAP.items()))
+@pytest.mark.parametrize(("code", "exit_code"), sorted(EXPECTED_EXIT_MAP.items()))
 def test_every_code_maps_to_its_exit_code(code: str, exit_code: int) -> None:
     assert FacetError(code, "m").exit_code == exit_code
 
@@ -188,7 +188,7 @@ def _run_main_with_handler_error(code: str, monkeypatch: pytest.MonkeyPatch) -> 
     return main(["list", "--json"])
 
 
-@pytest.mark.parametrize("code,exit_code", sorted(EXPECTED_EXIT_MAP.items()))
+@pytest.mark.parametrize(("code", "exit_code"), sorted(EXPECTED_EXIT_MAP.items()))
 def test_main_returns_each_exit_code(
     code: str,
     exit_code: int,

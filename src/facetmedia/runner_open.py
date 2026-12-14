@@ -52,18 +52,19 @@ def try_open(url: str) -> bool:
     try:
         if webbrowser.open(url):
             return True
-    except Exception:
+    except (OSError, webbrowser.Error):
         return False
-    if shutil.which("wslview") is None:
+    wslview = shutil.which("wslview")
+    if wslview is None:
         return False
     try:
         completed = subprocess.run(
-            ["wslview", url],
+            [wslview, url],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=30,
             check=False,
         )
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return False
     return completed.returncode == 0

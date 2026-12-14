@@ -57,9 +57,9 @@ def read_result(result_path: Path) -> Mapping[str, object]:
         loaded: object = json.loads(text)
     except ValueError as exc:
         raise ValueError(f"the result file is not JSON ({exc})") from exc
-    if not isinstance(loaded, dict):
-        raise ValueError("the result file is not a JSON object")
-    return loaded
+    if isinstance(loaded, dict):
+        return loaded
+    raise ValueError("the result file is not a JSON object")
 
 
 def parse_run_result(

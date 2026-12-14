@@ -299,7 +299,9 @@ def _redirect_downloads(monkeypatch: pytest.MonkeyPatch, server: ZipServer) -> N
             headers = (
                 dict(request.header_items()) if isinstance(request, urllib.request.Request) else {}
             )
-            request = urllib.request.Request(server.base + parts.path, headers=headers)
+            request = urllib.request.Request(  # noqa: S310 - loopback
+                server.base + parts.path, headers=headers
+            )
         return real_urlopen(request, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(urllib.request, "urlopen", redirected)

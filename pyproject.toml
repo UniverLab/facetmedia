@@ -50,13 +50,15 @@ target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "B", "SIM", "C90", "PL"]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "C90", "PL", "S", "BLE", "TRY", "PT", "ARG", "RET", "RUF"]
+ignore = ["TRY003", "S603"]
 
 # Runner-protocol name: SecretNotSet must subclass KeyError (so old
 # `except KeyError` handlers keep working) and the spec fixes its name,
 # so it cannot carry the Error suffix N818 wants.
 [tool.ruff.lint.per-file-ignores]
 "src/facetmedia/runner_sdk.py" = ["N818"]
+"tests/**" = ["S101", "S105", "S106", "S108", "ARG001", "ARG002", "ARG005"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 15

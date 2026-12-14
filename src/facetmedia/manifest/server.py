@@ -24,9 +24,9 @@ SERVER_KEYS: Final[frozenset[str]] = frozenset(
 )
 SOURCE_KEYS: Final[frozenset[str]] = frozenset({"repo", "rev"})
 #: The manifest's port token, substituted with the free port facet picked.
-PORT_TOKEN: Final[str] = "{{port}}"
+PORT_TOKEN: Final[str] = "{{port}}"  # noqa: S105 - non-secret
 #: The manifest's data token, substituted with the package's persistent dir.
-DATA_TOKEN: Final[str] = "{{data}}"
+DATA_TOKEN: Final[str] = "{{data}}"  # noqa: S105 - non-secret
 _ENV_KEY_RE: Final[re.Pattern[str]] = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 _ENV_RESERVED: Final[frozenset[str]] = frozenset({"PATH", "PORT"})
 _ENV_TOKENS: Final[tuple[str, ...]] = (DATA_TOKEN, PORT_TOKEN)

@@ -198,7 +198,8 @@ def test_gallery_json_carries_tools_and_token(
         status, body = _get(port, "/gallery.json")
     assert status == HTTP_OK
     data = json.loads(body)
-    assert isinstance(data["tool_token"], str) and data["tool_token"]
+    assert isinstance(data["tool_token"], str)
+    assert data["tool_token"]
     cards = {card["asset"]: card["tools"] for card in data["assets"]}
     assert cards == {
         "a.txt": [{"label": "Echo", "package": "echo"}],
@@ -520,7 +521,8 @@ def test_launch_starts_serve_and_waits_for_health(
         inputs = calls[0]["request"]["inputs"]
         assert inputs["asset"] == str(asset)
         assert isinstance(inputs["port"], int)
-        assert isinstance(inputs["token"], str) and inputs["token"]
+        assert isinstance(inputs["token"], str)
+        assert inputs["token"]
         parts = urlsplit(tool.url)
         assert parts.hostname == "127.0.0.1"
         assert int(parts.port or 0) == inputs["port"]

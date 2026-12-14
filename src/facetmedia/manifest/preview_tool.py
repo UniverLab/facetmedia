@@ -38,10 +38,8 @@ def read_preview_tool(loader: Any, raw: object, file: str, prefix: str) -> Previ
     if not _valid_accepts(accepts):
         loader.add(file, f"{prefix}preview_tool.accepts", "value")
         ok = False
-    if not ok:
+    if not ok or not isinstance(label, str) or not isinstance(accepts, list):
         return None
-    assert isinstance(label, str)
-    assert isinstance(accepts, list)
     return PreviewTool(label=label, accepts=tuple(accepts))
 
 
