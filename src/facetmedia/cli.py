@@ -502,6 +502,10 @@ def _announce_doctor(data: dict[str, object], depth: str) -> None:
     if isinstance(facet, dict) and facet:
         print("facet:")
         _announce_checks(facet)
+    warnings = data.get("warnings")
+    for item in warnings if isinstance(warnings, list) else []:
+        if isinstance(item, dict):
+            print(f"warning: {item.get('name')}: {item.get('detail')} ({item.get('fix')})")
     packages = data.get("packages")
     for name, section in packages.items() if isinstance(packages, dict) else []:
         if not isinstance(section, dict):

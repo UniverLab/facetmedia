@@ -623,8 +623,8 @@ logging out. When the check ends `failed` or `partly set`, the printed
 hint starts with
 `to start over: facet auth logout <package>`, followed by the check's
 detail and fix. The verdict reflects only that package's own readiness
-and doctor checks: an unrelated facet-wide failure (for example orphaned
-environments left by another package) still reports
+and doctor checks: an unrelated facet-wide failure (for example a state file
+that does not parse) still reports
 `<package>: signed in` with no start-over hint. When no installed package declares a secret, it says so,
 names `facet pull <package>` first, and exits `0`.
 
@@ -813,8 +813,21 @@ ffmpeg (installed):
 Every failing line carries `→ fix: <command>`. Exit codes, in order of the
 first failing class: `0` healthy; `5` `machine_cannot` (a facet check, a
 readiness check, or a package doctor check); `4` `license_not_accepted`;
-`7` `not_installed`; `9` `runner_failed` (a doctor verb crashed). With
-`--json`, `facet doctor` exits nonzero if and only if its envelope reports
+`7` `not_installed`; `9` `runner_failed` (a doctor verb crashed).
+
+Each facet check carries a `severity`: `error` for every check except
+`orphans`, which is `warning` when it lists orphaned environments, servers
+or models (fix `facet clean`); a warning never changes the exit code. With
+no target, every failing `error` facet check counts toward `machine_cannot`.
+With a target (a package or a capability id) the exit code comes from that
+package's section alone: every failing facet check, an unreadable registry
+included, is reported as a warning instead. The `--json` data has a
+top-level `warnings` list, always present and empty when there is nothing to
+report, with one `{name, detail, fix}` entry for each failing facet check
+that does not count toward the exit code. The text output prints one
+`warning: <name>: <detail> (<fix>)` line per entry after the facet section.
+
+With `--json`, `facet doctor` exits nonzero if and only if its envelope reports
 `ok:false`; an unhealthy envelope keeps `data` (with `data.healthy:false`)
 and carries no `error`. Lock: shared.
 
