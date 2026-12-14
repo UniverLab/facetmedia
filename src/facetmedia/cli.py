@@ -400,6 +400,7 @@ def _announce_run(data: dict[str, object]) -> None:
             post.announce(preview)
         return
     assets = data.get("assets")
+    processing = False
     for entry in assets if isinstance(assets, list) else []:
         if not isinstance(entry, dict):
             continue
@@ -408,10 +409,15 @@ def _announce_run(data: dict[str, object]) -> None:
             verification.get("status", "unknown") if isinstance(verification, dict) else "unknown"
         )
         _result_line(f"{entry.get('path')} {entry.get('name')}", status)
+        props = entry.get("properties")
+        if isinstance(props, dict) and props.get("state") == "processing":
+            processing = True
     if data.get("sent") is False:
         print("nothing sent")
         return
     print(f"out {data.get('out_dir')}")
+    if processing:
+        print("the upload is still being processed; run facet check on the receipt later")
 
 
 def _result_line(what: object, status: object) -> None:
@@ -430,8 +436,9 @@ def _handle_check(args: argparse.Namespace) -> int:
     mode: lock.LockMode = "exclusive" if package.requirements.exclusive else "shared"
     wait, wait_timeout = _lock_params(args)
     with lock.hold(mode, "facet check", wait, wait_timeout):
-        data, code = check.reverify(args.asset, home, args.run_id)
-    contract.emit(contract.ok(data), args.json)
+        data, code, error = check.reverify_outcome(args.asset, home, args.run_id)
+    envelope = contract.failure_with_data(data, error) if error is not None else contract.ok(data)
+    contract.emit(envelope, args.json)
     if not args.json:
         _announce_reverify(data)
     return code
@@ -458,6 +465,10 @@ def _check_capability(asset: str) -> str:
 def _announce_reverify(data: dict[str, object]) -> None:
     state = PASSED if data.get("passed") is True else "failed"
     _result_line(data.get("asset"), state)
+    warnings = data.get("warnings")
+    if isinstance(warnings, list):
+        for warning in warnings:
+            print(f"warning: {warning}")
 
 
 def _handle_doctor(args: argparse.Namespace) -> int:

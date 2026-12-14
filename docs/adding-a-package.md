@@ -601,7 +601,7 @@ and the package only speaks to its network. It declares three verbs:
           "post": {
               "network": "bluesky",
               "account": account,
-              "state": "published",  # published|draft|private|scheduled|unknown
+              "state": "published",  # published|draft|private|scheduled|processing|unknown
               "posts": [{"id": post_id, "url": public_url}],
               "cost": {"amount": "0", "currency": "USD"},
           },
@@ -609,8 +609,9 @@ and the package only speaks to its network. It declares three verbs:
   ```
 
 - **`verify`** re-reads the post and answers what the network holds now
-  (`published`, `draft`, `private`, `scheduled`, or `unknown` when the network
-  forbids read-back). It passes only when that equals the receipt:
+  (`published`, `draft`, `private`, `scheduled`, `processing`, or `unknown`
+  when the network forbids read-back). It passes only when that equals the
+  receipt (or settles a `processing` upload later via `facet check`):
 
   ```python
   @runner.verb("verify")

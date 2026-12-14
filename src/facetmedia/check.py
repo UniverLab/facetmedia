@@ -28,6 +28,7 @@ from facetmedia.registry import Capability, Package, load_active_registry
 __all__ = [
     "VERIFY_TIMEOUT_S",
     "reverify",
+    "reverify_outcome",
     "record_capability",
     "resolve",
 ]
@@ -62,7 +63,15 @@ def record_capability(asset: str) -> str:
 
 
 def reverify(asset: str, home: Home, run_id: str) -> tuple[dict[str, object], int]:
-    """Re-verify an existing asset against its record; the record is untouched."""
+    """Re-verify an existing asset against its record."""
+    data, code, _error = reverify_outcome(asset, home, run_id)
+    return data, code
+
+
+def reverify_outcome(
+    asset: str, home: Home, run_id: str
+) -> tuple[dict[str, object], int, FacetError | None]:
+    """Re-verify an existing asset against its record, returning any check error."""
     capability_id = record_capability(asset)
     stored = record.read_record(asset)
     provenance = stored["provenance"]
@@ -86,11 +95,12 @@ def reverify(asset: str, home: Home, run_id: str) -> tuple[dict[str, object], in
     params = _relative_to_asset(params, asset_path.parent)
     post_result = _post_verdict(package, home, capability_id, stored, asset_path, run_id)
     if post_result is not None:
-        verdict, warnings = post_result
+        verdict, warnings, settled, error = post_result
     else:
         verdict, warnings = _verify_asset(
             package, home, env_dir, run_id, capability_id, params, asset_path
         )
+        settled, error = True, None
     recorded = stored.get("verification")
     recorded_metrics: dict[str, object] = {}
     if isinstance(recorded, dict):
@@ -101,6 +111,8 @@ def reverify(asset: str, home: Home, run_id: str) -> tuple[dict[str, object], in
         "capability": capability_id,
         "asset": str(asset_path),
         "passed": verdict.passed,
+        "settled": settled,
+        "warnings": list(warnings),
         "recorded": {"status": _recorded_status(recorded), "metrics": recorded_metrics},
         "fresh": {
             "passed": verdict.passed,
@@ -109,9 +121,7 @@ def reverify(asset: str, home: Home, run_id: str) -> tuple[dict[str, object], in
             "verifier": verdict.verifier,
         },
     }
-    if warnings:
-        data["warnings"] = list(warnings)
-    return data, 0 if verdict.passed else 3
+    return data, 0 if verdict.passed else 3, error
 
 
 def _post_verdict(
@@ -121,18 +131,107 @@ def _post_verdict(
     stored: Mapping[str, object],
     asset_path: Path,
     run_id: str,
-) -> tuple[runner.VerifyResult, list[str]] | None:
+) -> tuple[runner.VerifyResult, list[str], bool, FacetError | None] | None:
     """A ``post`` asset's verdict: the network read back and judged honestly.
 
     ``None`` for any other kind, so a file capability keeps today's path.  A
     ``post`` is never compared to its own bytes alone: the network holds the
-    truth, so facet reads it back and passes only when the receipt matches.
+    truth, so facet reads it back and settles a ``processing`` receipt once
+    the network has finished handling the upload.
     """
     if stored.get("kind") != post.RECEIPT_KIND:
         return None
     receipt = _receipt_of(asset_path)
     _require_installed(package, home)
-    return _read_back_post(package, home, run_id, capability_id, receipt, asset_path)
+    measured, thresholds, warnings = _read_back_post(
+        package, home, run_id, capability_id, receipt, asset_path
+    )
+    if receipt.get("state") == "processing":
+        return _judge_processing(receipt, measured, thresholds, asset_path, stored, warnings)
+    return post.verdict(receipt, measured, thresholds), warnings, True, None
+
+
+def _judge_processing(
+    receipt: Mapping[str, object],
+    measured: Mapping[str, object],
+    thresholds: Mapping[str, float],
+    asset_path: Path,
+    stored: Mapping[str, object],
+    warnings: list[str],
+) -> tuple[runner.VerifyResult, list[str], bool, FacetError | None]:
+    """Judge a ``processing`` receipt's read-back in the spec's four-step order."""
+    state = measured.get("state")
+    media = measured.get("media")
+    media_count = len(media) if isinstance(media, list) else 0
+    sources = receipt.get("sources")
+    source_count = len(sources) if isinstance(sources, list) else 0
+    metrics: dict[str, object] = {"state": state, "media": media_count}
+
+    if isinstance(state, str) and state in post.SETTLED_STATES and media_count == source_count:
+        verdict = runner.VerifyResult(
+            file=asset_path.name,
+            passed=True,
+            metrics=metrics,
+            thresholds=dict(thresholds),
+            verifier="post-read-back",
+        )
+        settled_receipt = post.settle_receipt(receipt, state=state, verified_at=post.now())
+        post.write_receipt(asset_path, settled_receipt)
+        _update_post_record(asset_path, stored, state, verdict)
+        return verdict, warnings, True, None
+
+    within_window = post.within_processing_window(receipt.get("sent_at"))
+    if state == "processing" and within_window:
+        verdict = runner.VerifyResult(
+            file=asset_path.name,
+            passed=True,
+            metrics=metrics,
+            thresholds=dict(thresholds),
+            verifier="post-read-back",
+        )
+        return verdict, [*warnings, "still processing"], False, None
+
+    verdict = runner.VerifyResult(
+        file=asset_path.name,
+        passed=False,
+        metrics=metrics,
+        thresholds=dict(thresholds),
+        verifier="post-read-back",
+    )
+    if within_window:
+        return verdict, warnings, False, None
+
+    unknown_receipt = post.settle_receipt(receipt, state="unknown", verified_at=None)
+    post.write_receipt(asset_path, unknown_receipt)
+    _update_post_record(asset_path, stored, "unknown", verdict)
+    error = FacetError(
+        "verification_failed",
+        "the upload has been processing for more than 24 hours; check the network",
+    )
+    return verdict, warnings, True, error
+
+
+def _update_post_record(
+    asset_path: Path,
+    stored: Mapping[str, object],
+    state: str,
+    verdict: runner.VerifyResult,
+) -> None:
+    """Refresh the receipt record's hash, size, state property and verification."""
+    updated = dict(stored)
+    updated["id"] = record.asset_id(asset_path)
+    updated["bytes"] = asset_path.stat().st_size
+    props = updated.get("properties")
+    new_props = dict(props) if isinstance(props, Mapping) else {}
+    new_props["state"] = state
+    updated["properties"] = new_props
+    updated["verification"] = {
+        "status": "passed" if verdict.passed else "failed",
+        "metrics": dict(verdict.metrics),
+        "thresholds": dict(verdict.thresholds),
+        "verifier": verdict.verifier,
+    }
+    record.write_record(asset_path, updated)
 
 
 def _receipt_of(asset_path: Path) -> dict[str, object]:
@@ -152,8 +251,8 @@ def _read_back_post(
     capability_id: str,
     receipt: Mapping[str, object],
     asset_path: Path,
-) -> tuple[runner.VerifyResult, list[str]]:
-    """The runner's read-back of one post, judged against its receipt."""
+) -> tuple[dict[str, object], dict[str, float], list[str]]:
+    """The runner's read-back of one post, plus capability thresholds and warnings."""
     temp_dir = home.tmp_dir / f".facet-check-post-{run_id}"
     temp_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -187,8 +286,8 @@ def _read_back_post(
         warnings = list(outcome.warnings)
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
-    thresholds = capability.thresholds if capability is not None else {}
-    return post.verdict(receipt, measured, thresholds), warnings
+    thresholds = dict(capability.thresholds) if capability is not None else {}
+    return measured, thresholds, warnings
 
 
 def _carried(receipt: Mapping[str, object]) -> list[dict[str, object]]:

@@ -652,8 +652,19 @@ def _send_and_place(
             enriched = FacetError(enriched.code, enriched.message, enriched.hint, details)
         raise _salvaged(job, temp_dir, preview, outcome, carried, enriched) from None
     sent_at = post.now()
-    verdict, failure, read_back_warnings = _read_back(inv, job, models, facts, carried)
+    verdict, failure, read_back_warnings, measured = _read_back(inv, job, models, facts, carried)
     all_warnings = [*warnings, *read_back_warnings]
+    if failure is None and "processing" in (facts["state"], measured.get("state")):
+        receipt = post.processing_receipt(facts, carried, sent_at=sent_at)
+        processing_verdict = VerifyResult(
+            file=verdict.file,
+            passed=True,
+            metrics=dict(verdict.metrics),
+            thresholds=dict(verdict.thresholds),
+            verifier=verdict.verifier,
+        )
+        records = _place_receipt(job, temp_dir, outcome, receipt, processing_verdict)
+        return records, all_warnings
     receipt = _receipt(facts, carried, sent_at, pass_read_back=verdict.passed)
     records = _place_receipt(job, temp_dir, outcome, receipt, verdict)
     if failure is not None:
@@ -661,9 +672,9 @@ def _send_and_place(
             details = dict(failure.details) if isinstance(failure.details, dict) else {}
             details["warnings"] = list(all_warnings)
             failure = FacetError(failure.code, failure.message, failure.hint, details)
-        raise _may_exist(facts, _receipt_file(job), failure)
+        raise post.may_exist(facts, _receipt_file(job), failure)
     if not verdict.passed:
-        err = _state_mismatch(facts, _receipt_file(job), verdict)
+        err = post.state_mismatch(facts, _receipt_file(job), verdict)
         if all_warnings:
             details = dict(err.details)
             details["warnings"] = list(all_warnings)
@@ -693,8 +704,9 @@ def _salvaged(
         account=_preview_account(preview),
         sent_at=post.now(),
     )
-    _place_receipt(job, temp_dir, outcome, receipt, _failed_verdict(job, receipt))
-    return _may_exist(receipt, _receipt_file(job), failure)
+    verdict = post.failed_verdict(job.receipt_name, receipt, job.capability.thresholds)
+    _place_receipt(job, temp_dir, outcome, receipt, verdict)
+    return post.may_exist(receipt, _receipt_file(job), failure)
 
 
 def _preview_account(preview: Mapping[str, object]) -> str:
@@ -742,7 +754,7 @@ def _read_back(
     models: Mapping[str, Path],
     facts: Mapping[str, object],
     carried: Sequence[Mapping[str, object]],
-) -> tuple[VerifyResult, FacetError | None, list[str]]:
+) -> tuple[VerifyResult, FacetError | None, list[str], Mapping[str, object]]:
     """The post re-read from the network; a failed call is a failed verdict.
 
     The receipt is never written from a read-back that did not happen: a
@@ -768,23 +780,14 @@ def _read_back(
     except FacetError as exc:
         details = exc.details if isinstance(exc.details, dict) else {}
         warn = details.get("warnings")
-        return _failed_verdict(job, facts), exc, list(warn) if isinstance(warn, list) else []
+        failed = post.failed_verdict(job.receipt_name, facts, job.capability.thresholds)
+        return failed, exc, list(warn) if isinstance(warn, list) else [], {}
     verdict = post.verdict(
         {**facts, "path": job.receipt_name, "sources": carried},
         measured,
         job.capability.thresholds,
     )
-    return verdict, None, list(outcome.warnings)
-
-
-def _failed_verdict(job: RunJob, facts: Mapping[str, object]) -> VerifyResult:
-    return VerifyResult(
-        file=job.receipt_name,
-        passed=False,
-        metrics={"state": facts.get("state")},
-        thresholds=dict(job.capability.thresholds),
-        verifier="post-read-back",
-    )
+    return verdict, None, list(outcome.warnings), measured
 
 
 def _receipt(
@@ -798,52 +801,6 @@ def _receipt(
     verified_at = post.now() if pass_read_back else None
     receipt = post.build_receipt(facts, carried, sent_at=sent_at, verified_at=verified_at)
     return receipt if pass_read_back else post.seal(receipt)
-
-
-def _may_exist(facts: Mapping[str, object], receipt: Path, failure: FacetError) -> FacetError:
-    """The post may exist: keep the receipt, name it and where to check."""
-    urls = [entry["url"] for entry in _post_refs(facts)]
-    hint = f"check the post at {urls[0]}" if urls else "check the account before sending again"
-    return FacetError(
-        failure.code,
-        f"{failure.message}; the post may exist",
-        hint=hint,
-        details={
-            **failure.details,
-            "receipt": str(receipt),
-            "network": facts.get("network"),
-            "account": facts.get("account"),
-            "urls": urls,
-        },
-    )
-
-
-def _state_mismatch(
-    facts: Mapping[str, object], receipt: Path, verdict: VerifyResult
-) -> FacetError:
-    """The read-back contradicts what was sent: the receipt says ``unknown``."""
-    urls = [entry["url"] for entry in _post_refs(facts)]
-    hint = f"check the post at {urls[0]}" if urls else f"facet check {receipt}"
-    return FacetError(
-        "verification_failed",
-        "the post went out, but the read-back does not match what was sent: "
-        f"the network holds it as {verdict.metrics.get('state')} with "
-        f"{verdict.metrics.get('media')} media",
-        hint=hint,
-        details={
-            "receipt": str(receipt),
-            "state": verdict.metrics.get("state"),
-            "media": verdict.metrics.get("media"),
-            "urls": urls,
-        },
-    )
-
-
-def _post_refs(facts: Mapping[str, object]) -> list[Mapping[str, object]]:
-    entries = facts.get("posts")
-    if not isinstance(entries, list):
-        return []
-    return [entry for entry in entries if isinstance(entry, Mapping) and entry.get("url")]
 
 
 def _attempt(job: RunJob, temp_dir: Path) -> tuple[list[dict[str, object]], bool, list[str]]:

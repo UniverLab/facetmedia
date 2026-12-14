@@ -21,35 +21,48 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
+from facetmedia import home as home_module
 from facetmedia import record, runner
 from facetmedia.contract import FacetError
 
 __all__ = [
     "DRY_RUN_VERB",
+    "PROCESSING_TIMEOUT",
+    "READ_BACK_STATES",
     "RECEIPT_KIND",
     "RECEIPT_MIME",
     "RECEIPT_SUFFIX",
+    "SETTLED_STATES",
     "STATES",
     "announce",
     "build_receipt",
     "exists",
+    "failed_verdict",
     "judge",
+    "may_exist",
+    "now",
     "parse_dry_run",
     "parse_post",
     "parse_read_back",
+    "post_refs",
     "post_section",
+    "processing_receipt",
     "receipt_name",
     "receipt_path",
     "refuse_existing",
     "run_asset",
     "salvage",
     "seal",
+    "settle_receipt",
     "sources",
+    "state_mismatch",
+    "utc_now",
     "verdict",
+    "within_processing_window",
     "write_receipt",
 ]
 
@@ -60,17 +73,19 @@ DRY_RUN_VERB: Final[str] = "dry-run"
 RECEIPT_KIND: Final[str] = "post"
 RECEIPT_MIME: Final[str] = "application/json"
 RECEIPT_VERSION: Final[int] = 1
-#: What the network may hold a post as; ``unknown`` is facet's, after a failure.
-STATES: Final[tuple[str, ...]] = (
+#: Terminal states that settle a post once the network finishes handling it.
+SETTLED_STATES: Final[tuple[str, ...]] = (
     "published",
     "draft",
     "private",
     "scheduled",
-    "unknown",
 )
+#: What the network may hold a post as; ``unknown`` is facet's, after a failure.
+STATES: Final[tuple[str, ...]] = (*SETTLED_STATES, "processing", "unknown")
 #: What a read-back may answer: ``unknown`` is valid when the network forbids read-back.
 READ_BACK_STATES: Final[tuple[str, ...]] = STATES
 STAMP_FORMAT: Final[str] = "%Y-%m-%dT%H:%M:%SZ"
+PROCESSING_TIMEOUT: Final[timedelta] = timedelta(hours=24)
 COST_FIELDS: Final[tuple[str, ...]] = ("amount", "currency")
 
 
@@ -178,12 +193,34 @@ def build_receipt(
     }
 
 
+def processing_receipt(
+    facts: Mapping[str, object],
+    carried: Sequence[Mapping[str, object]],
+    *,
+    sent_at: str,
+) -> dict[str, object]:
+    """The receipt for an accepted upload the network is still processing."""
+    pending_facts = dict(facts)
+    pending_facts["state"] = "processing"
+    return build_receipt(pending_facts, carried, sent_at=sent_at, verified_at=None)
+
+
+def settle_receipt(
+    receipt: Mapping[str, object],
+    *,
+    state: str,
+    verified_at: str | None,
+) -> dict[str, object]:
+    """Copy ``receipt`` with a new ``state`` and ``verified_at``."""
+    updated = dict(receipt)
+    updated["state"] = state
+    updated["verified_at"] = verified_at
+    return updated
+
+
 def seal(receipt: Mapping[str, object]) -> dict[str, object]:
     """The receipt after a read-back that failed: the post may exist, unknown."""
-    sealed = dict(receipt)
-    sealed["state"] = "unknown"
-    sealed["verified_at"] = None
-    return sealed
+    return settle_receipt(receipt, state="unknown", verified_at=None)
 
 
 def salvage(
@@ -280,11 +317,9 @@ def run_asset(
 
 
 def write_receipt(path: Path, receipt: Mapping[str, object]) -> None:
-    """Write the receipt file, which ``_place`` then moves out with its record."""
-    path.write_text(
-        json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    """Write the receipt atomically; safe both in temp_dir and when settling in place."""
+    payload = json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    home_module.atomic_write_text(path, payload, path.parent)
 
 
 def parse_dry_run(result: Mapping[str, object], temp_dir: Path) -> dict[str, object]:
@@ -434,6 +469,89 @@ def _protocol(temp_dir: Path, message: str) -> FacetError:
     return FacetError("runner_failed", message, details={"temp": str(temp_dir)})
 
 
+def failed_verdict(
+    file: str,
+    facts: Mapping[str, object],
+    thresholds: Mapping[str, float],
+) -> runner.VerifyResult:
+    """A failed read-back verdict carrying only what the send claimed."""
+    return runner.VerifyResult(
+        file=file,
+        passed=False,
+        metrics={"state": facts.get("state")},
+        thresholds=dict(thresholds),
+        verifier="post-read-back",
+    )
+
+
+def post_refs(facts: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The post entries from ``facts`` that carry a public URL."""
+    entries = facts.get("posts")
+    if not isinstance(entries, list):
+        return []
+    return [entry for entry in entries if isinstance(entry, Mapping) and entry.get("url")]
+
+
+def may_exist(facts: Mapping[str, object], receipt: Path, failure: FacetError) -> FacetError:
+    """The post may exist: keep the receipt, name it and where to check."""
+    urls = [entry["url"] for entry in post_refs(facts)]
+    hint = f"check the post at {urls[0]}" if urls else "check the account before sending again"
+    return FacetError(
+        failure.code,
+        f"{failure.message}; the post may exist",
+        hint=hint,
+        details={
+            **failure.details,
+            "receipt": str(receipt),
+            "network": facts.get("network"),
+            "account": facts.get("account"),
+            "urls": urls,
+        },
+    )
+
+
+def state_mismatch(
+    facts: Mapping[str, object], receipt: Path, verdict: runner.VerifyResult
+) -> FacetError:
+    """The read-back contradicts what was sent: the receipt says ``unknown``."""
+    urls = [entry["url"] for entry in post_refs(facts)]
+    hint = f"check the post at {urls[0]}" if urls else f"facet check {receipt}"
+    return FacetError(
+        "verification_failed",
+        "the post went out, but the read-back does not match what was sent: "
+        f"the network holds it as {verdict.metrics.get('state')} with "
+        f"{verdict.metrics.get('media')} media",
+        hint=hint,
+        details={
+            "receipt": str(receipt),
+            "state": verdict.metrics.get("state"),
+            "media": verdict.metrics.get("media"),
+            "urls": urls,
+        },
+    )
+
+
+def utc_now() -> datetime:
+    """Current UTC timestamp."""
+    return datetime.now(UTC)
+
+
+def within_processing_window(sent_at: object, current: datetime | None = None) -> bool:
+    """Whether ``sent_at`` (ISO 8601 UTC) is at most 24 hours before ``current``."""
+    if not isinstance(sent_at, str) or not sent_at:
+        raise FacetError("invalid_input", "the receipt has no sent_at timestamp")
+    try:
+        sent = datetime.fromisoformat(sent_at)
+    except ValueError as exc:
+        raise FacetError(
+            "invalid_input", f"the receipt sent_at is not ISO 8601 UTC: {sent_at}"
+        ) from exc
+    if sent.tzinfo is None:
+        raise FacetError("invalid_input", f"the receipt sent_at is not UTC: {sent_at}")
+    reference = utc_now() if current is None else current
+    return (reference - sent.astimezone(UTC)) <= PROCESSING_TIMEOUT
+
+
 def now() -> str:
     """ISO 8601 in UTC, the stamp a receipt's ``sent_at`` and ``verified_at`` use."""
-    return datetime.now(UTC).strftime(STAMP_FORMAT)
+    return utc_now().strftime(STAMP_FORMAT)
