@@ -3,7 +3,7 @@
     "invariant.env_isolation": {
       "verifier_files": {
         "tests/test_run.py": {
-          "content_hash": "88f3cee18601fcb1200a9bfd518ed2eea55bed6f06217fda4dda2aa9df87c93c"
+          "content_hash": "c5f579c9c50dd363eb287f0176b8892def95e1f9adf1c873738b6f97225582fd"
         },
         "tests/test_runner_expected_errors.py": {
           "content_hash": "55f1ee3cbf2208084a238d7e9f72e6185245ae12bb5edc280f846097389f8cf4"
@@ -13,17 +13,17 @@
     "invariant.json_envelope": {
       "verifier_files": {
         "tests/test_contract.py": {
-          "content_hash": "30dd9a44e4b6c0302cf7e5a486f0adb219e31d26bae5a50a8ef131306d73b625"
+          "content_hash": "1e5e015c150351a6fa54988e31aff73aa92997a0f522eecabc68dc44f95bc3ff"
         }
       }
     },
     "invariant.publish_auth_flow": {
       "verifier_files": {
         "tests/test_auth_wizard.py": {
-          "content_hash": "149970ef8378337a3ca0ecbae69b8258214ca8d16eeb8e76b1be71d1ba3f00c9"
+          "content_hash": "f38a817a8ce2b0b2d64c566a2743c6bad159b3b35922ff48ebeb88a5cc7a047f"
         },
         "tests/test_publish.py": {
-          "content_hash": "18993e8e474d68a5267455165198b62f5d96be1417c207755ba3c083fe816980"
+          "content_hash": "f2c69d537d5f9c7dba809d80fd0b03755f9f22525d118578624e022b9739616c"
         }
       }
     },
@@ -33,7 +33,7 @@
           "content_hash": "c31db9b940be6f859fca664f68eda8c4073360ffbcba39bb0b2cd1f9dc13fe24"
         },
         "tests/test_secrets.py": {
-          "content_hash": "d0dcfab402720adf90adbb9b5781a7a6dadd0ccf14d247a1a3babf63fd5f24a0"
+          "content_hash": "24cf892e0ad70accbab5b8f2c65994ed4555ea861119627aaba5226613bbd524"
         }
       }
     },
