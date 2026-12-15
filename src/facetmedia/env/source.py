@@ -24,7 +24,8 @@ def source_dir(package: Package, home: Home) -> Path:
     from facetmedia import env as env_module  # noqa: PLC0415
 
     source = package.source
-    assert source is not None
+    if source is None:
+        raise RuntimeError(f"{package.name}: source engine is not declared")
     return home.servers_dir / package.name / package.version / source.rev[: env_module.SHORT_REV]
 
 

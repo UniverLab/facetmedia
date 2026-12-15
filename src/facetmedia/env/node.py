@@ -33,7 +33,7 @@ from facetmedia.env.download import (
     _part_path,
     _stream_to_part,
 )
-from facetmedia.home import Home, atomic_write_text
+from facetmedia.home import Home, atomic_write_text, extract_tar
 from facetmedia.registry_types import Node, NodePackage, Package
 
 #: The marker a verified node extraction carries: the declared hash.
@@ -286,10 +286,13 @@ def _extract_tarball(archive: Path, staging: Path) -> Path:
     staging.mkdir(parents=True, exist_ok=False)
     try:
         with tarfile.open(archive, "r:gz") as bundle:
-            if hasattr(tarfile, "data_filter"):
-                bundle.extractall(staging, filter="data")
-            else:
-                bundle.extractall(staging)
+            extract_tar(bundle, staging, allow_links=True)
+    except tarfile.TarError as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise FacetError(
+            "download_failed",
+            f"{archive.name}: cannot extract archive: {exc}",
+        ) from exc
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise

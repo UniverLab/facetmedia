@@ -623,8 +623,8 @@ logging out. When the check ends `failed` or `partly set`, the printed
 hint starts with
 `to start over: facet auth logout <package>`, followed by the check's
 detail and fix. The verdict reflects only that package's own readiness
-and doctor checks: an unrelated facet-wide failure (for example orphaned
-environments left by another package) still reports
+and doctor checks: an unrelated facet-wide failure (for example a state file
+that does not parse) still reports
 `<package>: signed in` with no start-over hint. When no installed package declares a secret, it says so,
 names `facet pull <package>` first, and exits `0`.
 
@@ -813,8 +813,21 @@ ffmpeg (installed):
 Every failing line carries `→ fix: <command>`. Exit codes, in order of the
 first failing class: `0` healthy; `5` `machine_cannot` (a facet check, a
 readiness check, or a package doctor check); `4` `license_not_accepted`;
-`7` `not_installed`; `9` `runner_failed` (a doctor verb crashed). With
-`--json`, `facet doctor` exits nonzero if and only if its envelope reports
+`7` `not_installed`; `9` `runner_failed` (a doctor verb crashed).
+
+Each facet check carries a `severity`: `error` for every check except
+`orphans`, which is `warning` when it lists orphaned environments, servers
+or models (fix `facet clean`); a warning never changes the exit code. With
+no target, every failing `error` facet check counts toward `machine_cannot`.
+With a target (a package or a capability id) the exit code comes from that
+package's section alone: every failing facet check, an unreadable registry
+included, is reported as a warning instead. The `--json` data has a
+top-level `warnings` list, always present and empty when there is nothing to
+report, with one `{name, detail, fix}` entry for each failing facet check
+that does not count toward the exit code. The text output prints one
+`warning: <name>: <detail> (<fix>)` line per entry after the facet section.
+
+With `--json`, `facet doctor` exits nonzero if and only if its envelope reports
 `ok:false`; an unhealthy envelope keeps `data` (with `data.healthy:false`)
 and carries no `error`. Lock: shared.
 
@@ -830,12 +843,36 @@ Flags: none; the argument is the asset or its `<asset>.facet.json` record.
 $ facet check /tmp/opencode/facet-docs/assets/canopy.txt
 /tmp/opencode/facet-docs/assets/canopy.txt passed
 $ facet check /tmp/opencode/facet-docs/assets/canopy.txt --json
-{"contract": 1, "data": {"asset": "/tmp/opencode/facet-docs/assets/canopy.txt", "capability": "ascii.banner", "fresh": {"metrics": {"columns": 60, "rows": 9}, "passed": true, "thresholds": {}, "verifier": "ascii-pyfiglet"}, "passed": true, "recorded": {"metrics": {"columns": 60, "rows": 9}, "status": "passed"}}, "facet": "0.1.0b2", "ok": true}
+{"contract": 1, "data": {"asset": "/tmp/opencode/facet-docs/assets/canopy.txt", "capability": "ascii.banner", "fresh": {"metrics": {"columns": 60, "rows": 9}, "passed": true, "thresholds": {}, "verifier": "ascii-pyfiglet"}, "passed": true, "recorded": {"metrics": {"columns": 60, "rows": 9}, "status": "passed"}, "settled": true, "warnings": []}, "facet": "0.1.0b2", "ok": true}
 ```
 
 The argument is the asset or its record; the printed line and `data.asset`
 carry the same path, resolved. `fresh` carries the new verification next
-to the `recorded` one. A record
+to the `recorded` one, `settled` is a boolean (`false` only while a `post`
+receipt stays in `processing`), and `warnings` is always a list (empty when
+there is nothing to report); text output prints a `warning: <text>` line for
+each warning.
+
+When the asset is a `post` receipt in `processing`, `facet check` reads it
+back first and settles it when the network finishes:
+
+- If the read-back is `published`, `draft`, `private` or `scheduled` and its
+  media count equals the receipt's `sources` count, the check passes (`0`,
+  `settled: true`) at any age and rewrites the receipt with that state and
+  `verified_at` set to the current UTC time (updating the sibling record).
+- If the read-back is still `processing` within 24 hours of `sent_at` (UTC),
+  the check passes (`0`, `settled: false`), leaves the receipt as it is,
+  adds `still processing` to `warnings` and prints `warning: still processing`.
+- Any other read-back within 24 hours fails (`3`, `ok: true` with
+  `passed: false`, `settled: false`) and keeps the receipt in
+  `processing`.
+- Any non-settled read-back more than 24 hours past `sent_at` fails (`3`,
+  `ok: false` envelope carrying `data` and error `verification_failed` with
+  `the upload has been processing for more than 24 hours; check the network`)
+  and moves the receipt to `unknown` (`settled: true`, `verified_at: null`),
+  which can be checked again later.
+
+A record
 whose asset is not installed re-installs nothing: `not_installed` (7) with
 `facet pull <package>`. The package's server starts for verify only when
 the asset's capability declares `verify_uses_server = true` in the
@@ -847,8 +884,11 @@ the pull is refused the same way, with
 (shared or exclusive), always waiting with the defaults — `check` rejects
 the waiting flags.
 
-Exit codes: `0` when the fresh verdict passes; `3` `verification_failed`
-when it does not (the envelope stays `ok: true`, because the check ran);
+Exit codes: `0` when the fresh verdict passes (including a `processing`
+receipt whose read-back is still `processing` within 24 hours); `3`
+`verification_failed` when it does not (the envelope stays `ok: true` except
+when a `processing` receipt times out past 24 hours, which emits `ok: false`
+with `data`);
 `2` a missing file or a record whose capability is unknown; `4` a model
 whose acceptance lapsed; `7` the package is not installed, or its files
 changed in the registry since the pull.
@@ -898,13 +938,18 @@ out .
 ```
 
 The receipt names the network, the account, the post ids and URLs, the state
-the network answered (`published`, `draft`, `private`, `scheduled`, or
-`unknown` when the network forbids read-back), the
+the network answered (`published`, `draft`, `private`, `scheduled`,
+`processing`, or `unknown` when the network forbids read-back), the
 source assets with their record hashes, the cost as the runner reported it,
 and `sent_at`/`verified_at` as ISO 8601 in UTC. Verification reads the post
 back: it passes only when the state and the media count match, so a post the
 network holds as a draft is never reported as published, while a network that
 forbids read-back passes when both `run` and `verify` answer `unknown`.
+When either `run` or the read-back right after a send answers `processing`,
+the receipt is kept with `state: "processing"` and `verified_at: null`, the
+run exits `0` and prints `the upload is still being processed; run facet
+check on the receipt later`; `facet check <receipt>` settles it once the
+network finishes handling the upload.
 `--no-verify` is refused for an outward capability (exit 2).
 
 Before anything is confirmed or sent, a real run refuses an output folder

@@ -25,6 +25,7 @@ from facetmedia import doctor as doctor_module
 from facetmedia import progress as progress_module
 from facetmedia import shared as shared_module
 from facetmedia.cli import _handle_doctor, main
+from facetmedia.contract import FacetError
 from facetmedia.env import browser as env_browser
 from facetmedia.env import ffmpeg as env_ffmpeg
 from facetmedia.home import Home
@@ -321,6 +322,7 @@ def test_doctor_capability_target_json_shape(
     assert set(data) == {
         "healthy",
         "facet",
+        "warnings",
         "packages",
         "capability",
         "can_run",
@@ -334,7 +336,7 @@ def test_doctor_capability_target_json_shape(
     assert facet_names == list(doctor_module.FACET_CHECK_ORDER)
     assert set(data["facet"]) == set(doctor_module.FACET_CHECK_ORDER)
     for entry in data["facet"].values():
-        assert set(entry) == {"ok", "detail", "fix"}
+        assert set(entry) == {"ok", "detail", "fix", "severity"}
     section = data["packages"]["echo"]
     assert set(section) == {"installed", "readiness", "doctor"}
     assert section["installed"] is False
@@ -459,7 +461,7 @@ def test_doctor_package_name_target_covers_the_package_without_capability_keys(
     data = _data(_envelope(capsys))
     assert code == 0
     assert data["healthy"] is True
-    assert set(data) == {"healthy", "facet", "packages"}
+    assert set(data) == {"healthy", "facet", "warnings", "packages"}
     assert set(data["packages"]) == {"echo"}
     section = data["packages"]["echo"]
     assert section["installed"] is True
@@ -762,13 +764,114 @@ def test_doctor_reports_orphaned_environments_with_the_gc_fix(
 
     code = main(["doctor", "--json"])
     data = _data(_envelope(capsys))
-    assert code == EXIT_MACHINE_CANNOT
+    assert code == 0
     orphans = data["facet"]["orphans"]
     assert orphans["ok"] is False
+    assert orphans["severity"] == "warning"
     assert "ghost" in orphans["detail"]
     assert orphans["fix"] == "facet clean"
+    assert [item["name"] for item in data["warnings"]] == ["orphans"]
     # Reported, never removed.
     assert (home / "envs" / "ghost" / "1.0.0").is_dir()
+
+
+def _own_home(facet_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Home:
+    """A copy of the seeded home with its registry pinned, so orphans are listed."""
+    home = tmp_path / "own-home"
+    shutil.copytree(facet_home, home)
+    monkeypatch.setenv("FACET_HOME", str(home))
+    monkeypatch.delenv("FACET_REGISTRY", raising=False)
+    pinned = Home.from_env()
+    snapshot = pinned.registry_dir("a" * 40)
+    shutil.copytree(FIXTURES, snapshot)
+    (snapshot / ".complete").write_text(f"{'a' * 40}\n", encoding="utf-8")
+    pinned.state_file("registry.json").write_text(
+        json.dumps({"commit": "a" * 40, "ref": "main"}), encoding="utf-8"
+    )
+    return pinned
+
+
+def _plant_orphan(kind: str, home: Home) -> None:
+    """One environment, server or model that no registry entry lists."""
+    if kind == "model":
+        model = home.model_dir("unlisted-weights")
+        model.mkdir(parents=True)
+        (model / "blob").write_bytes(b"weights")
+        return
+    base = home.envs_dir if kind == "env" else home.servers_dir
+    (base / "ghost" / "1.0.0").mkdir(parents=True)
+
+
+@pytest.mark.parametrize("kind", ["env", "server", "model"])
+def test_orphan_warns_and_never_changes_the_exit_code(
+    kind: str,
+    capsys: pytest.CaptureFixture[str],
+    facet_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    home = _own_home(facet_home, tmp_path, monkeypatch)
+    _plant_orphan(kind, home)
+
+    assert main(["doctor", "echo"]) == 0
+    assert "warning: orphans: 1 orphaned" in capsys.readouterr().out
+
+    code = main(["doctor", "--json"])
+    data = _data(_envelope(capsys))
+    assert code == 0
+    assert [item["name"] for item in data["warnings"]] == ["orphans"]
+
+    code = main(["doctor", "echo", "--json"])
+    named = _data(_envelope(capsys))
+    assert code == 0
+    assert named["healthy"] is True
+    assert [item["name"] for item in named["warnings"]] == ["orphans"]
+
+
+def test_unreadable_registry_fails_without_a_target_and_warns_with_a_healthy_one(
+    capsys: pytest.CaptureFixture[str], facet_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(home: Home) -> doctor_module.Check:
+        return doctor_module.Check(False, "cannot list orphans: x", "run facet update")
+
+    monkeypatch.setattr(doctor_module, "_orphans_check", unreadable)
+
+    code = main(["doctor", "--json"])
+    data = _data(_envelope(capsys))
+    assert code == EXIT_MACHINE_CANNOT
+    assert data["facet"]["orphans"]["severity"] == "error"
+    assert data["warnings"] == []
+
+    code = main(["doctor", "echo", "--json"])
+    named = _data(_envelope(capsys))
+    assert code == 0
+    assert named["healthy"] is True
+    assert [item["name"] for item in named["warnings"]] == ["orphans"]
+
+
+def test_unhealthy_named_package_keeps_its_own_exit_code_despite_a_facet_error(
+    capsys: pytest.CaptureFixture[str], facet_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_python() -> doctor_module.Check:
+        return doctor_module.Check(False, "python broken", "fix python")
+
+    section = doctor_module.PackageSection(
+        installed=True,
+        readiness={},
+        doctor=[],
+        failures=[FacetError("license_not_accepted", "x")],
+        doctor_failure=None,
+        needs_pull=False,
+        warnings=[],
+    )
+    monkeypatch.setattr(doctor_module, "_python_check", broken_python)
+    monkeypatch.setattr(doctor_module, "_package_section", lambda *args: section)
+
+    code = main(["doctor", "echo", "--json"])
+    data = _data(_envelope(capsys))
+    assert code == EXIT_LICENSE_NOT_ACCEPTED
+    assert data["facet"]["python"]["ok"] is False
+    assert [item["name"] for item in data["warnings"]] == ["python"]
 
 
 # --- FR4: the package doctor's depths and failures.
@@ -1336,6 +1439,7 @@ def test_doctor_healthy_reports_ok_true_and_exits_zero(
     assert code == 0
     assert envelope["ok"] is True
     assert data["healthy"] is True
+    assert data["warnings"] == []
 
 
 # --- Progress: one live ``checking`` line per package on a terminal.
@@ -1393,9 +1497,12 @@ def _assert_erased(text: str) -> None:
     """The transient line ends erased: ``\r``, only spaces, ``\r``."""
     end = text.rfind("\r")
     start = text.rfind("\r", 0, end)
-    assert end > 0 and start >= 0 and end > start
+    assert end > 0
+    assert start >= 0
+    assert end > start
     gap = text[start + 1 : end]
-    assert gap and not gap.strip()
+    assert gap
+    assert not gap.strip()
 
 
 def test_doctor_progress_draws_one_line_per_package_and_erases(

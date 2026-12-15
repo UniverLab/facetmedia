@@ -209,8 +209,10 @@ class World:
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    git = shutil.which("git")
+    assert git is not None
     return subprocess.run(
-        ["git", *args],
+        [git, *args],
         cwd=str(cwd),
         capture_output=True,
         text=True,

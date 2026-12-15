@@ -261,7 +261,8 @@ def test_clean_removes_environments_of_packages_the_snapshot_no_longer_has(
     assert code == 0
     assert _reason_by_path(data)[orphan] == "orphan-package"
     assert not orphan.exists()
-    assert current.is_dir() and (current / ".complete").is_file()
+    assert current.is_dir()
+    assert (current / ".complete").is_file()
 
 
 def test_clean_removes_incomplete_and_stale_environments_and_keeps_the_current(
@@ -281,7 +282,8 @@ def test_clean_removes_incomplete_and_stale_environments_and_keeps_the_current(
     assert reasons[unfinished] == "incomplete-env"
     assert current not in reasons
     assert int(data["freed_bytes"]) > 0
-    assert current.is_dir() and (current / ".complete").is_file()
+    assert current.is_dir()
+    assert (current / ".complete").is_file()
     assert not stale.exists()
     assert not unfinished.exists()
 
@@ -320,7 +322,9 @@ def test_clean_dry_run_deletes_nothing_and_reports_the_same_list(
     code, dry = _run_json(capsys, "clean", "--dry-run")
     assert code == 0
     assert dry["dry_run"] is True
-    assert stale.exists() and unfinished.exists() and part.exists()
+    assert stale.exists()
+    assert unfinished.exists()
+    assert part.exists()
     assert current.is_dir()
     # Everything the dry run listed is still there, including uv's cache item.
     expected = {Path(item["path"]) for item in _items(dry)}
@@ -333,7 +337,9 @@ def test_clean_dry_run_deletes_nothing_and_reports_the_same_list(
     assert real["dry_run"] is False
     assert [item["path"] for item in _items(real)] == [item["path"] for item in _items(dry)]
     assert [item["reason"] for item in _items(real)] == [item["reason"] for item in _items(dry)]
-    assert not stale.exists() and not unfinished.exists() and not part.exists()
+    assert not stale.exists()
+    assert not unfinished.exists()
+    assert not part.exists()
     assert current.is_dir()
 
 

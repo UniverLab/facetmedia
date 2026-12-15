@@ -1,0 +1,73 @@
+{
+  "entities": {
+    "invariant.env_isolation": {
+      "verifier_files": {
+        "tests/test_run.py": {
+          "content_hash": "c5f579c9c50dd363eb287f0176b8892def95e1f9adf1c873738b6f97225582fd"
+        },
+        "tests/test_runner_expected_errors.py": {
+          "content_hash": "55f1ee3cbf2208084a238d7e9f72e6185245ae12bb5edc280f846097389f8cf4"
+        }
+      }
+    },
+    "invariant.json_envelope": {
+      "verifier_files": {
+        "tests/test_contract.py": {
+          "content_hash": "1e5e015c150351a6fa54988e31aff73aa92997a0f522eecabc68dc44f95bc3ff"
+        }
+      }
+    },
+    "invariant.publish_auth_flow": {
+      "verifier_files": {
+        "tests/test_auth_wizard.py": {
+          "content_hash": "f38a817a8ce2b0b2d64c566a2743c6bad159b3b35922ff48ebeb88a5cc7a047f"
+        },
+        "tests/test_publish.py": {
+          "content_hash": "f2c69d537d5f9c7dba809d80fd0b03755f9f22525d118578624e022b9739616c"
+        }
+      }
+    },
+    "invariant.secret_storage": {
+      "verifier_files": {
+        "tests/test_secret_gate.py": {
+          "content_hash": "c31db9b940be6f859fca664f68eda8c4073360ffbcba39bb0b2cd1f9dc13fe24"
+        },
+        "tests/test_secrets.py": {
+          "content_hash": "24cf892e0ad70accbab5b8f2c65994ed4555ea861119627aaba5226613bbd524"
+        }
+      }
+    },
+    "component.contract": {
+      "signatures": {
+        "src::facetmedia::contract::ok": {
+          "file": "src/facetmedia/contract.py",
+          "signature_hash": "ebf2a512fc066747332f9604f9cecdea86c7b375be08e98a72f78143d0489e6c"
+        }
+      }
+    },
+    "component.runner_sdk": {
+      "signatures": {
+        "src::facetmedia::runner_sdk::secret": {
+          "file": "src/facetmedia/runner_sdk.py",
+          "signature_hash": "db7a453545179e764237b1542699dd1de6b17d98ef230f004e265754cc746725"
+        }
+      }
+    },
+    "component.secret_store": {
+      "signatures": {
+        "src::facetmedia::vault::try_load": {
+          "file": "src/facetmedia/vault.py",
+          "signature_hash": "cd523976fe29fec687456e642cf5e7f3cf2415acc65dd344f04f896443d30dce"
+        }
+      }
+    },
+    "component.secrets": {
+      "signatures": {
+        "src::facetmedia::secrets::set_value": {
+          "file": "src/facetmedia/secrets.py",
+          "signature_hash": "7ff294b71bcdeac916f37de360d6a7ca7ebdeddc1c6ded6b4f2835e7373e5281"
+        }
+      }
+    }
+  }
+}

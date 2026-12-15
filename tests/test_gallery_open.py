@@ -177,7 +177,8 @@ def _ok_calls(monkeypatch: pytest.MonkeyPatch, calls: list[dict[str, object]]) -
     def _stub(invocation: object, verb: str, request: dict[str, object]) -> object:
         calls.append({"invocation": invocation, "verb": verb, "request": request})
         raw_assets = request["assets"]
-        assert isinstance(raw_assets, list) and raw_assets
+        assert isinstance(raw_assets, list)
+        assert raw_assets
         asset = Path(str(raw_assets[0]))
         (asset.parent / (asset.name + ".preview.json")).write_text(
             json.dumps({"kind": "image", "images": ["shot.png"]}), encoding="utf-8"
@@ -216,7 +217,8 @@ def test_cards_carry_the_installed_echo_tool(facet_home: Path, gallery: Path) ->
         status, _headers, body = _get(port, "/gallery.json")
         assert status == HTTP_OK
         data = json.loads(body)
-        assert isinstance(data["tool_token"], str) and data["tool_token"]
+        assert isinstance(data["tool_token"], str)
+        assert data["tool_token"]
         cards = data["assets"]
         assert [card["asset"] for card in cards] == [
             "a/one.png",
@@ -327,7 +329,8 @@ def test_concurrent_opens_serialize(
         try:
             time.sleep(0.2)
             raw_assets = request["assets"]
-            assert isinstance(raw_assets, list) and raw_assets
+            assert isinstance(raw_assets, list)
+            assert raw_assets
             asset = Path(str(raw_assets[0]))
             (asset.parent / (asset.name + ".preview.json")).write_text(
                 json.dumps({"kind": "image", "images": ["shot.png"]}), encoding="utf-8"
@@ -412,7 +415,8 @@ def test_open_build_enters_trapped_on_a_worker_thread(
     def _stub(invocation: object, verb: str, request: dict[str, object]) -> object:
         with runner_module._trapped():
             raw_assets = request["assets"]
-            assert isinstance(raw_assets, list) and raw_assets
+            assert isinstance(raw_assets, list)
+            assert raw_assets
             asset = Path(str(raw_assets[0]))
             (asset.parent / (asset.name + ".preview.json")).write_text(
                 json.dumps({"kind": "image", "images": ["shot.png"]}), encoding="utf-8"
@@ -459,11 +463,15 @@ def test_handle_error_logs_not_stderr(
 ) -> None:
     """A failure escaping the handler is logged to the run log, never stderr."""
     monkeypatch.setenv("FACET_REGISTRY", str(FIXTURES))
+
+    def _boom() -> None:
+        raise RuntimeError("boom")
+
     server = make_gallery_server(0, _site(gallery))
     try:
         with caplog.at_level(logging.DEBUG, logger="facetmedia"):
             try:
-                raise RuntimeError("boom")
+                _boom()
             except RuntimeError:
                 server.handle_error("r", ("127.0.0.1", 1))
         assert capsys.readouterr().err == ""

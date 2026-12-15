@@ -1833,7 +1833,7 @@ def test_trapped_from_a_worker_thread_is_a_noop() -> None:
         try:
             with runner._trapped():
                 pass
-        except BaseException as exc:
+        except (ValueError, RuntimeError) as exc:
             errors.append(exc)
 
     thread = threading.Thread(target=_run)

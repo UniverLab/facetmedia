@@ -50,7 +50,7 @@ __all__ = [
 #: The directory under the facet home that holds the vault and legacy stores.
 STORE_DIR: Final[str] = "secrets"
 #: The environment variable that carries the vault passphrase without a terminal.
-PASSPHRASE_ENV: Final[str] = "FACET_SECRETS_PASSPHRASE"
+PASSPHRASE_ENV: Final[str] = "FACET_SECRETS_PASSPHRASE"  # noqa: S105 - non-secret
 #: The exact text every stored value is replaced with before output is kept.
 MASK: Final[str] = "***"
 #: The runner environment variable prefix; the name follows in upper case.

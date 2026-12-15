@@ -2,6 +2,7 @@ import json
 import os
 import re
 import stat
+import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,10 +14,12 @@ from facetmedia.home import (
     atomic_write_json,
     log_file,
     new_run_id,
+    open_checked_url,
     read_json,
     require_linux,
     same_filesystem_check,
     uv_env,
+    validate_url,
 )
 
 _ROOT_MODE = 0o700
@@ -105,7 +108,7 @@ def test_atomic_write_failure_keeps_old_content(
         raise OSError("disk gone")
 
     monkeypatch.setattr(os, "replace", _boom)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="disk gone"):
         atomic_write_json(target, {"v": 2}, tmp_dir=scratch)
     assert target.read_text(encoding="utf-8") == before
     assert list(scratch.iterdir()) == []
@@ -203,3 +206,41 @@ def test_require_linux_rejects_windows(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_require_linux_passes_on_posix(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sys.platform", "linux")
     require_linux()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/archive.tar.gz",
+        "http://127.0.0.1:8080/health",
+        "http://localhost/health",
+        "http://[::1]:9000/health",
+    ],
+)
+def test_validate_url_accepts_https_and_loopback_http(url: str) -> None:
+    assert validate_url(url) == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/archive.tar.gz",
+        "ftp://example.com/archive.tar.gz",
+        "file:///etc/passwd",
+        "https:///missing-host",
+    ],
+)
+def test_validate_url_refuses_other_schemes_and_remote_http(url: str) -> None:
+    with pytest.raises(ValueError, match="unsupported URL scheme or host"):
+        validate_url(url)
+
+
+def test_open_checked_url_refuses_untrusted_url_before_urlopen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _must_not_open(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("urlopen must not be called for an invalid URL")
+
+    monkeypatch.setattr(urllib.request, "urlopen", _must_not_open)
+    with pytest.raises(ValueError, match="unsupported URL scheme or host"):
+        open_checked_url("http://example.com/secret")

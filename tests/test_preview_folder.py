@@ -639,8 +639,11 @@ def test_without_a_gallery_viewer_the_person_gets_a_table(
     assert main(["preview", str(pieces)]) == EXIT_OK
     out = capsys.readouterr().out
     assert "pieces/" in out
-    assert "a/first.png" in out and "e/clip.txt" in out
-    assert "fresh" in out and "stale" in out and "missing" in out
+    assert "a/first.png" in out
+    assert "e/clip.txt" in out
+    assert "fresh" in out
+    assert "stale" in out
+    assert "missing" in out
 
 
 def test_a_pipe_gets_the_cards_as_data(

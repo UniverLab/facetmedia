@@ -143,7 +143,7 @@ def fetch_binary(
         target.unlink()
     os.replace(staging, target)
     resolved = target / binary.bin
-    os.chmod(resolved, 0o755)
+    os.chmod(resolved, 0o700)
     atomic_write_text(target / BINARY_MARKER, binary.sha256, home.tmp_dir)
     return size
 
@@ -172,6 +172,7 @@ def _extract_zip(archive: Path, staging: Path, binary: Binary, label: str) -> No
 def plan_lines(package: Package, home: Home) -> list[str]:
     """The pull plan's binary lines, before the model lines ``env`` adds."""
     binary = package.binary
-    assert binary is not None
+    if binary is None:
+        raise RuntimeError(f"{package.name}: binary is not declared")
     state = "" if binary_present(binary, home) else " to download"
     return [f"binary {binary.name} {binary.version}{state}"]

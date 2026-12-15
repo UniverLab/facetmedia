@@ -9,6 +9,7 @@ import contextlib
 import dataclasses
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -16,10 +17,12 @@ import pytest
 
 from facetmedia import check as check_module
 from facetmedia import cli as cli_module
+from facetmedia import post as post_module
 from facetmedia import record as record_module
 from facetmedia import runner as runner_module
 from facetmedia.check import _relative_to_asset
 from facetmedia.cli import main
+from facetmedia.contract import FacetError
 from facetmedia.home import Home
 from facetmedia.record import RecordSpec
 from facetmedia.registry import load_registry
@@ -196,6 +199,8 @@ def test_reverify_untouched_asset_passes(
     assert code == 0
     assert data["capability"] == "echo.text"
     assert data["passed"] is True
+    assert data["settled"] is True
+    assert data["warnings"] == []
     assert data["fresh"]["metrics"] == {"match": 1}
     assert data["fresh"]["metrics"] == data["recorded"]["metrics"]
     # The record file itself is untouched by the re-verification.
@@ -489,3 +494,18 @@ def test_resolve_relative_odd_text(tmp_path: Path) -> None:
     assert resolved["long"] == long_text
     assert resolved["nul"] == "a\x00b"
     assert resolved["dir"] == "sub"
+
+
+def test_within_processing_window_boundary_and_invalid_stamps() -> None:
+    """Exactly 24 hours stays inside the window; bad timestamps fail invalid_input."""
+    now = datetime(2026, 12, 14, 12, 0, 0, tzinfo=UTC)
+    at_24h = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    past_24h = (now - timedelta(hours=24, seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    assert post_module.within_processing_window(at_24h, now) is True
+    assert post_module.within_processing_window(past_24h, now) is False
+
+    for bad in (None, "", "not-a-timestamp", "2026-12-14T12:00:00"):
+        with pytest.raises(FacetError) as exc_info:
+            post_module.within_processing_window(bad, now)
+        assert exc_info.value.code == "invalid_input"

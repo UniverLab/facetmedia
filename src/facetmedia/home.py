@@ -7,19 +7,25 @@ Everything facet installs or remembers lives under one directory,
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import os
 import re
 import secrets
 import sys
+import tarfile
 import tempfile
+import urllib.parse
+import urllib.request
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final, TypeVar
+from typing import Any, Final, NoReturn, TypeVar, cast
 
 from facetmedia.contract import FacetError
 
 _MNT_RE = re.compile(r"^/mnt/[a-z]/")
+_LOOPBACK_HOSTS: Final[frozenset[str]] = frozenset({"127.0.0.1", "localhost", "::1"})
 
 _T = TypeVar("_T")
 
@@ -296,3 +302,115 @@ def log_file(run_id: str) -> Path:
     except (ValueError, IndexError):
         day = datetime.now(UTC).strftime("%Y-%m-%d")
     return Home.peek_env().logs_dir / day / f"{run_id}.log"
+
+
+def validate_url(url: str) -> str:
+    """Allow only ``https`` or loopback ``http`` URLs, raising ``ValueError`` otherwise."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "https" and parts.hostname:
+        return url
+    if parts.scheme == "http" and parts.hostname in _LOOPBACK_HOSTS:
+        return url
+    raise ValueError(f"unsupported URL scheme or host: {url}")
+
+
+def open_checked_url(
+    url: str,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = 60.0,
+) -> http.client.HTTPResponse:
+    """Validate ``url`` and open it with ``urllib.request.urlopen``."""
+    checked = validate_url(url)
+    request = urllib.request.Request(  # noqa: S310 - validated by validate_url
+        checked, headers=dict(headers or {})
+    )
+    return cast(
+        http.client.HTTPResponse,
+        urllib.request.urlopen(request, timeout=timeout),  # noqa: S310 - validated by validate_url
+    )
+
+
+def _refuse_member(name: str, detail: str, hint: str | None) -> NoReturn:
+    raise FacetError(
+        "download_failed",
+        f"refused archive member: {detail}",
+        hint=hint,
+        details={"member": name},
+    )
+
+
+def _check_tar_link(
+    member: tarfile.TarInfo,
+    resolved_member: Path,
+    dest_abs: Path,
+    hint: str | None,
+) -> None:
+    linkname = member.linkname
+    if not linkname or linkname.startswith("/"):
+        _refuse_member(member.name, f"{member.name} is an escaping link", hint)
+    if member.issym():
+        link_dest = Path(os.path.abspath(resolved_member.parent / linkname))
+    else:
+        if ".." in Path(linkname).parts:
+            _refuse_member(member.name, f"{member.name} is an escaping link", hint)
+        link_dest = Path(os.path.abspath(dest_abs / linkname))
+    if not link_dest.is_relative_to(dest_abs):
+        _refuse_member(member.name, f"{member.name} link escapes destination", hint)
+
+
+def _check_tar_member(
+    member: tarfile.TarInfo,
+    dest_abs: Path,
+    *,
+    allow_links: bool,
+    hint: str | None,
+) -> None:
+    name = member.name
+    if not name or name.startswith("/") or ".." in Path(name).parts:
+        _refuse_member(name, name, hint)
+    resolved = Path(os.path.abspath(dest_abs / name))
+    if not resolved.is_relative_to(dest_abs):
+        _refuse_member(name, name, hint)
+    if member.isdev():
+        _refuse_member(name, f"{name} is a device", hint)
+    if member.issym() or member.islnk():
+        if not allow_links:
+            _refuse_member(name, f"{name} is a link", hint)
+        _check_tar_link(member, resolved, dest_abs, hint)
+
+
+def filter_tar_members(
+    members: Iterable[tarfile.TarInfo],
+    dest: Path,
+    allow_links: bool = False,
+    hint: str | None = None,
+) -> list[tarfile.TarInfo]:
+    """Validate tar members against ``dest``, refusing paths or links that escape."""
+    dest_abs = Path(os.path.abspath(dest))
+    checked: list[tarfile.TarInfo] = []
+    for member in members:
+        _check_tar_member(member, dest_abs, allow_links=allow_links, hint=hint)
+        checked.append(member)
+    return checked
+
+
+def extract_tar(
+    tar: tarfile.TarFile,
+    dest: Path,
+    allow_links: bool = False,
+    hint: str | None = None,
+    members: Sequence[tarfile.TarInfo] | None = None,
+) -> list[tarfile.TarInfo]:
+    """Validate and extract ``tar`` into ``dest``, returning the extracted members."""
+    filtered = filter_tar_members(
+        tar.getmembers() if members is None else members,
+        dest,
+        allow_links=allow_links,
+        hint=hint,
+    )
+    if sys.version_info >= (3, 12):
+        tar.extractall(path=dest, members=filtered, filter="data")
+    else:  # pragma: no cover - 3.11 has no extraction filter; members are checked above
+        for member in filtered:
+            tar.extract(member, path=dest)
+    return filtered

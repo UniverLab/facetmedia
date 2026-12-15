@@ -10,14 +10,14 @@ target script ``sys.argv`` is ``[script.py, args...]``.
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import runpy
 import sys
-import traceback
 from typing import Final
 
 USAGE: Final[str] = "usage: host_freecad_run.py --pass <script.py> [args...]"
-PASS_FLAG: Final[str] = "--pass"
+PASS_FLAG: Final[str] = "--pass"  # noqa: S105 - non-secret
 
 
 def main(argv: list[str]) -> int:
@@ -38,7 +38,7 @@ def main(argv: list[str]) -> int:
         code = exit_request.code
         return code if isinstance(code, int) else (0 if code is None else 1)
     except BaseException:
-        traceback.print_exc()
+        logging.getLogger("host_freecad_run").exception("freecad script failed")
         sys.stdout.flush()
         sys.stderr.flush()
         return 1

@@ -15,14 +15,14 @@ import secrets
 import shutil
 import socket
 import time
-import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 from facetmedia import env, registry, runner
-from facetmedia.home import Home
+from facetmedia.contract import FacetError
+from facetmedia.home import Home, open_checked_url
 from facetmedia.preview_folder import FolderAsset
 from facetmedia.registry import Package
 from facetmedia.registry_types import Capability
@@ -77,7 +77,7 @@ def installed_tool_packages() -> dict[str, Package]:
     try:
         home = Home.from_env()
         active = registry.load_active_registry()
-    except Exception:  # noqa: BLE001
+    except (FacetError, OSError):
         return {}
     found: dict[str, Package] = {}
     for name in sorted(active.packages):
@@ -196,7 +196,7 @@ def _await_healthy(port: int) -> bool:
 def _healthy(url: str) -> bool:
     """True when ``url`` answers 2xx within the short health timeout."""
     try:
-        with urllib.request.urlopen(url, timeout=_HEALTH_TIMEOUT_S) as response:
+        with open_checked_url(url, timeout=_HEALTH_TIMEOUT_S) as response:
             status: int = response.status
             low, high = runner.HEALTHY_STATUS
             return low <= status < high

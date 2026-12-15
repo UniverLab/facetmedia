@@ -26,7 +26,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 OTHER_COMMIT = "fedcba9876543210fedcba9876543210fedcba98"
 REF = "feature/v0.1"
-RAW_BASE = "http://raw.test/registry"
+RAW_BASE = "https://raw.test/registry"
 ECHO_AVAILABLE = 'name = "echo"\nversion = "0.2.0"\n'
 NOTICE = "updates: echo 0.1.0 → 0.2.0 — run facet update, then facet pull --package <name>\n"
 

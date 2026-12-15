@@ -378,7 +378,8 @@ def test_migration_merges_legacy_files_and_deletes_them(clean_store: tuple[Home,
     assert not (sec / "other.json").exists()
     # values from all packages merged
     store = try_load(facet_home.root, "")
-    assert store is not None and store["other"]["token"] == "t"
+    assert store is not None
+    assert store["other"]["token"] == "t"
 
 
 def test_interrupted_migration_loses_nothing(clean_store: tuple[Home, Path]) -> None:
@@ -429,7 +430,8 @@ def test_open_drains_legacy_without_changing_the_key(
     }
     assert list(sec.glob("*.json")) == []
     merged = try_load(facet_home.root, "pw")
-    assert merged is not None and merged["other"]["token"] == "t"
+    assert merged is not None
+    assert merged["other"]["token"] == "t"
     assert try_load(facet_home.root, "") is None
 
 
@@ -718,7 +720,8 @@ def test_the_runner_output_is_masked_in_stderr_and_the_log(
     assert main(["run", "poster.text", str(piece)]) == 0
     captured = capsys.readouterr()
     assert SECRET_VALUE not in captured.err
-    assert "posting" in captured.err and secrets.MASK in captured.err
+    assert "posting" in captured.err
+    assert secrets.MASK in captured.err
     logs = list(facet_home.logs_dir.rglob("*.log"))
     assert logs
     assert SECRET_VALUE not in "".join(p.read_text(encoding="utf-8") for p in logs)

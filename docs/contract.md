@@ -193,14 +193,14 @@ real run and absent for a dry run:
   "receipt": 1,                       // receipt format version
   "network": "bluesky",               // the network, as the runner named it
   "account": "lab.test",              // the account that sent it
-  "state": "published",               // published | draft | private | scheduled | unknown
+  "state": "published",               // published | draft | private | scheduled | processing | unknown
   "posts": [{"id": "at://…", "url": "https://…"}],
   "sources": [                        // the assets the post carried
     {"path": "card.png", "id": "sha256:…", "generated": false}
   ],
   "cost": {"amount": "0", "currency": "USD"},   // as the runner reported it; null when free
   "sent_at": "2026-11-17T19:44:03Z",  // ISO 8601, UTC
-  "verified_at": "2026-11-17T19:44:03Z"         // null when no read-back happened
+  "verified_at": "2026-11-17T19:44:03Z"         // null when unverified or still processing
 }
 ```
 
@@ -230,6 +230,35 @@ the network forbids read-back: it passes when the receipt's `run` state was
 `unknown` too, and fails verification otherwise. `--no-verify` is refused
 for an outward capability with `invalid_input` (exit 2).
 
+When either `run` or the read-back right after a send answers `processing`,
+the upload was accepted and the network is still handling it: facet writes
+the receipt with `state: "processing"`, `posts` and `sources` kept, and
+`verified_at: null`, exits `0`, and in text output prints
+`the upload is still being processed; run facet check on the receipt later`.
+
+`facet check` on a receipt in `processing` reads it back first and decides in
+this order:
+
+1. Read-back is `published`, `draft`, `private` or `scheduled` with matching
+   media count: passes (`0`, `settled: true`) at any age, rewrites the
+   receipt with that state and `verified_at` in ISO 8601 UTC (updating its
+   record).
+2. Read-back is `processing` within 24 hours of `sent_at` (UTC): passes (`0`,
+   `settled: false`), leaves the receipt in `processing`, adds `"still
+   processing"` to `data.warnings` and prints `warning: still processing`.
+3. Any other read-back within 24 hours: fails verification (`3`, `ok: true`
+   with `data.passed: false`, `settled: false`) and leaves the receipt in
+   `processing`.
+4. Any non-settled read-back more than 24 hours past `sent_at`: fails with
+   `verification_failed` (`3`, `ok: false` carrying `data` and error message
+   `the upload has been processing for more than 24 hours; check the network`),
+   and moves the receipt to `unknown` (`settled: true`, `verified_at: null`).
+   That `unknown` receipt can be checked again later.
+
+`facet check --json` always includes `data.settled` (`false` only while the
+receipt stays `processing`) and `data.warnings` (a list, empty when nothing
+is reported).
+
 ### Exit codes
 
 Branch on the exit code without parsing prose:
@@ -241,7 +270,7 @@ Branch on the exit code without parsing prose:
 | `invalid_input` | 2 | bad arguments, a piece file that fails validation, an unknown capability, a registry checkout that fails `facet registry validate`, a runner that rejected the input (exiting `2`, e.g., a `ValueError` in the SDK), a `run` asset that would overwrite one of the run's inputs, `--dry-run` or `--yes` on a capability that is not outward, `--no-verify` on one that is, and a real outward run whose receipt already exists |
 | `verification_failed` | 3 | the asset was made but its check did not pass; for a `post`, the state the network holds is not the state the receipt reports |
 | `license_not_accepted` | 4 | a model needs a person's acceptance that is not recorded |
-| `machine_cannot` | 5 | the machine or facet's own health does not meet the requirements (RAM, disk, platform, a failing `facet doctor` check), or a `run` whose package needs a required secret that is not stored |
+| `machine_cannot` | 5 | the machine or facet's own health does not meet the requirements (RAM, disk, platform, a failing `facet doctor` check when no target is named; a named target is judged on its own package), or a `run` whose package needs a required secret that is not stored |
 | `lock_busy` | 6 | the lock is held and `--no-wait` was given, or the wait timed out |
 | `not_installed` | 7 | the package is not installed, or its files changed in the registry since it was installed: `run --no-pull`, re-verifying an asset of it, or a `facet doctor` target |
 | `download_failed` | 8 | a model, environment, server or source, or registry download failed, or its sha256 did not match |

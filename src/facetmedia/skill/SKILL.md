@@ -114,8 +114,11 @@ and the network may keep it as a draft or private. Follow these rules:
   another output folder.
 - **Report the state as it is.** The receipt's `state` is what the network
   really holds. Read it (`published`, `draft`, `private`, `scheduled`,
-  `unknown`) and report exactly that; never call a draft or a private post
-  published. `facet check <receipt>` reads it back.
+  `processing`, `unknown`) and report exactly that; never call a draft,
+  private or `processing` post published. When a send or read-back answers
+  `processing`, `verified_at` stays `null` and `facet check <receipt>`
+  settles it later (`data.settled: false` with a `still processing` warning
+  for up to 24 hours, then `unknown` on timeout).
 - **Credentials are the person's.** Tell them what to create in the account
   and which `facet secret set <package> <name>` or `facet auth <package>` to run — in their own terminal (`facet auth` alone opens the guided single-choice menu, see **Auth** above). Never ask for a secret in the conversation and
   never pass one to `facet secret set` yourself; check with `facet doctor`.

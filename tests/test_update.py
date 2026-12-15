@@ -498,7 +498,8 @@ def test_explicit_ref_failure_hint_names_the_ref_and_origin(
     envelope = json.loads(capsys.readouterr().out)
     assert envelope["error"]["code"] == "download_failed"
     hint = envelope["error"]["hint"]
-    assert isinstance(hint, str) and hint
+    assert isinstance(hint, str)
+    assert hint
     assert "ref main" in hint
     assert "explicit --ref" in hint
     assert "index.toml" in hint
@@ -517,7 +518,8 @@ def test_default_env_ref_failure_hint_names_the_environment_origin(
 
     envelope = json.loads(capsys.readouterr().out)
     hint = envelope["error"]["hint"]
-    assert isinstance(hint, str) and hint
+    assert isinstance(hint, str)
+    assert hint
     assert "ref feature/v0.1" in hint
     assert "default from $FACET_REGISTRY_REF" in hint
 
@@ -531,7 +533,8 @@ def test_default_builtin_ref_failure_hint_names_the_builtin_origin(
 
     envelope = json.loads(capsys.readouterr().out)
     hint = envelope["error"]["hint"]
-    assert isinstance(hint, str) and hint
+    assert isinstance(hint, str)
+    assert hint
     assert "ref main" in hint
     assert "builtin main default" in hint
 

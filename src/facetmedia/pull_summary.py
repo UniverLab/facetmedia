@@ -197,5 +197,6 @@ class PullSummary:
             self._note(total_line(count, downloaded, seconds))
 
     def _note(self, text: str) -> None:
-        assert self._reporter is not None
+        if self._reporter is None:
+            raise RuntimeError("pull summary reporter is not set")
         self._reporter.note(text)

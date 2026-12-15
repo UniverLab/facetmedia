@@ -31,10 +31,11 @@ from typing import Final
 
 import uv
 
-from facetmedia import __version__, licenses, lock, progress, prune, secrets, shared
+from facetmedia import __version__, licenses, lock, prune, secrets, shared
 from facetmedia.contract import EXIT_CODES, FacetError
 from facetmedia.doctor import host as doctor_host
 from facetmedia.doctor import node as doctor_node
+from facetmedia.doctor.draw import _draw_progress, _erase_progress
 from facetmedia.doctor.package import package_doctor
 from facetmedia.home import Home, require_linux
 from facetmedia.probes import (
@@ -58,10 +59,10 @@ from facetmedia.registry import (
 from facetmedia.registry_types import is_backend
 
 __all__ = [
+    "FULL_TIMEOUT_S",
     "GB",
     "NO_HOST_LIBS_HINT",
     "QUICK_TIMEOUT_S",
-    "FULL_TIMEOUT_S",
     "execute",
     "facet_checks",
     "gpu_info",
@@ -146,6 +147,7 @@ class Check:
     detail: str
     fix: str = ""
     error: FacetError | None = None
+    severity: str = "error"
 
 
 @dataclass(frozen=True)
@@ -203,8 +205,8 @@ def _timeout_warning(error: FacetError) -> str | None:
     if error.details.get("doctor_timeout") is not True:
         return None
     return (
-        f"{str(error.details['package'])} doctor did not answer within "
-        f"{str(error.details['timeout_s'])} s; running anyway"
+        f"{error.details['package']!s} doctor did not answer within "
+        f"{error.details['timeout_s']!s} s; running anyway"
     )
 
 
@@ -537,7 +539,13 @@ def facet_checks(home: Home) -> list[dict[str, object]]:
         _gpu_present_check(),
     ]
     return [
-        {"name": name, "ok": entry.ok, "detail": entry.detail, "fix": entry.fix}
+        {
+            "name": name,
+            "ok": entry.ok,
+            "detail": entry.detail,
+            "fix": entry.fix,
+            "severity": entry.severity,
+        }
         for name, entry in zip(FACET_CHECK_ORDER, entries, strict=True)
     ]
 
@@ -552,7 +560,7 @@ def _uv_check() -> Check:
         completed = subprocess.run(
             [binary, "--version"], capture_output=True, text=True, check=False, timeout=UV_TIMEOUT_S
         )
-    except Exception as exc:  # noqa: PLW0718 - uv errors are not facet's contract
+    except (OSError, subprocess.SubprocessError) as exc:
         return Check(False, f"uv cannot run: {exc}", "reinstall facet; uv ships with it")
     if completed.returncode != 0:
         output = (completed.stderr or completed.stdout).strip()
@@ -670,7 +678,12 @@ def _orphans_check(home: Home) -> Check:
         return Check(True, "no orphaned environments, servers or models")
     listed = ", ".join(str(item.path) for item in items[:ORPHAN_LISTED])
     more = "" if len(items) <= ORPHAN_LISTED else f" (+{len(items) - ORPHAN_LISTED} more)"
-    return Check(False, f"{len(items)} orphaned: {listed}{more}", "facet clean")
+    return Check(
+        False,
+        f"{len(items)} orphaned: {listed}{more}",
+        "facet clean",
+        severity="warning",
+    )
 
 
 def _gpu_present_check() -> Check:
@@ -730,42 +743,6 @@ def _doctor_errors(
 # --- the doctor command itself.
 
 
-def _draw_progress(
-    index: int, package: str, total: int, depth: str, width: int, stream: object
-) -> int:
-    """Draw one transient ``checking <package> (n/total)`` line; return its width.
-
-    The line is raw text with no theme codes so ``len`` measures what the
-    terminal shows; it is padded to ``width`` so a shorter line leaves no
-    residue of the previous one.  One frame of :data:`progress.SPINNER`
-    advances per package, never on a timer.
-    """
-    frame = progress.SPINNER[index % len(progress.SPINNER)]
-    text = f"{frame} checking {package} ({index + 1}/{total})"
-    if depth == "full":
-        text += ", full"
-    line = f"\r{text}"
-    write = getattr(stream, "write", None)
-    flush = getattr(stream, "flush", None)
-    if callable(write):
-        write(line + " " * max(0, width - len(text)))
-    if callable(flush):
-        flush()
-    return max(width, len(text))
-
-
-def _erase_progress(width: int, stream: object) -> None:
-    """Erase the transient progress line, if one was drawn."""
-    if not width:
-        return
-    write = getattr(stream, "write", None)
-    flush = getattr(stream, "flush", None)
-    if callable(write):
-        write("\r" + " " * width + "\r")
-    if callable(flush):
-        flush()
-
-
 def execute(
     target: str,
     depth: str,
@@ -782,7 +759,8 @@ def execute(
     facet_entries = facet_checks(home)
     selected, capability_id = _select(target, home)
     sections: dict[str, PackageSection] = {}
-    classes: list[str] = _facet_classes(facet_entries)
+    named = bool(target)
+    classes: list[str] = _facet_classes(facet_entries, named)
     total = len(selected)
     width = 0
     stream = sys.stderr
@@ -801,6 +779,7 @@ def execute(
     data: dict[str, object] = {
         "healthy": healthy,
         "facet": _facet_data(facet_entries),
+        "warnings": _facet_warnings(facet_entries, named),
         "packages": {name: section.as_data() for name, section in sections.items()},
     }
     if capability_id is not None and len(selected) == 1:
@@ -910,15 +889,33 @@ def _package_section(
 
 
 def _facet_data(entries: list[dict[str, object]]) -> dict[str, object]:
-    """The facet section keyed by check name, each check `{ok, detail, fix}`."""
+    """The facet section keyed by check name, each check `{ok, detail, fix, severity}`."""
     return {
-        str(entry["name"]): {"ok": entry["ok"], "detail": entry["detail"], "fix": entry["fix"]}
+        str(entry["name"]): {
+            "ok": entry["ok"],
+            "detail": entry["detail"],
+            "fix": entry["fix"],
+            "severity": entry["severity"],
+        }
         for entry in entries
     }
 
 
-def _facet_classes(entries: list[dict[str, object]]) -> list[str]:
-    return ["machine_cannot"] if any(entry["ok"] is not True for entry in entries) else []
+def _facet_classes(entries: list[dict[str, object]], named: bool) -> list[str]:
+    """A named target is judged on its own package; else error-severity failures count."""
+    if named:
+        return []
+    failed = any(entry["ok"] is not True and entry["severity"] != "warning" for entry in entries)
+    return ["machine_cannot"] if failed else []
+
+
+def _facet_warnings(entries: list[dict[str, object]], named: bool) -> list[dict[str, object]]:
+    """The failed facet checks that do not count toward this run's exit code."""
+    return [
+        {"name": str(entry["name"]), "detail": entry["detail"], "fix": entry["fix"]}
+        for entry in entries
+        if entry["ok"] is not True and (named or entry["severity"] == "warning")
+    ]
 
 
 def _section_classes(section: PackageSection, named: bool) -> list[str]:

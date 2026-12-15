@@ -87,7 +87,7 @@ def _handle_config_get(args: argparse.Namespace) -> int:
     return 0
 
 
-def _handle_config_list(args: argparse.Namespace) -> int:
+def _handle_config_list(_args: argparse.Namespace) -> int:
     data = config.list_values(Home.from_env(), load_active_registry())
     contract.emit(contract.ok(data), True)
     return 0
@@ -400,6 +400,7 @@ def _announce_run(data: dict[str, object]) -> None:
             post.announce(preview)
         return
     assets = data.get("assets")
+    processing = False
     for entry in assets if isinstance(assets, list) else []:
         if not isinstance(entry, dict):
             continue
@@ -408,10 +409,15 @@ def _announce_run(data: dict[str, object]) -> None:
             verification.get("status", "unknown") if isinstance(verification, dict) else "unknown"
         )
         _result_line(f"{entry.get('path')} {entry.get('name')}", status)
+        props = entry.get("properties")
+        if isinstance(props, dict) and props.get("state") == "processing":
+            processing = True
     if data.get("sent") is False:
         print("nothing sent")
         return
     print(f"out {data.get('out_dir')}")
+    if processing:
+        print("the upload is still being processed; run facet check on the receipt later")
 
 
 def _result_line(what: object, status: object) -> None:
@@ -430,8 +436,9 @@ def _handle_check(args: argparse.Namespace) -> int:
     mode: lock.LockMode = "exclusive" if package.requirements.exclusive else "shared"
     wait, wait_timeout = _lock_params(args)
     with lock.hold(mode, "facet check", wait, wait_timeout):
-        data, code = check.reverify(args.asset, home, args.run_id)
-    contract.emit(contract.ok(data), args.json)
+        data, code, error = check.reverify_outcome(args.asset, home, args.run_id)
+    envelope = contract.failure_with_data(data, error) if error is not None else contract.ok(data)
+    contract.emit(envelope, args.json)
     if not args.json:
         _announce_reverify(data)
     return code
@@ -458,6 +465,10 @@ def _check_capability(asset: str) -> str:
 def _announce_reverify(data: dict[str, object]) -> None:
     state = PASSED if data.get("passed") is True else "failed"
     _result_line(data.get("asset"), state)
+    warnings = data.get("warnings")
+    if isinstance(warnings, list):
+        for warning in warnings:
+            print(f"warning: {warning}")
 
 
 def _handle_doctor(args: argparse.Namespace) -> int:
@@ -491,6 +502,10 @@ def _announce_doctor(data: dict[str, object], depth: str) -> None:
     if isinstance(facet, dict) and facet:
         print("facet:")
         _announce_checks(facet)
+    warnings = data.get("warnings")
+    for item in warnings if isinstance(warnings, list) else []:
+        if isinstance(item, dict):
+            print(f"warning: {item.get('name')}: {item.get('detail')} ({item.get('fix')})")
     packages = data.get("packages")
     for name, section in packages.items() if isinstance(packages, dict) else []:
         if not isinstance(section, dict):
@@ -802,7 +817,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("cancelled")
         return 130
-    except Exception:
+    except OSError:
         traceback.print_exc(file=sys.stderr)
         fallback = FacetError("internal", "internal error, see stderr", details={"log": "stderr"})
         contract.emit(contract.failure(fallback), as_json)
@@ -833,11 +848,6 @@ def _run_logged(argv: list[str] | None, run_id: str) -> int:
                 notices = updates.begin(Home.from_env())
                 contract.set_notices(notices)
             code = handler_fn(args)
-            try:
-                updates.print_notice(notices, as_json)
-            except Exception:
-                logger.exception("update notice failed")
-            return code
         except FacetError as exc:
             contract.emit(contract.failure(exc), as_json)
             return exc.exit_code
@@ -852,6 +862,12 @@ def _run_logged(argv: list[str] | None, run_id: str) -> int:
             )
             contract.emit(contract.failure(fallback), as_json)
             return 1
+        else:
+            try:
+                updates.print_notice(notices, as_json)
+            except Exception:
+                logger.exception("update notice failed")
+            return code
     finally:
         logger.removeHandler(handler)
         handler.close()

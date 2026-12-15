@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Final
 
 from facetmedia import renewals, runner, secrets
+from facetmedia.contract import FacetError
 
 __all__ = ["ToolProcess", "start"]
 
@@ -91,9 +92,10 @@ def start(inv: runner.Invocation, verb: str, request: Mapping[str, object]) -> T
     except OSError as exc:
         renewals.cleanup(renewals_dir)
         raise _start_error(inv, exc) from exc
-    assert process.stdout is not None
+    if process.stdout is None:
+        raise RuntimeError("runner stdout pipe is missing")
     reader = threading.Thread(
-        target=runner._stream,  # noqa: SLF001
+        target=runner._stream,
         args=(process.stdout, tail, values, inv.allow_open),
         daemon=True,
     )
@@ -103,8 +105,6 @@ def start(inv: runner.Invocation, verb: str, request: Mapping[str, object]) -> T
 
 def _start_error(inv: runner.Invocation, exc: OSError) -> Exception:
     """The startup failure as a contract error naming the package."""
-    from facetmedia.contract import FacetError  # noqa: PLC0415
-
     return FacetError(
         "runner_failed",
         f"cannot start the runner: {exc}",
@@ -114,14 +114,14 @@ def _start_error(inv: runner.Invocation, exc: OSError) -> Exception:
 
 def _finish_renewals(tool: ToolProcess) -> None:
     """Store the verb's renewed secrets, scrub them, clean the directory."""
-    assert tool.renewals_dir is not None and tool.renewals_path is not None
-    assert tool.inv is not None
+    if tool.renewals_dir is None or tool.renewals_path is None or tool.inv is None:
+        raise RuntimeError("tool renewals context is missing")
     try:
         values = renewals.parse(tool.renewals_path)
         extra = tuple(values.values())
         try:
             _stored, _skipped = renewals.store(tool.inv.home, tool.inv.package, values)
-        except Exception as exc:  # noqa: BLE001
+        except FacetError as exc:
             logger.warning("lost renewal for %s: %s", tool.inv.package.name, exc)
         renewals.scrub(tool.inv.run_id, extra)
     finally:

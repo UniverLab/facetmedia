@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from facetmedia import record
 from facetmedia import run as run_module
 from facetmedia.cli import main
 from facetmedia.contract import FacetError
-from facetmedia.post import parse_dry_run, parse_read_back, sources
+from facetmedia.post import parse_dry_run, parse_post, parse_read_back, sources
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "outward-registry"
 EXIT_OK = 0
@@ -466,8 +467,37 @@ def test_a_published_run_with_unknown_read_back_fails_and_seals_unknown(
 
 
 def test_parse_read_back_rejects_invalid_state(tmp_path: Path) -> None:
-    with pytest.raises(FacetError):
+    with pytest.raises(FacetError) as exc_info:
         parse_read_back({"state": "bogus", "media": []}, tmp_path)
+    assert "processing" in exc_info.value.message
+
+
+def test_parse_post_accepts_processing_and_error_lists_it(tmp_path: Path) -> None:
+    parsed = parse_post(
+        {
+            "post": {
+                "network": "bluesky",
+                "account": "lab.test",
+                "state": "processing",
+                "posts": [{"id": "1", "url": "https://bsky.app/1"}],
+            }
+        },
+        tmp_path,
+    )
+    assert parsed["state"] == "processing"
+    with pytest.raises(FacetError) as exc_info:
+        parse_post(
+            {
+                "post": {
+                    "network": "bluesky",
+                    "account": "lab.test",
+                    "state": "bogus",
+                    "posts": [{"id": "1", "url": "https://bsky.app/1"}],
+                }
+            },
+            tmp_path,
+        )
+    assert "processing" in exc_info.value.message
 
 
 def test_a_failed_read_back_keeps_the_runs_renewal_warning(
@@ -575,6 +605,8 @@ def test_check_reads_a_post_back_and_passes_when_the_network_agrees(
     data = _envelope(capsys)["data"]
     assert code == EXIT_OK
     assert data["passed"] is True
+    assert data["settled"] is True
+    assert data["warnings"] == []
     assert data["fresh"]["verifier"] == "post-read-back"
     assert data["fresh"]["metrics"] == {"state": "published", "media": 1}
 
@@ -662,3 +694,219 @@ def test_a_dry_run_carries_the_runners_group_warnings(tmp_path: Path) -> None:
     """A warning about the whole send is not lost on the way to the envelope."""
     preview = parse_dry_run({"posts": [], "warnings": ["the link raises the cost"]}, tmp_path)
     assert preview == {"posts": [], "warnings": ["the link raises the cost"]}
+
+
+# --- processing uploads and settling them later with `facet check`.
+
+
+def _backdate_receipt(path: Path, hours: int) -> None:
+    """Rewrite ``sent_at`` on ``path`` to ``hours`` ago and refresh its record hash."""
+    payload = _receipt(path)
+    payload["sent_at"] = (datetime.now(UTC) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    stored = json.loads(record.record_path(path).read_text(encoding="utf-8"))
+    stored["id"] = record.asset_id(path)
+    stored["bytes"] = path.stat().st_size
+    record.write_record(path, stored)
+
+
+@pytest.mark.parametrize(
+    ("post_state", "read_back_state"),
+    [("processing", "processing"), ("published", "processing"), ("processing", "published")],
+)
+def test_processing_send_or_read_back_writes_processing_receipt_and_exits_0(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+    post_state: str,
+    read_back_state: str,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_STATE", post_state)
+    monkeypatch.setenv("FIXTURE_READ_BACK", read_back_state)
+    out = tmp_path / "out"
+    code = _send(piece, out, "--yes")
+    captured = capsys.readouterr()
+    assert code == EXIT_OK
+    assert "the upload is still being processed; run facet check on the receipt later" in (
+        captured.out.splitlines()
+    )
+    receipt = _receipt(out / "talk.post.json")
+    assert receipt["state"] == "processing"
+    assert receipt["verified_at"] is None
+    assert len(receipt["posts"]) == 1
+    assert len(receipt["sources"]) == 1
+
+
+def test_check_on_processing_receipt_passes_with_warning_while_processing(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_STATE", "processing")
+    monkeypatch.setenv("FIXTURE_READ_BACK", "processing")
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+
+    receipt_path = out / "talk.post.json"
+    code = main(["check", str(receipt_path), "--json"])
+    data = _envelope(capsys)["data"]
+    assert code == EXIT_OK
+    assert data["passed"] is True
+    assert data["settled"] is False
+    assert data["warnings"] == ["still processing"]
+    assert _receipt(receipt_path)["state"] == "processing"
+    assert _receipt(receipt_path)["verified_at"] is None
+
+    text_code = main(["check", str(receipt_path)])
+    text_out = capsys.readouterr().out
+    assert text_code == EXIT_OK
+    assert any(
+        line.startswith("warning:") and "still processing" in line for line in text_out.splitlines()
+    )
+
+
+@pytest.mark.parametrize("age_hours", [0, 25])
+def test_check_settles_processing_receipt_to_draft_with_matching_media(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+    age_hours: int,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_STATE", "processing")
+    monkeypatch.setenv("FIXTURE_READ_BACK", "processing")
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+
+    receipt_path = out / "talk.post.json"
+    before = _receipt(receipt_path)
+    if age_hours:
+        _backdate_receipt(receipt_path, age_hours)
+        before = _receipt(receipt_path)
+
+    monkeypatch.setenv("FIXTURE_READ_BACK", "draft")
+    code = main(["check", str(receipt_path), "--json"])
+    envelope = _envelope(capsys)
+    assert code == EXIT_OK
+    assert envelope["ok"] is True
+    data = envelope["data"]
+    assert data["passed"] is True
+    assert data["settled"] is True
+    assert data["warnings"] == []
+    assert data["fresh"]["metrics"] == {"state": "draft", "media": 1}
+
+    after = _receipt(receipt_path)
+    assert after["state"] == "draft"
+    assert isinstance(after["verified_at"], str)
+    assert after["verified_at"].endswith("Z")
+    for field in ("receipt", "network", "account", "posts", "sources", "cost", "sent_at"):
+        assert after[field] == before[field]
+    assert record.verify_integrity(receipt_path) is True
+    stored = record.read_record(receipt_path)
+    assert stored["properties"]["state"] == "draft"
+    assert stored["verification"]["status"] == "passed"
+
+    # A subsequent check against the settled receipt still passes.
+    assert main(["check", str(receipt_path), "--json"]) == EXIT_OK
+    follow_up = _envelope(capsys)["data"]
+    assert follow_up["passed"] is True
+    assert follow_up["settled"] is True
+
+
+@pytest.mark.parametrize(
+    ("read_back_state", "drop_media"),
+    [("draft", True), ("unknown", False)],
+)
+def test_check_processing_receipt_fails_within_24h_when_media_differs_or_unknown(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+    read_back_state: str,
+    drop_media: bool,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_STATE", "processing")
+    monkeypatch.setenv("FIXTURE_READ_BACK", "processing")
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+
+    receipt_path = out / "talk.post.json"
+    monkeypatch.setenv("FIXTURE_READ_BACK", read_back_state)
+    if drop_media:
+        monkeypatch.setenv("FIXTURE_DROP_MEDIA", "1")
+    code = main(["check", str(receipt_path), "--json"])
+    envelope = _envelope(capsys)
+    assert code == EXIT_VERIFICATION_FAILED
+    assert envelope["ok"] is True
+    data = envelope["data"]
+    assert data["passed"] is False
+    assert data["settled"] is False
+    assert data["warnings"] == []
+    assert _receipt(receipt_path)["state"] == "processing"
+    assert _receipt(receipt_path)["verified_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("read_back_state", "drop_media"),
+    [("processing", False), ("unknown", False), ("draft", True)],
+)
+def test_check_processing_receipt_after_24h_moves_to_unknown_and_is_recheckable(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+    read_back_state: str,
+    drop_media: bool,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_STATE", "processing")
+    monkeypatch.setenv("FIXTURE_READ_BACK", "processing")
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+
+    receipt_path = out / "talk.post.json"
+    _backdate_receipt(receipt_path, 25)
+    monkeypatch.setenv("FIXTURE_READ_BACK", read_back_state)
+    if drop_media:
+        monkeypatch.setenv("FIXTURE_DROP_MEDIA", "1")
+
+    code = main(["check", str(receipt_path), "--json"])
+    envelope = _envelope(capsys)
+    assert code == EXIT_VERIFICATION_FAILED
+    assert envelope["ok"] is False
+    assert envelope["error"]["code"] == "verification_failed"
+    assert (
+        envelope["error"]["message"]
+        == "the upload has been processing for more than 24 hours; check the network"
+    )
+    data = envelope["data"]
+    assert data["passed"] is False
+    assert data["settled"] is True
+    assert data["warnings"] == []
+
+    after = _receipt(receipt_path)
+    assert after["state"] == "unknown"
+    assert after["verified_at"] is None
+    assert record.verify_integrity(receipt_path) is True
+
+    # The unknown receipt can be checked again later like any other unknown receipt.
+    monkeypatch.delenv("FIXTURE_DROP_MEDIA", raising=False)
+    monkeypatch.setenv("FIXTURE_READ_BACK", "unknown")
+    recheck_code = main(["check", str(receipt_path), "--json"])
+    recheck_data = _envelope(capsys)["data"]
+    assert recheck_code == EXIT_OK
+    assert recheck_data["passed"] is True
+    assert recheck_data["settled"] is True

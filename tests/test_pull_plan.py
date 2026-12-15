@@ -325,7 +325,8 @@ def test_plan_without_json_prints_and_installs_nothing(use_registry, monkeypatch
     set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
     assert main(["pull", IMAGE, "--plan"]) == 0
     out = capsys.readouterr().out
-    assert "a 0.1.0" in out and "b 0.1.0" in out
+    assert "a 0.1.0" in out
+    assert "b 0.1.0" in out
     assert calls == []
 
 
@@ -479,8 +480,10 @@ def test_tty_yes_answer_installs(use_registry, monkeypatch, capsys) -> None:
     monkeypatch.setattr("builtins.input", answer)
     assert main(["pull", IMAGE]) == 0
     out = capsys.readouterr().out
-    assert "a 0.1.0" in out and "b 0.1.0" in out
-    assert asked and "install 2 packages?" in asked[0]
+    assert "a 0.1.0" in out
+    assert "b 0.1.0" in out
+    assert asked
+    assert "install 2 packages?" in asked[0]
     assert calls == ["a", "b"]
 
 

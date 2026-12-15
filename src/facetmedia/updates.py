@@ -12,12 +12,12 @@ budget, and every failure is logged and dropped.
 
 from __future__ import annotations
 
+import http.client
 import logging
 import os
 import sys
 import time
 import tomllib
-import urllib.request
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime
@@ -28,7 +28,8 @@ from packaging.version import InvalidVersion, Version
 from facetmedia import env as env_module
 from facetmedia import installed as installed_module
 from facetmedia import update
-from facetmedia.home import Home, atomic_write_json, read_json
+from facetmedia.contract import FacetError
+from facetmedia.home import Home, atomic_write_json, open_checked_url, read_json
 from facetmedia.registry import load_active_registry
 
 __all__ = [
@@ -113,7 +114,7 @@ def _maybe_check(home: Home) -> None:
     deadline = time.monotonic() + DEADLINE_S
     try:
         commit = update.resolve_ref(ref, timeout=_remaining(deadline))
-    except Exception as exc:
+    except (FacetError, OSError, ValueError) as exc:
         logger.info("update check: %s: %s", ref, exc)
         _write(home, {"checked_at": _now(), "failed": True})
         return
@@ -202,7 +203,7 @@ def _installed_versions(home: Home) -> dict[str, str]:
     recorded = installed_module.entries(home)
     try:
         active = load_active_registry()
-    except Exception as exc:
+    except (FacetError, OSError) as exc:
         logger.info("update check: the registry is unavailable: %s", exc)
         return {}
     versions: dict[str, str] = {}
@@ -238,7 +239,7 @@ def _finished(future: Future[dict[str, str] | None]) -> dict[str, str] | None:
     """One worker's answer, or ``None`` when it failed or answered too late."""
     try:
         return future.result()
-    except Exception as exc:
+    except (OSError, http.client.HTTPException, ValueError) as exc:
         logger.info("update check: %s", exc)
         return None
 
@@ -260,8 +261,7 @@ def _fetch_text(url: str, deadline: float) -> str:
     timeout = _remaining(deadline)
     if timeout <= 0:
         raise TimeoutError(f"{url}: the update check deadline passed")
-    request = urllib.request.Request(url, headers=update._headers(None))
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with open_checked_url(url, headers=update._headers(None), timeout=timeout) as response:
         return bytes(response.read()).decode("utf-8", "replace")
 
 

@@ -295,7 +295,8 @@ def test_skill_core_lists_fixtures_by_facet(
     assert "## Packages in this registry" in out
     assert "### text" in out
     assert "- echo (light): echo.text" in out
-    assert "Registry" in out and str(FIXTURES) in out
+    assert "Registry" in out
+    assert str(FIXTURES) in out
 
 
 def test_skill_core_json_shape(
@@ -606,6 +607,7 @@ def test_fixture_packages_carry_facets() -> None:
     }
     termsy = registry.package("termsy")
     echo = registry.package("echo")
-    assert termsy is not None and echo is not None
+    assert termsy is not None
+    assert echo is not None
     assert weight(termsy) == "cpu-heavy"
     assert weight(echo) == "light"

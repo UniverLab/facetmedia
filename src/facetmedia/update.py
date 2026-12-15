@@ -16,12 +16,10 @@ import contextlib
 import http.client
 import os
 import shutil
-import sys
 import tarfile
 import tempfile
 import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from email.message import Message
@@ -30,7 +28,14 @@ from typing import Final
 
 from facetmedia import __version__
 from facetmedia.contract import FacetError
-from facetmedia.home import Home, atomic_write_json, read_json
+from facetmedia.home import (
+    Home,
+    atomic_write_json,
+    extract_tar,
+    filter_tar_members,
+    open_checked_url,
+    read_json,
+)
 from facetmedia.registry import Package, load_registry
 
 __all__ = [
@@ -245,9 +250,8 @@ def _opened(
     url: str, accept: str | None, timeout: float = TIMEOUT_S
 ) -> Iterator[http.client.HTTPResponse]:
     """Open ``url``, turning every network failure into ``download_failed``."""
-    request = urllib.request.Request(url, headers=_headers(accept))
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_checked_url(url, headers=_headers(accept), timeout=timeout) as response:
             yield response
     except urllib.error.HTTPError as exc:
         rate_limited = _rate_limit_error(url, exc)
@@ -294,25 +298,6 @@ def _rate_limit_error(url: str, exc: urllib.error.HTTPError) -> FacetError | Non
     )
 
 
-def _refuse_member(member: tarfile.TarInfo) -> None:
-    """Refuse a member that could escape ``dest`` or is not plain data."""
-    name = member.name
-    if name.startswith("/") or ".." in Path(name).parts:
-        raise FacetError(
-            "download_failed",
-            f"refused archive member: {name}",
-            hint=HINT,
-            details={"member": name},
-        )
-    if member.issym() or member.islnk() or member.isdev():
-        raise FacetError(
-            "download_failed",
-            f"refused archive member: {name} is a link or device",
-            hint=HINT,
-            details={"member": name},
-        )
-
-
 def _top_dir(members: list[tarfile.TarInfo]) -> str:
     """The archive's single top directory, the one GitHub wraps it in."""
     tops = {
@@ -331,11 +316,9 @@ def _top_dir(members: list[tarfile.TarInfo]) -> str:
 
 
 def _extract_members(tar: tarfile.TarFile, dest: Path) -> Path:
-    members = tar.getmembers()
-    for member in members:
-        _refuse_member(member)
+    members = filter_tar_members(tar.getmembers(), dest, hint=HINT)
     top = _top_dir(members)
-    _extractall(tar, members, dest)
+    extract_tar(tar, dest, hint=HINT, members=members)
     root = dest / top
     if not root.is_dir():
         raise FacetError(
@@ -345,13 +328,6 @@ def _extract_members(tar: tarfile.TarFile, dest: Path) -> Path:
             details={"top": top},
         )
     return root
-
-
-def _extractall(tar: tarfile.TarFile, members: list[tarfile.TarInfo], dest: Path) -> None:
-    if sys.version_info >= (3, 12):
-        tar.extractall(path=dest, members=members, filter="data")
-    else:  # pragma: no cover - 3.11 has no extraction filter; members are checked above
-        tar.extractall(path=dest, members=members)
 
 
 def _discard(path: Path) -> None:

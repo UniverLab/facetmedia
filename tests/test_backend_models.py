@@ -254,7 +254,7 @@ def test_backend_piece_runs_after_accept(
             "--json",
         ]
     )
-    envelope, _err = _envelope(capsys)
+    _envelope(capsys)
     assert code == 0
     stored = json.loads((out / "echo.txt.facet.json").read_text(encoding="utf-8"))
     assert [record["model"] for record in stored["license"]["accepted"]] == ["backend-gated"]
