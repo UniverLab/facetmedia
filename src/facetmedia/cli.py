@@ -33,6 +33,7 @@ from facetmedia import (
     prune,
     record,
     registry,
+    review_cli,
     run,
     secret_wizard,
     secrets,
@@ -672,6 +673,7 @@ def _handle_skill(args: argparse.Namespace) -> int:
 _HANDLERS: dict[str, Handler] = {
     "auth": _handle_auth,
     "check": _handle_check,
+    "review": review_cli.handle_review,
     "describe": _handle_describe,
     "doctor": _handle_doctor,
     "clean": _handle_gc,
@@ -723,6 +725,11 @@ _EXAMPLES: dict[tuple[str, ...], tuple[str, ...]] = {
         "facet run kokoro.speak talk.toml --json",
     ),
     ("check",): ("facet check out/asset.png", "facet check out/asset.png --json"),
+    ("review",): (
+        "facet review out/voice.wav",
+        "facet review add out/voice.wav --text off-key --at 12.4",
+        "facet review resolve out/voice.wav m1 --in out/voice-fixed.wav",
+    ),
     ("preview",): (
         "facet preview out/asset.png",
         "facet preview out",

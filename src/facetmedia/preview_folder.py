@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
-from facetmedia import record, registry
+from facetmedia import record, registry, review
 from facetmedia.contract import FacetError
 
 __all__ = [
@@ -292,6 +292,8 @@ def _recorded(folder: Path) -> list[Path]:
     found: list[Path] = []
     for path in folder.rglob("*"):
         if not path.is_file() or path.name.endswith(record.RECORD_SUFFIX):
+            continue
+        if path.name.endswith(review.REVIEW_SUFFIX):
             continue
         if record.record_path(path).is_file():
             found.append(path)

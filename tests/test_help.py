@@ -155,7 +155,7 @@ def test_top_level_help_groups_the_everyday_verbs(
     assert out.startswith("usage: facet [-h] [--version] [--json] VERB ...")
     groups = [
         ("start", ("update", "pull", "list", "describe", "example")),
-        ("make and check", ("run", "check", "preview")),
+        ("make and check", ("run", "check", "preview", "review")),
         (
             "maintain",
             ("doctor", "license", "config", "secret", "auth", "remove", "clean", "skill"),
