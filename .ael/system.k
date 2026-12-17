@@ -145,6 +145,7 @@ impl.Bind(ref.component("cli")) {
     owns = [
         impl.glob("src/facetmedia/cli.py")
         impl.glob("src/facetmedia/cli_parser.py")
+        impl.glob("src/facetmedia/review*.py")
         impl.glob("src/facetmedia/entry.py")
         impl.glob("src/facetmedia/theme.py")
         impl.glob("src/facetmedia/banner.py")
