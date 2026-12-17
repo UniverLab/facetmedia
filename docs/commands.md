@@ -35,6 +35,7 @@ The two verbs that look similar answer two different questions:
 | `facet run` | turn a piece into verified assets with records | per manifest |
 | `facet example` | copy a capability's bundled example into a folder | none, per manifest with `--run` |
 | `facet preview` | show an asset to a person or to an agent | none |
+| `facet review` | list, record and resolve a person's correction marks beside an asset | none |
 | `facet license` | accept and list model licences | `accept` exclusive; `list` none |
 | `facet remove` | remove an installed tool | exclusive |
 | `facet clean` | remove unused environments, server checkouts and caches | exclusive |
@@ -1164,6 +1165,58 @@ Exit codes: `0` (data, or the server started and stopped cleanly again);
 `2` a missing asset, a folder with no assets left, or a record whose
 capability is unknown; `7` the package is not installed and the preview
 must be rebuilt; `9` its `preview` verb broke the protocol.
+
+## `facet review`
+
+Lists, records and resolves a person's correction marks beside an asset:
+"at 12.4 s, «muellemente» sounds bad". The marks live in
+`<asset>.review.json`, a `{"review": 1, "marks": [...]}` document beside
+the asset like its preview file. The file is not part of the asset: it
+changes neither the asset's id nor its record, and `facet check`,
+`facet prune`, `facet clean` and `facet doctor` ignore it.
+
+Each mark carries an id (`m1`, `m2`, … — the next integer of that file,
+never reused), the `asset_id` it was made on, the locator, the `text`
+(1 to 2000 characters), a `status` (`open` or `resolved`), the UTC
+`created` time, and once resolved, a `resolved` entry with the time, an
+optional note, and the corrected asset's id.
+
+The locator depends on the asset's kind. Audio and video take
+`--at SECONDS` with optional `--to SECONDS` (later than `--at`),
+seconds from the start of the asset. Images take `--point X,Y` or
+`--box X,Y,W,H` in the image's own pixels from the top left. A locator
+outside the recorded duration or size is refused, and any other kind is
+refused naming the supported kinds — both `invalid_input`. `add`
+requires exactly one locator form.
+
+```console
+$ facet review add out/voice.wav --text "muellemente sounds bad" --at 12.4
+m1 open {"t_s": 12.4}: muellemente sounds bad
+$ facet review out/voice.wav
+m1 open {"t_s": 12.4}: muellemente sounds bad
+$ facet review resolve out/voice.wav m1 --in out/voice-fixed.wav --note retry
+m1 resolved {"t_s": 12.4}: muellemente sounds bad -> <fixed-asset-id> (retry)
+```
+
+An asset with no marks yet prints `no marks`.
+
+- `facet review <asset>` (or `facet review list <asset>`) lists the
+  marks in id order; `--open` keeps only the open ones.
+- `facet review add <asset> --text TEXT` records the correction as an
+  open mark.
+- `facet review resolve <asset> <id> --in <corrected-asset>
+  [--note TEXT]` closes an open mark; the corrected asset needs a
+  record and an id of its own.
+
+Every verb takes `--json`: the list answers
+`{"asset", "asset_id", "marks"}` with each mark as stored, plus
+`stale: true` on an open mark whose `asset_id` is no longer the asset's
+current id; `add` and `resolve` answer the mark. Nothing is sent
+anywhere. Lock: none.
+
+Exit codes: `0`; `2` a bad locator, an empty or over-long text, an
+unknown mark id, resolving a mark that is not open, or a corrected
+asset without a record or with the same id as the mark's.
 
 ## `facet license`
 
