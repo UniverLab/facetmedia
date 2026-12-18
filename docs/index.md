@@ -37,6 +37,7 @@ guide:
 - [The `--json` contract](contract.md) — the envelope, the error code table
   and the asset record.
 - [Previews](preview.md) — how facet shows an asset to a person or to an agent.
+- [Review marks](review.md) — record a person's corrections beside an asset and resolve them.
 - [Licences](licenses.md) — accepting model terms.
 - [Adding a package](adding-a-package.md) — joining the registry as a
   package author.

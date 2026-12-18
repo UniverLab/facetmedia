@@ -1,7 +1,7 @@
 ---
 title: Licences
 description: How models with terms are accepted once, explicitly, before facet uses them.
-order: 5
+order: 6
 ---
 
 # Licences

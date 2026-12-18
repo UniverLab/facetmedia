@@ -1,7 +1,7 @@
 ---
 title: Adding a package
 description: "How to write a registry package: its manifest, runner, skill and tests."
-order: 6
+order: 7
 ---
 
 # Adding a package

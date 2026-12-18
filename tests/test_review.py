@@ -30,6 +30,7 @@ from facetmedia.registry import load_active_registry
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 EXIT_INVALID_INPUT = 2
+MIN_JSON_EXAMPLES = 3
 
 
 def _registry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -507,3 +508,35 @@ def test_preview_folder_skips_the_review_file(tmp_path: Path) -> None:
     asset = _audio(tmp_path)
     review_module.add_mark(asset, "off", {"t_s": 1.0})
     assert folder_module._recorded(tmp_path) == [asset]
+
+
+def test_skill_corrections() -> None:
+    root = Path(__file__).resolve().parents[1]
+    skill = (root / "src" / "facetmedia" / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    assert "## Corrections" in skill
+    for command in (
+        "facet review <asset> --open --json",
+        "facet review add",
+        "facet review resolve",
+        "--in <new-asset>",
+    ):
+        assert command in skill
+    lowered = skill.lower()
+    for word in ("pronunciation", "quality", "guarantee"):
+        assert word not in lowered
+
+
+def test_review_docs() -> None:
+    root = Path(__file__).resolve().parents[1]
+    index = (root / "docs" / "index.md").read_text(encoding="utf-8")
+    assert "[Review marks](review.md)" in index
+    page = (root / "docs" / "review.md").read_text(encoding="utf-8")
+    assert page.count("--json") >= MIN_JSON_EXAMPLES
+    for flag in ("--open", "--at", "--to", "--point", "--box", "--in"):
+        assert flag in page
+    assert "stays on the machine" in page
+    assert "mark control" in page
+    assert "registry viewers" in page
+    lowered = page.lower()
+    assert "decision" not in lowered
+    assert "design note" not in lowered
