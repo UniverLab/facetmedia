@@ -123,6 +123,7 @@ def add_mark(asset: Path | str, text: str, locator: Mapping[str, object]) -> dic
         mark = {
             "asset_id": stored.get("id"),
             "at": stored_locator,
+            "author": "person",
             "created": _now_z(),
             "id": f"m{_next_number(marks)}",
             "status": "open",
