@@ -14,11 +14,11 @@ from typing import Any, Final
 from facetmedia import contract, review
 from facetmedia.contract import FacetError
 
-__all__ = ["handle_review", "review_argv"]
+__all__ = ["add_review_status_flags", "handle_review", "review_argv"]
 
 
 #: The ``review`` sub-verbs; anything else after ``review`` names the asset.
-_REVIEW_SUBVERBS: Final = frozenset({"list", "add", "resolve"})
+_REVIEW_SUBVERBS: Final = frozenset({"list", "add", "resolve", "status"})
 
 #: Boolean top-level flags that may precede the verb; skipping them keeps the
 #: bare-asset spelling working for ``facet --json review <asset>`` as well.
@@ -69,6 +69,51 @@ def review_argv(args: Any) -> Any:
     return type(args)(spelled) if isinstance(args, tuple) else spelled
 
 
+def add_review_status_flags(
+    nested: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Register the ``status`` sub-verb: what the review found on one mark."""
+    status = nested.add_parser(
+        "status",
+        help="record what the review found on one mark",
+        description=(
+            "record what the review found on one mark\n"
+            "\n"
+            "examples:\n"
+            "  facet review status out/voice.wav m1 approved\n"
+            "  facet review status out/voice.wav m1 observed --note hiss --json"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    # SUPPRESS keeps a --json given before the sub-verb from being overwritten.
+    status.add_argument(
+        "--json",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="print the result as JSON",
+    )
+    status.add_argument(
+        "asset", metavar="<asset>", help="an asset or its record, as `facet run` wrote them"
+    )
+    status.add_argument(
+        "mark_id", metavar="<id>", help="a mark id such as m1 from `facet review list`"
+    )
+    status.add_argument(
+        "state",
+        metavar="<status>",
+        help="what the review found: approved, observed or pending",
+    )
+    status.add_argument(
+        "--note",
+        default=None,
+        metavar="TEXT",
+        help="a note saying what is wrong; required when the mark is observed",
+    )
+    status.add_argument(
+        "--author", default=None, metavar="NAME", help="who reviewed it, 1 to 200 characters"
+    )
+
+
 def handle_review(args: argparse.Namespace) -> int:
     """A light verb: read, record and resolve correction marks; no lock."""
     command = getattr(args, "review_command", "list") or "list"
@@ -76,12 +121,24 @@ def handle_review(args: argparse.Namespace) -> int:
         return _handle_review_add(args)
     if command == "resolve":
         return _handle_review_resolve(args)
+    if command == "status":
+        return _handle_review_status(args)
     return _handle_review_list(args)
 
 
 def _handle_review_list(args: argparse.Namespace) -> int:
-    """List the marks beside an asset, open ones only with ``--open``."""
+    """List the marks beside an asset, open or still-pending ones with a flag."""
     data = review.list_marks(args.asset, open_only=bool(getattr(args, "open", False)))
+    if getattr(args, "pending", False):
+        marks = data.get("marks")
+        data = {
+            **data,
+            "marks": [
+                mark for mark in marks if isinstance(mark, dict) and mark.get("status") == "pending"
+            ]
+            if isinstance(marks, list)
+            else [],
+        }
     contract.emit(contract.ok(data), args.json)
     if not args.json:
         marks = data["marks"]
@@ -95,8 +152,8 @@ def _handle_review_list(args: argparse.Namespace) -> int:
 
 
 def _handle_review_add(args: argparse.Namespace) -> int:
-    """Record one correction the person gave as an open mark."""
-    mark = review.add_mark(args.asset, args.text, _review_locator(args))
+    """Record one correction the person gave as a pending mark."""
+    mark = review.add_mark(args.asset, args.text, _review_locator(args), author=args.author)
     contract.emit(contract.ok(mark), args.json)
     if not args.json:
         print(_review_line(mark))
@@ -112,12 +169,25 @@ def _handle_review_resolve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_review_status(args: argparse.Namespace) -> int:
+    """Record what the review found on one mark."""
+    mark = review.set_mark_status(
+        args.asset, args.mark_id, args.state, args.note, author=args.author
+    )
+    contract.emit(contract.ok(mark), args.json)
+    if not args.json:
+        print(_review_line(mark))
+    return 0
+
+
 def _review_line(mark: dict[str, object]) -> str:
     """One mark as a person reads it: id, status, locator, text and closure."""
     line = f"{mark.get('id')} {mark.get('status')}"
     if mark.get("stale") is True:
         line += " stale"
     line += f" {json.dumps(mark.get('at'), sort_keys=True)}: {mark.get('text')}"
+    if mark.get("status") == "observed" and isinstance(mark.get("note"), str):
+        line += f" ({mark.get('note')})"
     resolved = mark.get("resolved")
     if isinstance(resolved, dict):
         line += f" -> {resolved.get('asset_id')}"

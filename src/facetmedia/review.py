@@ -28,14 +28,17 @@ from facetmedia.contract import FacetError
 from facetmedia.home import atomic_write_json
 
 __all__ = [
+    "REVIEW_MARK_STATUSES",
     "REVIEW_SUFFIX",
     "REVIEW_VERSION",
     "SUPPORTED_KINDS",
     "add_mark",
     "list_marks",
+    "pending_marks",
     "read_doc",
     "resolve_mark",
     "review_path",
+    "set_mark_status",
     "validate_locator",
 ]
 
@@ -44,6 +47,12 @@ REVIEW_SUFFIX: Final[str] = ".review.json"
 
 #: Version of the review document format.
 REVIEW_VERSION: Final[int] = 1
+
+#: The review states a mark can be reviewed into; ``pending`` waits for a person.
+REVIEW_MARK_STATUSES: Final[frozenset[str]] = frozenset({"approved", "observed", "pending"})
+
+#: The longest author name a mark keeps.
+_MAX_AUTHOR: Final[int] = 200
 
 #: The asset kinds a locator can point into, in the order the error names.
 SUPPORTED_KINDS: Final[tuple[str, ...]] = ("audio", "video", "image")
@@ -103,7 +112,7 @@ def list_marks(asset: Path | str, open_only: bool = False) -> dict[str, object]:
     current = stored.get("id")
     marks = sorted(read_doc(asset)["marks"], key=_mark_order)
     if open_only:
-        marks = [mark for mark in marks if mark.get("status") == "open"]
+        marks = [mark for mark in marks if mark.get("status") != "resolved"]
     return {
         "asset": str(_bare(asset)),
         "asset_id": current,
@@ -111,9 +120,15 @@ def list_marks(asset: Path | str, open_only: bool = False) -> dict[str, object]:
     }
 
 
-def add_mark(asset: Path | str, text: str, locator: Mapping[str, object]) -> dict[str, Any]:
-    """Record one correction the person gave as an open mark; return the mark."""
+def add_mark(
+    asset: Path | str,
+    text: str,
+    locator: Mapping[str, object],
+    author: str = "person",
+) -> dict[str, Any]:
+    """Record one correction the person gave as a pending mark; return the mark."""
     _checked_text(text)
+    _checked_author(author)
     stored = record_module.read_record(asset)
     stored_locator = validate_locator(stored.get("kind"), stored.get("properties"), locator)
     saved: list[dict[str, Any]] = []
@@ -123,10 +138,10 @@ def add_mark(asset: Path | str, text: str, locator: Mapping[str, object]) -> dic
         mark = {
             "asset_id": stored.get("id"),
             "at": stored_locator,
-            "author": "person",
+            "author": author,
             "created": _now_z(),
             "id": f"m{_next_number(marks)}",
-            "status": "open",
+            "status": "pending",
             "text": text,
         }
         marks.append(mark)
@@ -143,7 +158,7 @@ def resolve_mark(
     corrected: Path | str,
     note: str | None = None,
 ) -> dict[str, Any]:
-    """Close one open mark, recording the corrected asset's id; return the mark."""
+    """Close one unresolved mark, recording the corrected asset's id; return the mark."""
     if note is not None:
         _checked_text(note)
     record_module.read_record(asset)
@@ -153,6 +168,12 @@ def resolve_mark(
     def _resolve(doc: dict[str, Any]) -> dict[str, Any]:
         marks = [dict(mark) for mark in doc["marks"]]
         mark = _find_mark(marks, mark_id)
+        if mark.get("status") == "resolved":
+            raise FacetError(
+                "invalid_input",
+                f"mark {mark_id} is already resolved",
+                details={"mark": mark_id},
+            )
         if fixed.get("id") == mark.get("asset_id"):
             raise FacetError(
                 "invalid_input",
@@ -169,6 +190,64 @@ def resolve_mark(
 
     _locked_update(review_path(asset), _resolve)
     return saved[0]
+
+
+def set_mark_status(
+    asset: Path | str,
+    mark_id: str,
+    status: str,
+    note: str | None = None,
+    author: str | None = None,
+) -> dict[str, Any]:
+    """Record what the review found on one mark; return the mark.
+
+    ``observed`` needs a note saying what is wrong; the other states keep
+    no note. An unknown mark id fails with ``invalid_input``.
+    """
+    checked = _checked_mark_status(status)
+    if author is not None:
+        _checked_author(author)
+    if checked == "observed":
+        if not isinstance(note, str) or not note:
+            raise FacetError(
+                "invalid_input",
+                f"mark {mark_id}: observed needs a note saying what is wrong",
+                details={"mark": mark_id},
+            )
+        _checked_text(note)
+    record_module.read_record(asset)
+    saved: list[dict[str, Any]] = []
+
+    def _set(doc: dict[str, Any]) -> dict[str, Any]:
+        marks = [dict(mark) for mark in doc["marks"]]
+        mark = _find_mark(marks, mark_id)
+        if mark.get("status") == "resolved":
+            raise FacetError(
+                "invalid_input",
+                f"mark {mark_id} is already resolved",
+                details={"mark": mark_id},
+            )
+        mark["status"] = checked
+        mark["updated"] = _now_z()
+        if checked == "observed":
+            mark["note"] = note
+        else:
+            mark.pop("note", None)
+        if author is not None:
+            mark["author"] = author
+        saved.append(mark)
+        return {"marks": marks, "review": REVIEW_VERSION}
+
+    _locked_update(review_path(asset), _set)
+    return saved[0]
+
+
+def pending_marks(asset: Path | str) -> list[dict[str, Any]]:
+    """The marks still waiting for review, in id order."""
+    marks = list_marks(asset)["marks"]
+    if not isinstance(marks, list):
+        return []
+    return [mark for mark in marks if isinstance(mark, dict) and mark.get("status") == "pending"]
 
 
 def _bare(asset: Path | str) -> Path:
@@ -374,16 +453,33 @@ def _next_number(marks: list[dict[str, Any]]) -> int:
 
 
 def _find_mark(marks: list[dict[str, Any]], mark_id: str) -> dict[str, Any]:
+    """The named mark in any state, or ``invalid_input`` when it is unknown."""
     for mark in marks:
         if mark.get("id") == mark_id:
-            if mark.get("status") != "open":
-                raise FacetError(
-                    "invalid_input",
-                    f"mark {mark_id} is already resolved",
-                    details={"mark": mark_id},
-                )
             return mark
     raise FacetError("invalid_input", f"unknown mark: {mark_id}", details={"mark": mark_id})
+
+
+def _checked_mark_status(status: object) -> str:
+    """One of ``REVIEW_MARK_STATUSES``, or ``invalid_input``."""
+    if isinstance(status, str) and status in REVIEW_MARK_STATUSES:
+        return status
+    raise FacetError(
+        "invalid_input",
+        f"status must be approved, observed or pending, not {status!r}",
+        details={"status": status if isinstance(status, str) else repr(status)},
+    )
+
+
+def _checked_author(author: object) -> str:
+    """An author name of 1 to 200 characters, or ``invalid_input``."""
+    if isinstance(author, str) and 1 <= len(author) <= _MAX_AUTHOR:
+        return author
+    shown = len(author) if isinstance(author, str) else 0
+    raise FacetError(
+        "invalid_input",
+        f"author must be 1 to {_MAX_AUTHOR} characters, not {shown}",
+    )
 
 
 def _mark_order(mark: dict[str, Any]) -> int:
@@ -394,7 +490,7 @@ def _mark_order(mark: dict[str, Any]) -> int:
 
 
 def _with_stale(mark: dict[str, Any], current: object) -> dict[str, Any]:
-    """The mark as stored, plus ``stale: true`` when it is open on an old id."""
-    if mark.get("status") == "open" and mark.get("asset_id") != current:
+    """The mark as stored, plus ``stale: true`` when it is unresolved on an old id."""
+    if mark.get("status") != "resolved" and mark.get("asset_id") != current:
         return {**mark, "stale": True}
     return dict(mark)

@@ -137,7 +137,7 @@ def test_add_audio_moment_lists_it_back(tmp_path: Path, capsys: pytest.CaptureFi
     assert main(["review", "add", str(asset), "--text", "off-key", "--at", "12.4", "--json"]) == 0
     mark = _data(_envelope(capsys))
     assert mark["id"] == "m1"
-    assert mark["status"] == "open"
+    assert mark["status"] == "pending"
     assert mark["at"] == {"t_s": 12.4}
     assert mark["text"] == "off-key"
     assert mark["asset_id"] == record_module.read_record(asset)["id"]
@@ -407,7 +407,7 @@ def test_human_output_lists_and_announces(
     assert main(["review", "add", str(asset), "--text", "off-key", "--at", "12.4"]) == 0
     out = capsys.readouterr().out
     assert "m1" in out
-    assert "open" in out
+    assert "pending" in out
     assert "off-key" in out
     assert main(["review", str(asset)]) == 0
     assert "m1" in capsys.readouterr().out
@@ -540,3 +540,104 @@ def test_review_docs() -> None:
     lowered = page.lower()
     assert "decision" not in lowered
     assert "design note" not in lowered
+
+
+def test_mark_status_cycle(tmp_path: Path) -> None:
+    asset = _audio(tmp_path)
+    mark = review_module.add_mark(asset, "flat", {"t_s": 1.0}, author="sam")
+    assert mark["status"] == "pending"
+    assert mark["author"] == "sam"
+    assert mark["created"].endswith("Z")
+    assert review_module.add_mark(asset, "hiss", {"t_s": 2.0})["author"] == "person"
+    assert [entry["id"] for entry in review_module.pending_marks(asset)] == ["m1", "m2"]
+    observed = review_module.set_mark_status(asset, "m1", "observed", note="needs warmth")
+    assert observed["status"] == "observed"
+    assert observed["note"] == "needs warmth"
+    assert observed["updated"].endswith("Z")
+    stored = json.loads((tmp_path / "voice.wav.review.json").read_text(encoding="utf-8"))
+    assert stored["marks"][0]["status"] == "observed"
+    assert stored["marks"][0]["note"] == "needs warmth"
+    approved = review_module.set_mark_status(asset, "m1", "approved")
+    assert approved["status"] == "approved"
+    assert "note" not in approved
+    assert [entry["id"] for entry in review_module.pending_marks(asset)] == ["m2"]
+    assert [entry["status"] for entry in review_module.list_marks(asset)["marks"]] == [
+        "approved",
+        "pending",
+    ]
+
+
+def test_mark_unknown_piece_fails(tmp_path: Path) -> None:
+    bare = tmp_path / "ghost.wav"
+    bare.write_bytes(b"no record here")
+    with pytest.raises(FacetError) as exc_info:
+        review_module.add_mark(bare, "off", {"t_s": 1.0})
+    assert exc_info.value.code == "invalid_input"
+    asset = _audio(tmp_path)
+    review_module.add_mark(asset, "off", {"t_s": 1.0})
+    with pytest.raises(FacetError) as exc_info:
+        review_module.set_mark_status(bare, "m1", "approved")
+    assert exc_info.value.code == "invalid_input"
+    with pytest.raises(FacetError) as exc_info:
+        review_module.set_mark_status(asset, "m9", "approved")
+    assert exc_info.value.code == "invalid_input"
+
+
+def test_mark_bad_status_fails(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    asset = _audio(tmp_path)
+    review_module.add_mark(asset, "off", {"t_s": 1.0})
+    with pytest.raises(FacetError) as exc_info:
+        review_module.set_mark_status(asset, "m1", "ok")
+    assert exc_info.value.code == "invalid_input"
+    with pytest.raises(FacetError) as exc_info:
+        review_module.set_mark_status(asset, "m1", "observed")
+    assert exc_info.value.code == "invalid_input"
+    with pytest.raises(FacetError) as exc_info:
+        review_module.set_mark_status(asset, "m1", "observed", note="")
+    assert exc_info.value.code == "invalid_input"
+    cmd = ["review", "status", str(asset), "m1", "ok", "--json"]
+    assert main(cmd) == EXIT_INVALID_INPUT
+    assert _error(_envelope(capsys))["code"] == "invalid_input"
+    cmd = ["review", "status", str(asset), "m1", "observed", "--json"]
+    assert main(cmd) == EXIT_INVALID_INPUT
+    assert _error(_envelope(capsys))["code"] == "invalid_input"
+    cmd = ["review", "status", str(asset), "m1", "observed", "--note", "thin", "--json"]
+    assert main(cmd) == 0
+    assert _data(_envelope(capsys))["status"] == "observed"
+
+
+def test_review_states_stay_open_until_resolved(tmp_path: Path) -> None:
+    asset = _audio(tmp_path)
+    fixed = _asset(tmp_path, name="fixed.wav", content=b"fixed-bytes")
+    review_module.add_mark(asset, "one", {"t_s": 1.0})
+    review_module.add_mark(asset, "two", {"t_s": 2.0})
+    review_module.set_mark_status(asset, "m1", "observed", note="hiss")
+    review_module.set_mark_status(asset, "m2", "approved")
+    assert [m["id"] for m in review_module.list_marks(asset, open_only=True)["marks"]] == [
+        "m1",
+        "m2",
+    ]
+    review_module.resolve_mark(asset, "m1", fixed)
+    assert [m["id"] for m in review_module.list_marks(asset, open_only=True)["marks"]] == ["m2"]
+    with pytest.raises(FacetError) as exc_info:
+        review_module.set_mark_status(asset, "m1", "pending")
+    assert exc_info.value.code == "invalid_input"
+    with pytest.raises(FacetError) as exc_info:
+        review_module.add_mark(asset, "bad", {"t_s": 1.0}, author="")
+    assert exc_info.value.code == "invalid_input"
+    with pytest.raises(FacetError) as exc_info:
+        review_module.set_mark_status(asset, "m2", "approved", author="x" * 201)
+    assert exc_info.value.code == "invalid_input"
+
+
+def test_observed_mark_goes_stale_after_the_asset_changes(tmp_path: Path) -> None:
+    asset = _audio(tmp_path)
+    review_module.add_mark(asset, "off", {"t_s": 1.0})
+    review_module.set_mark_status(asset, "m1", "observed", note="hiss")
+    asset.write_bytes(b"a-corrected-take")
+    record_module.write_record(
+        asset, record_module.build_record(asset, _spec("audio", {"duration_s": 60.0}))
+    )
+    (mark,) = review_module.list_marks(asset)["marks"]
+    assert mark["status"] == "observed"
+    assert mark["stale"] is True

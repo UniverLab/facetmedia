@@ -541,6 +541,7 @@ def _add_review_flags(parser: argparse.ArgumentParser) -> None:
     _add_review_list_flags(nested)
     _add_review_add_flags(nested)
     _add_review_resolve_flags(nested)
+    review_cli.add_review_status_flags(nested)
 
 
 def _review_asset_help() -> str:
@@ -569,6 +570,11 @@ def _add_review_list_flags(
         "--open",
         action="store_true",
         help="list only the marks that are still open",
+    )
+    listing.add_argument(
+        "--pending",
+        action="store_true",
+        help="list only the marks still waiting for review",
     )
 
 
@@ -621,6 +627,12 @@ def _add_review_add_flags(
         default=None,
         metavar="X,Y,W,H",
         help="image: the pixel box the correction covers, from the top left",
+    )
+    adding.add_argument(
+        "--author",
+        default="person",
+        metavar="NAME",
+        help="who the correction is attributed to, 1 to 200 characters",
     )
 
 
