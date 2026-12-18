@@ -963,8 +963,11 @@ that a request left but a later step failed, the receipt is kept with
 check.
 
 A package that talks to a network declares its credentials (see
-[adding-a-package.md](adding-a-package.md#secrets)); the run refuses one
-whose required secret is not stored before the runner starts.
+[adding-a-package.md](adding-a-package.md#secrets)). A dry run needs none:
+it sends nothing and previews without an account, warning for each required
+secret that is not stored. A real run requires them: it refuses one whose
+required secret is not stored before the runner starts — set them with
+`facet secret set` or `facet auth`.
 
 An install this run does itself follows the `facet pull` rules: the live
 phase line at a terminal and the one line naming the package, its version,

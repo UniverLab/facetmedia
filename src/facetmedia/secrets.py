@@ -32,6 +32,7 @@ __all__ = [
     "STORE_DIR",
     "auth_hint",
     "change_passphrase",
+    "dry_run_view",
     "env_for",
     "env_name",
     "has_auth_verb",
@@ -250,6 +251,35 @@ def rows(home: Home, packages: Iterable[Package]) -> list[dict[str, object]]:
             for secret in package.secrets
         )
     return found
+
+
+def dry_run_view(
+    home: Home, package: Package
+) -> tuple[dict[str, str], tuple[Secret, ...], str | None]:
+    """The secrets a dry run carries, misses, and must warn about.
+
+    Returns the stored values (under the names the runner reads), the declared
+    required secrets with no stored value, and a vault warning (or ``None``).
+    A dry run sends nothing, so it never refuses for missing secrets and never
+    creates or locks a vault: with no vault file and no legacy files nothing
+    is read at all. A vault that cannot be opened names every required secret
+    as missing and carries today's ``require_ready`` hint as its warning.
+    """
+    required = tuple(secret for secret in package.secrets if secret.required)
+    if not vault_file(home).exists() and not _legacy_paths(home):
+        return {}, required, None
+    try:
+        store = _load_store(home)
+    except FacetError as exc:
+        return {}, required, exc.hint or _HINT_PASSPHRASE
+    values = store.get(package.name, {})
+    stored = {
+        env_name(secret.name): values[secret.name]
+        for secret in package.secrets
+        if secret.name in values
+    }
+    missing = tuple(secret for secret in required if secret.name not in values)
+    return stored, missing, None
 
 
 def env_for(home: Home, package: Package) -> dict[str, str]:

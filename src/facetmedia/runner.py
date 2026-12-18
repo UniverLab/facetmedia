@@ -61,6 +61,7 @@ __all__ = [
     "model_paths",
     "parse_run_result",
     "parse_verify_result",
+    "with_missing_secrets",
     "with_post",
     "with_sources",
 ]
@@ -132,6 +133,7 @@ class Invocation:
     timeout_s: float | None = None
     start_server: bool = True
     allow_open: bool = True
+    env_override: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -339,6 +341,18 @@ def make_request(
     }
 
 
+def with_missing_secrets(request: dict[str, object], names: Sequence[str]) -> dict[str, object]:
+    """Name the declared secrets with no stored value, and return it.
+
+    Only a dry run fills this: it carries what is stored and names the rest,
+    so the runner can say what is absent in its preview rather than fail.
+    An empty list leaves the request exactly as it was.
+    """
+    if list(names):
+        request["missing_secrets"] = [str(name) for name in names]
+    return request
+
+
 def with_sources(
     request: dict[str, object], sources: Sequence[Mapping[str, object]]
 ) -> dict[str, object]:
@@ -359,14 +373,23 @@ def with_post(request: dict[str, object], post: Mapping[str, object] | None) -> 
     return request
 
 
-def runner_env(home: Home, package: Package) -> dict[str, str]:
-    """The runner's environment: uv's, the models dir, the GPU flag, its secrets."""
+def runner_env(
+    home: Home, package: Package, override: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """The runner's environment: uv's, the models dir, the GPU flag, its secrets.
+
+    ``override`` replaces the vault lookup: a dry run passes only the values
+    it already read, so nothing stored is re-read and nothing absent leaks in.
+    """
     from facetmedia import env as env_module  # noqa: PLC0415
     from facetmedia import secrets as secrets_module  # noqa: PLC0415
 
     env_vars = uv_env(home)
     # Only the owning package's declared, stored values: never another package's.
-    env_vars.update(secrets_module.env_for(home, package))
+    if override is not None:
+        env_vars.update(override)
+    else:
+        env_vars.update(secrets_module.env_for(home, package))
     env_vars["FACET_MODELS"] = str(home.models_dir / "direct")
     if package.source is not None:
         env_vars["FACET_SOURCE_DIR"] = str(env_module.source_dir(package, home))
@@ -543,7 +566,7 @@ def _run_client(
     server_url: str | None,
 ) -> int:
     """Start the thin client in its own process group and wait for it."""
-    env_vars = runner_env(inv.home, inv.package)
+    env_vars = runner_env(inv.home, inv.package, inv.env_override)
     if server_url is not None:
         env_vars[SERVER_URL_ENV] = server_url
     _maybe_add_wslenv(inv, env_vars)
@@ -678,7 +701,7 @@ def _server_env(inv: Invocation, port: int) -> dict[str, str]:
     """The launch environment: the server venv first on ``PATH``, ``PORT`` set."""
     from facetmedia import env as env_module  # noqa: PLC0415
 
-    env_vars = runner_env(inv.home, inv.package)
+    env_vars = runner_env(inv.home, inv.package, inv.env_override)
     venv_bin = str(env_module.server_venv(inv.package, inv.home) / "bin")
     env_vars["PATH"] = venv_bin + os.pathsep + env_vars.get("PATH", "")
     env_vars[SERVER_PORT_ENV] = str(port)
@@ -759,8 +782,15 @@ def _stream(
 
 
 def _secret_values(inv: Invocation, extra: Sequence[str] = ()) -> tuple[str, ...]:
-    """The owning package's stored and renewed values: what output is masked with."""
-    values = secrets.mask_values(inv.home, inv.package)
+    """The owning package's stored and renewed values: what output is masked with.
+
+    A dry run masks with exactly what it passed the runner, so a locked vault
+    is never re-read here either.
+    """
+    if inv.env_override is not None:
+        values = tuple(inv.env_override.values())
+    else:
+        values = secrets.mask_values(inv.home, inv.package)
     if not extra:
         return values
     return (*values, *tuple(extra))
