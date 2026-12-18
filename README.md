@@ -52,7 +52,7 @@ packages, the first run, and how an agent starts with `facet skill`.
 | `facet run` | turn a piece file into verified assets with records |
 | `facet example` | copy a capability's bundled example into a folder, optionally running and previewing it |
 | `facet preview` | show an asset, or a folder of them in one gallery, to a person or to an agent as data |
-| `facet review` | list, record and resolve a person's correction marks beside an asset |
+| `facet review` | list, record, review and resolve a person's correction marks beside an asset |
 | `facet license accept` | accept a model's terms before it may be used |
 | `facet license list` | list models that need acceptance, with status |
 | `facet registry validate` | validate a registry checkout |
