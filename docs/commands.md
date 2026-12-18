@@ -464,9 +464,10 @@ exits `0`:
 - A snapshot that fails validation prints a diagnosis naming the commit and
   the problem, states that re-running update with the same ref fails
   identically, and points at a different `--ref` or `$FACET_REGISTRY_REF`.
-- Any other load error (a download failure, an empty home on first use, a
-  corrupt state) prints `Run \`facet update\` (will try ref '<ref>'), then
-  \`facet skill\` again.`, naming the default ref it will try.
+- Any other load error (a download failure that is not a validation
+  failure, an empty home on first use, a corrupt state) prints `Run
+  \`facet update\` (will try ref '<ref>'), then \`facet skill\` again.`,
+  naming the default ref it will try.
 
 Exit codes: `0`; `2` an unknown package, capability or reference.
 
