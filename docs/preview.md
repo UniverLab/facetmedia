@@ -91,12 +91,16 @@ there is no directory listing, and any other path is 404, as is any path
 with `..`. A failure while serving answers 500 with a short plain-text body
 and is logged to the run log; nothing is printed to the terminal.
 
-Every file response carries `Accept-Ranges: bytes`, and one
-`Range: bytes=<first>-<last>` answers 206 with exactly those bytes, so
-audio and video seek — on a phone browser too. `HEAD` answers the same
-headers with no body; a range starting at or past the file's size answers
-416, and a malformed range is answered with the whole file as usual. The
-gallery's `/asset/<name>` answers ranges the same way.
+Every file response carries `Accept-Ranges: bytes`, and one `Range`
+answers 206 with exactly those bytes — `bytes=<first>-<last>` (an end
+past the file is clamped to it), `bytes=<first>-` to the end of the
+file, or `bytes=-<count>` for the file's last `<count>` bytes — so
+audio and video seek, on a phone browser too. `HEAD` answers the same
+headers with no body; a range starting at or past the file's size
+answers 416 with `Content-Range: bytes */<size>`; a malformed range, a
+unit other than `bytes`, or several ranges in one header is answered
+with the whole file as usual. The gallery's `/asset/<name>` answers
+ranges the same way.
 
 The viewer opens at `http://127.0.0.1:<port>/viewer/index.html?asset=<name>`,
 which is always the first line facet prints to stdout; it then opens that
