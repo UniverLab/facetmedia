@@ -991,8 +991,8 @@ carries `FACET_SOURCE_DIR` with the path of its pinned checkout; the runner
 puts it on `sys.path` itself.
 
 A package that declares a required secret (`[[secrets]]` with
-`required = true`) refuses a run whose value is not stored, before any pull
-and before the runner starts: `machine_cannot` (exit 5) naming the missing
+`required = true`) refuses a real run whose value is not stored, before any
+pull and before the runner starts: `machine_cannot` (exit 5) naming the missing
 secret and the exact `facet secret set <package> <name>` — or
 `facet auth <package>` when the package provides that verb. The runner
 receives its own set secrets as `FACET_SECRET_<NAME>` variables and never
