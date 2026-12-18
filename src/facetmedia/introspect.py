@@ -589,7 +589,7 @@ def _core_skill_data(reference: str | None) -> dict[str, Any]:
     }
 
 
-def _registry_advice(error: FacetError) -> str:
+def _registry_advice(error: FacetError, recorded_commit: str | None = None) -> str:
     """One line of advice for a registry that could not be loaded.
 
     A snapshot that fails validation can never load by re-running update with
@@ -605,6 +605,13 @@ def _registry_advice(error: FacetError) -> str:
             "the same commit, and install_snapshot leaves nothing behind). "
             "Try a different --ref or $FACET_REGISTRY_REF."
         )
+    if error.code == "internal" and recorded_commit:
+        return (
+            f"Registry snapshot {recorded_commit} does not validate: {error.message}. "
+            "Re-running update with the same ref fails identically (same ref resolves "
+            "the same commit, and install_snapshot leaves nothing behind). "
+            "Try a different --ref or $FACET_REGISTRY_REF."
+        )
     ref = update.default_ref()
     return (
         f"Registry not available: {error.message}. "
@@ -614,12 +621,17 @@ def _registry_advice(error: FacetError) -> str:
 
 def _core_skill_no_registry(text: str, error: FacetError) -> dict[str, Any]:
     """The core skill plus one line of registry advice, no registry."""
+    recorded: str | None = None
+    try:
+        recorded = snapshot_identity().get("commit") or None
+    except FacetError:
+        recorded = None
     parts = [
         text.rstrip("\n"),
         "",
         "## Packages in this registry",
         "",
-        _registry_advice(error),
+        _registry_advice(error, recorded),
     ]
     return {
         "scope": "core",

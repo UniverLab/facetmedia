@@ -384,6 +384,35 @@ def test_skill_core_invalid_snapshot_still_prints(
     }
 
 
+def test_skill_core_pinned_snapshot_broken(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("FACET_REGISTRY", raising=False)
+    facet_home = tmp_path / "facet-home"
+    state_dir = facet_home / "state"
+    state_dir.mkdir(parents=True)
+    (state_dir / "registry.json").write_text(
+        json.dumps({"commit": "abc123", "ref": "main"}), encoding="utf-8"
+    )
+    monkeypatch.setenv("FACET_HOME", str(facet_home))
+    message = "index.toml: version: missing"
+    _loader_fails(monkeypatch, FacetError("internal", message))
+    assert main(["skill"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("---\nname: facet\n")
+    assert "Registry snapshot abc123 does not validate" in out
+    assert message in out
+    assert "Re-running update with the same ref fails identically" in out
+    assert "Run `facet update`" not in out
+    assert main(["skill", "--json"]) == 0
+    data = _data(capsys)
+    assert data["state"] == {
+        "registry": None,
+        "facets": {},
+        "registry_error": {"code": "internal", "message": message},
+    }
+
+
 def test_skill_package_target_still_needs_registry(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
