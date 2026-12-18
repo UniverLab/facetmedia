@@ -80,9 +80,11 @@ asking the package for what pages matter, not facet for the whole book:
 The viewer is the capability's `preview.viewer` (default `generic`) from
 the registry snapshot in use, at `viewers/<viewer>/`; the shared kit lives
 at `viewers/_kit/`. Facet serves them on 127.0.0.1 — a free port, or
-`--port` — read-only and only three paths: `/viewer/...` from the viewer's
-directory, `/kit/...` from the kit, and `/asset/<name>` for the asset, its
-record, its preview file and its images. `<name>` is a path relative to
+`--port` — read-only except for the guarded review write below: `/viewer/...`
+from the viewer's directory, `/kit/...` from the kit, `/asset/<name>` for
+the asset, its record, its preview file and its images, plus
+`GET /review.json` and `POST /review/add` (see [Review marks](#review-marks)).
+`<name>` is a path relative to
 the asset's directory, so a deck's `preview/page-01.png` is fetched at
 `/asset/preview/page-01.png`; nothing else under that directory is served,
 there is no directory listing, and any other path is 404, as is any path
@@ -203,7 +205,8 @@ reports them as null.
 ### The gallery
 
 A person gets one server on 127.0.0.1, serving exactly these routes. It
-writes nothing but the preview a card builds on `/open/<n>`:
+writes nothing but the preview a card builds on `/open/<n>` and the review
+marks on `POST /review/add`:
 
 | route | what it serves |
 | --- | --- |
