@@ -43,6 +43,7 @@ from facetmedia.preview_folder import (
     gallery_signature,
     refreshed,
 )
+from facetmedia.preview_range import _CHUNK_BYTES, _parse_range, _range_headers
 from facetmedia.preview_tool import (
     RunningTool,
     ToolStartError,
@@ -212,32 +213,83 @@ class _FileHandler(BaseHTTPRequestHandler):
         if not self._responded:
             self._server_error(f"internal error: {route}")
 
-    def _send(self, payload: bytes, content_type: str) -> None:
+    def _send(self, payload: bytes, content_type: str, head_only: bool = False) -> None:
         self._responded = True
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        if not head_only:
+            self.wfile.write(payload)
 
-    def _send_file(self, target: Path) -> bool:
-        """Send one file's bytes; ``False`` when it cannot be read."""
+    def _send_file(self, target: Path, head_only: bool = False) -> bool:
+        """Send one file's bytes, answering one ``Range`` request when asked.
+
+        Every response carries ``Accept-Ranges: bytes``: a satisfiable
+        range answers ``206`` with exactly those bytes, a start at or
+        beyond the file size answers ``416``, and a missing or
+        unanswerable range sends the whole file with ``200``.
+        """
         try:
-            payload = target.read_bytes()
+            size = target.stat().st_size
         except OSError:
             return False
-        self._send(payload, _content_type(target))
+        kind, first, last = _parse_range(self.headers.get("Range"), size)
+        self._responded = True
+        self._send_headers(target, kind, size, first, last)
+        self.end_headers()
+        if head_only:
+            return True
+        if kind == "ok":
+            self._stream(target, first, last - first + 1)
+        elif kind == "ignore":
+            self._stream(target, 0, size)
         return True
 
-    def _not_found(self) -> None:
+    def _send_headers(self, target: Path, kind: str, size: int, first: int, last: int) -> None:
+        """Send the status line and headers for one file response."""
+        status, content_range, length = _range_headers(kind, size, first, last)
+        self.send_response(status)
+        self.send_header("Content-Type", _content_type(target))
+        self.send_header("Accept-Ranges", "bytes")
+        if content_range is not None:
+            self.send_header("Content-Range", content_range)
+        self.send_header("Content-Length", length)
+
+    def _stream(self, target: Path, offset: int, length: int) -> None:
+        """Write ``length`` bytes from ``offset`` in chunks, then stop.
+
+        A client that closes the connection mid-stream ends the write
+        here: ``BrokenPipeError`` and ``ConnectionResetError`` return
+        silently instead of raising, so no traceback is logged.
+        """
+        try:
+            handle = target.open("rb")
+        except OSError:
+            return
+        with handle:
+            handle.seek(offset)
+            remaining = length
+            while remaining > 0:
+                chunk = handle.read(min(_CHUNK_BYTES, remaining))
+                if not chunk:
+                    return
+                try:
+                    self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    return
+                remaining -= len(chunk)
+
+    def _not_found(self, head_only: bool = False) -> None:
         self._responded = True
         self.send_response(404)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", "9")
         self.end_headers()
-        self.wfile.write(b"not found")
+        if not head_only:
+            self.wfile.write(b"not found")
 
-    def _server_error(self, message: str) -> None:
+    def _server_error(self, message: str, head_only: bool = False) -> None:
         """Answer 500 with a plain-text message: a preview build failed."""
         self._responded = True
         payload = message.encode("utf-8")
@@ -245,7 +297,8 @@ class _FileHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
-        self.wfile.write(payload)
+        if not head_only:
+            self.wfile.write(payload)
 
     def _reply(self, code: int, payload: bytes, content_type: str) -> bool:
         """Answer with any status: the review route's 403s, 400s and 413s."""
@@ -267,21 +320,25 @@ class _PreviewHandler(_FileHandler):
     def do_GET(self) -> None:
         self._guard("GET " + self.path, self._serve)
 
+    def do_HEAD(self) -> None:
+        """Answer ``HEAD`` exactly like ``GET`` but write no body bytes."""
+        self._guard("HEAD " + self.path, lambda: self._serve(head_only=True))
+
     def do_POST(self) -> None:
         self._guard("POST " + self.path, self._serve_post)
 
-    def _serve(self) -> None:
+    def _serve(self, head_only: bool = False) -> None:
         server = cast("PreviewServer", self.server)
         server.last_activity = time.monotonic()
         split = urlsplit(self.path)
         if split.path == "/review.json":
-            if _serve_review_get(self, _review_roots(server)):
+            if _serve_review_get(self, _review_roots(server), head_only):
                 return
-            self._not_found()
+            self._not_found(head_only)
             return
         target = _resolve(server.site, split.path)
-        if target is None or not self._send_preview_file(server, target):
-            self._not_found()
+        if target is None or not self._send_preview_file(server, target, head_only):
+            self._not_found(head_only)
 
     def _serve_post(self) -> None:
         server = cast("PreviewServer", self.server)
@@ -293,24 +350,37 @@ class _PreviewHandler(_FileHandler):
             return
         self._not_found()
 
-    def _send_preview_file(self, server: PreviewServer, target: Path) -> bool:
+    def _send_preview_file(
+        self, server: PreviewServer, target: Path, head_only: bool = False
+    ) -> bool:
         """Send one served file, carrying the review token inside the preview.
 
         The viewer already loads the preview document, so the token rides in
         its bytes at request time: never on disk, never in a URL. A preview
         that is not a JSON object is served untouched.
+
+        The token-injected document is generated JSON, not the file on
+        disk, so a ``Range`` header is deliberately ignored here: the
+        whole document is always answered with ``200``.
         """
         if target.name.endswith(".preview.json"):
             try:
                 payload = json.loads(target.read_bytes().decode("utf-8"))
             except (OSError, ValueError, UnicodeDecodeError):
-                return self._send_file(target)
+                return self._send_file(target, head_only)
             if isinstance(payload, dict):
                 body = {**payload, "review_token": server.review_token}
                 raw = json.dumps(body, ensure_ascii=False, sort_keys=True).encode("utf-8")
-                self._send(raw, _JSON_TYPE)
+                self._responded = True
+                self.send_response(200)
+                self.send_header("Content-Type", _JSON_TYPE)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(raw)
                 return True
-        return self._send_file(target)
+        return self._send_file(target, head_only)
 
 
 class _GalleryHandler(_FileHandler):
@@ -319,53 +389,57 @@ class _GalleryHandler(_FileHandler):
     def do_GET(self) -> None:
         self._guard("GET " + self.path, self._serve_route)
 
+    def do_HEAD(self) -> None:
+        """Answer ``HEAD`` exactly like ``GET`` but write no body bytes."""
+        self._guard("HEAD " + self.path, lambda: self._serve_route(head_only=True))
+
     def do_POST(self) -> None:
         self._guard("POST " + self.path, self._serve_tool_route)
 
-    def _serve_route(self) -> None:
+    def _serve_route(self, head_only: bool = False) -> None:
         server = cast("GalleryServer", self.server)
         server.last_activity = time.monotonic()
         decoded = unquote(urlsplit(self.path).path)
         if decoded == "/review.json":
-            if _serve_review_get(self, _review_roots(server)):
+            if _serve_review_get(self, _review_roots(server), head_only):
                 return
-            self._not_found()
+            self._not_found(head_only)
             return
-        if ".." in decoded.split("/") or not self._route(server, decoded):
-            self._not_found()
+        if ".." in decoded.split("/") or not self._route(server, decoded, head_only):
+            self._not_found(head_only)
 
-    def _route(self, server: GalleryServer, decoded: str) -> bool:
+    def _route(self, server: GalleryServer, decoded: str, head_only: bool = False) -> bool:
         """Answer one path, or ``False`` so the caller sends 404."""
         if decoded == "/gallery.json":
-            return self._json(self._cards(server))
+            return self._json(self._cards(server), head_only)
         if decoded == "/gallery.sig":
-            return self._sig(server)
+            return self._sig(server, head_only)
         head, rest = _split_route(decoded)
         route = _ROUTES.get(head)
-        return route is not None and route(self, server, rest)
+        return route is not None and route(self, server, rest, head_only)
 
-    def _json(self, payload: dict[str, object]) -> bool:
+    def _json(self, payload: dict[str, object], head_only: bool = False) -> bool:
         body = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        self._send(body, _JSON_TYPE)
+        self._send(body, _JSON_TYPE, head_only)
         return True
 
-    def _file(self, root: Path, relative: str) -> bool:
+    def _file(self, root: Path, relative: str, head_only: bool = False) -> bool:
         target = _under(root, relative)
-        return target is not None and self._send_file(target)
+        return target is not None and self._send_file(target, head_only)
 
-    def _gallery(self, server: GalleryServer, relative: str) -> bool:
-        return self._file(server.site.gallery_root, relative)
+    def _gallery(self, server: GalleryServer, relative: str, head_only: bool = False) -> bool:
+        return self._file(server.site.gallery_root, relative, head_only)
 
-    def _kit(self, server: GalleryServer, relative: str) -> bool:
-        return self._file(server.site.kit_root, relative)
+    def _kit(self, server: GalleryServer, relative: str, head_only: bool = False) -> bool:
+        return self._file(server.site.kit_root, relative, head_only)
 
-    def _thumb(self, server: GalleryServer, raw: str) -> bool:
+    def _thumb(self, server: GalleryServer, raw: str, head_only: bool = False) -> bool:
         entry = _entry_at(server.site.assets, raw)
         if entry is None or entry.thumb is None:
             return False
-        return self._send_file(entry.thumb)
+        return self._send_file(entry.thumb, head_only)
 
-    def _open(self, server: GalleryServer, raw: str) -> bool:
+    def _open(self, server: GalleryServer, raw: str, head_only: bool = False) -> bool:
         """Make one card current, building its preview first when stale.
 
         Every kind, a ``document`` included, redirects to its viewer; the
@@ -376,7 +450,7 @@ class _GalleryHandler(_FileHandler):
         if entry is None:
             return False
         if entry.state != FRESH:
-            built, failed = self._build(server, raw)
+            built, failed = self._build(server, raw, head_only)
             if failed:
                 return True
             if built is None:
@@ -408,7 +482,7 @@ class _GalleryHandler(_FileHandler):
         data["tool_token"] = server.tool_token
         return data
 
-    def _sig(self, server: GalleryServer) -> bool:
+    def _sig(self, server: GalleryServer, head_only: bool = False) -> bool:
         """The ``/gallery.sig`` signature as plain text.
 
         Recollected from the folder on every request, without touching any
@@ -416,7 +490,7 @@ class _GalleryHandler(_FileHandler):
         """
         entries = self._refresh(server)
         signature = gallery_signature([entry.fingerprint for entry in entries])
-        self._send(signature.encode("utf-8"), "text/plain; charset=utf-8")
+        self._send(signature.encode("utf-8"), "text/plain; charset=utf-8", head_only)
         return True
 
     def _refresh(self, server: GalleryServer) -> tuple[FolderAsset, ...]:
@@ -529,7 +603,9 @@ class _GalleryHandler(_FileHandler):
         if length > 0:
             self.rfile.read(length)
 
-    def _build(self, server: GalleryServer, raw: str) -> tuple[FolderAsset | None, bool]:
+    def _build(
+        self, server: GalleryServer, raw: str, head_only: bool = False
+    ) -> tuple[FolderAsset | None, bool]:
         """Build one card's preview, serialised with every other build.
 
         Returns the fresh card and ``False``; a failed build answers 500 and
@@ -545,7 +621,7 @@ class _GalleryHandler(_FileHandler):
             try:
                 return self._built(server, entry), False
             except FacetError as exc:
-                self._server_error(f"{entry.asset}: {exc}")
+                self._server_error(f"{entry.asset}: {exc}", head_only)
                 return None, True
 
     def _built(self, server: GalleryServer, entry: FolderAsset) -> FolderAsset:
@@ -565,18 +641,18 @@ class _GalleryHandler(_FileHandler):
         server.site = replace(server.site, assets=assets)
         return fresh
 
-    def _viewer(self, server: GalleryServer, relative: str) -> bool:
+    def _viewer(self, server: GalleryServer, relative: str, head_only: bool = False) -> bool:
         if server.current is None:
             return False
-        return self._file(server.current[1], relative)
+        return self._file(server.current[1], relative, head_only)
 
-    def _asset(self, server: GalleryServer, name: str) -> bool:
+    def _asset(self, server: GalleryServer, name: str, head_only: bool = False) -> bool:
         if server.current is None:
             return False
         entry = server.current[0]
         if not name or name.startswith("/") or name not in entry.asset_names:
             return False
-        return self._file(entry.path.parent, name)
+        return self._file(entry.path.parent, name, head_only)
 
     def _redirect(self, location: str) -> None:
         self._responded = True
@@ -586,8 +662,9 @@ class _GalleryHandler(_FileHandler):
         self.end_headers()
 
 
-#: One gallery route: the handler plus the relative path after its prefix.
-_Route: TypeAlias = Callable[["_GalleryHandler", "GalleryServer", str], bool]
+#: One gallery route: the handler, the relative path after its prefix,
+#: and whether this is a HEAD request (headers only, no body).
+_Route: TypeAlias = Callable[["_GalleryHandler", "GalleryServer", str, bool], bool]
 
 _ROUTES: Final[dict[str, _Route]] = {
     "open": _GalleryHandler._open,
@@ -765,7 +842,9 @@ def _read_review_body(handler: _FileHandler) -> bytes:
     return handler.rfile.read(length)
 
 
-def _serve_review_get(handler: _FileHandler, roots: tuple[Path, ...]) -> bool:
+def _serve_review_get(
+    handler: _FileHandler, roots: tuple[Path, ...], head_only: bool = False
+) -> bool:
     """Answer ``GET /review.json?asset=<name>`` with the asset's marks.
 
     Reads stay open like every other GET: the same payload ``facet review
@@ -784,6 +863,7 @@ def _serve_review_get(handler: _FileHandler, roots: tuple[Path, ...]) -> bool:
     handler._send(
         json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8"),
         _JSON_TYPE,
+        head_only,
     )
     return True
 
