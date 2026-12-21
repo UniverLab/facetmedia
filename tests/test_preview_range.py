@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from facetmedia.preview_folder import collect
+from facetmedia.preview_range import _parse_range
 from facetmedia.preview_server import (
     _CHUNK_BYTES,
     GallerySite,
@@ -262,3 +263,39 @@ def test_gallery_asset_range(gallery_folder: Path) -> None:
         assert status == HTTP_UNSATISFIABLE
         assert headers.get("Content-Range") == f"bytes */{len(SMALL)}"
         assert body == b""
+
+
+def test_parse_range_very_long_digit_runs() -> None:
+    """Long digit runs return the same verdict without regex backtracking."""
+    size = 1024
+    assert _parse_range("bytes=" + "0" * 4000 + "-9", size) == ("ok", 0, 9)
+    assert _parse_range("bytes=" + "9" * 4000 + "-", size) == ("unsat", 0, 0)
+    assert _parse_range("bytes=" + "0" * 4000 + "-" + "9" * 4000, size) == ("ok", 0, 1023)
+    assert _parse_range("bytes=-" + "9" * 4000, size) == ("ok", 0, 1023)
+    assert _parse_range("bytes=" + "9" * 20000, size) == ("ignore", 0, 0)
+    assert _parse_range("bytes=" + "9" * 20000 + "-x", size) == ("ignore", 0, 0)
+    assert _parse_range("bytes=" + "9" * 20000 + "x-0", size) == ("ignore", 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("bytes=0", ("ignore", 0, 0)),
+        ("bytes=1-2-3", ("ignore", 0, 0)),
+        ("bytes=--1", ("ignore", 0, 0)),
+        ("bytes=1--", ("ignore", 0, 0)),
+        ("bytes=-", ("ignore", 0, 0)),
+        ("bytes=abc-0", ("ignore", 0, 0)),
+        ("bytes=0-abc", ("ignore", 0, 0)),
+        ("bytes=\u00b2-3", ("ignore", 0, 0)),
+        ("bytes=10-5", ("ignore", 0, 0)),
+        ("bytes=0 -1", ("ignore", 0, 0)),
+        ("bytes=0- 1", ("ignore", 0, 0)),
+        ("bytes=+0-1", ("ignore", 0, 0)),
+        ("bytes=1_0-2_0", ("ignore", 0, 0)),
+        ("bytes=\u0660-\u0661", ("ok", 0, 1)),
+    ],
+)
+def test_parse_range_specifier_edge_cases(value: str, expected: tuple[str, int, int]) -> None:
+    """Accepted and rejected specifiers match the former regex semantics."""
+    assert _parse_range(value, 1024) == expected

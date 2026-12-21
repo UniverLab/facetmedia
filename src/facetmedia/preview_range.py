@@ -7,7 +7,6 @@ testable without a socket.
 
 from __future__ import annotations
 
-import re
 from typing import Final
 
 #: Bytes read per file chunk while streaming an asset to one response.
@@ -29,10 +28,12 @@ def _parse_range(value: str | None, size: int) -> tuple[str, int, int]:
     spec = text[len("bytes=") :]
     if "," in spec:
         return ("ignore", 0, 0)
-    match = re.fullmatch(r"(\d*)-(\d*)", spec)
-    if match is None:
+    first_text, sep, last_text = spec.partition("-")
+    if not sep or "-" in last_text:
         return ("ignore", 0, 0)
-    return _range_bounds(match.group(1), match.group(2), size)
+    if (first_text and not first_text.isdecimal()) or (last_text and not last_text.isdecimal()):
+        return ("ignore", 0, 0)
+    return _range_bounds(first_text, last_text, size)
 
 
 def _range_bounds(first_text: str, last_text: str, size: int) -> tuple[str, int, int]:
