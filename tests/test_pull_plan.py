@@ -31,6 +31,7 @@ ONE_PULL_BYTES = 10
 DISK_NEEDED_GB = 8
 DISK_FREE_GB = 1
 COMFY_DISK_GB = 40.0
+ROOMY_FREE_BYTES = 200 * GB
 SHA256 = "0" * 64
 
 
@@ -149,6 +150,12 @@ def use_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def set_machine(monkeypatch: pytest.MonkeyPatch, gpu_mib: int | None, ram_gb: float | None) -> None:
     monkeypatch.setattr(plan.probes, "gpu_total_mib", lambda: gpu_mib)
     monkeypatch.setattr(plan.probes, "mem_total_gb", lambda: ram_gb)
+
+
+def pin_roomy_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        plan.shutil, "disk_usage", lambda path: SimpleNamespace(free=ROOMY_FREE_BYTES)
+    )
 
 
 def fake_pull(monkeypatch: pytest.MonkeyPatch, calls: list[str], fail: str = "") -> None:
@@ -569,6 +576,7 @@ def test_plan_row_shows_disk_and_the_models_to_download(use_registry, monkeypatc
     models = (("present-model", GB // 2), ("missing-model", 3 * GB // 2))
     use_registry(["comfy"], Spec(disk_gb=COMFY_DISK_GB, models=models))
     set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
     _make_models_present(monkeypatch, {"present-model"})
     _code, _envelope, entries = plan_of(capsys, "pull", IMAGE, "--plan")
     entry = entries[0]
@@ -582,6 +590,7 @@ def test_plan_text_row_prints_both_sizes(use_registry, monkeypatch, capsys) -> N
     models = (("present-model", GB // 2), ("missing-model", 3 * GB // 2))
     use_registry(["comfy"], Spec(disk_gb=COMFY_DISK_GB, models=models))
     set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
     _make_models_present(monkeypatch, {"present-model"})
     calls: list[str] = []
     fake_pull(monkeypatch, calls)
@@ -597,6 +606,7 @@ def test_plan_text_row_prints_no_models_when_all_are_present(
     models = (("present-model", GB // 2),)
     use_registry(["comfy"], Spec(disk_gb=COMFY_DISK_GB, models=models))
     set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
     _make_models_present(monkeypatch, {"present-model"})
     _code, _envelope, entries = plan_of(capsys, "pull", IMAGE, "--plan")
     assert entries[0]["model_download_bytes"] == 0
@@ -621,6 +631,7 @@ def test_confirmation_required_details_carry_the_two_sizes(
     root = use_registry(["a", "b"], Spec(disk_gb=COMFY_DISK_GB))
     write_package(root, "b", Spec(disk_gb=COMFY_DISK_GB, models=(("b-model", GB),)))
     set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
     _make_models_present(monkeypatch, set())
     code = main(["pull", IMAGE, "--json"])
     envelope = json.loads(capsys.readouterr().out)
