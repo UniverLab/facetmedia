@@ -45,13 +45,18 @@ Verbs that lock accept `--no-wait` (fail at once with `lock_busy`, exit 6)
 and `--wait-timeout SECONDS` (default 3600); while waiting, facet prints
 one line to stderr naming the holder — except `pull` and `update`, which
 keep that line for their run log and print it with `-v`/`--verbose`.
-`run` and `check` follow the package manifest's
-`requirements.exclusive` (the default): exclusive when set,
-shared otherwise, so several light runs overlap. A `run` never waits for
-another run's heavy work unless both are exclusive: light runs and every
-`--dry-run` start while an exclusive run is in progress. `remove` and
-`clean` wait while any run is using the environment instead. The asset
-form of `check` always waits with the defaults.
+Two locks share the work: `state/lock` guards environments and
+`state/run.lock` serializes exclusive runs. Every `facet run` holds
+`state/lock` (shared, or exclusive with `--ephemeral`), so `update`,
+`pull`, `remove` and `clean` wait while any run is using an environment.
+Only a non-dry `facet run` of a package with `requirements.exclusive`
+(the default) also takes `state/run.lock` exclusively, so light runs
+and every `--dry-run` start while an exclusive run is in progress;
+`--no-wait` and `--wait-timeout` bound the wait across both locks, and
+the waiting message and `lock_busy` error still name the holder.
+`facet check` still holds `state/lock` per the package manifest
+(exclusive when `requirements.exclusive` is set, shared otherwise) and
+always waits with the defaults.
 
 ## Help
 
@@ -857,7 +862,11 @@ that does not count toward the exit code. The text output prints one
 
 With `--json`, `facet doctor` exits nonzero if and only if its envelope reports
 `ok:false`; an unhealthy envelope keeps `data` (with `data.healthy:false`)
-and carries no `error`. Lock: shared.
+and carries no `error`. The `lock` check inspects both `state/lock` and
+`state/run.lock`: a held lock passes and names its live holder (falling
+back to `state/run.lock.json` when an exclusive run holds `state/lock`
+shared), while a free lock with a leftover or stale `state/lock.json` or
+`state/run.lock.json` fails with `remove <path>` as its fix. Lock: shared.
 
 ## `facet check`
 
@@ -1066,8 +1075,12 @@ fails verification the envelope is `ok:false` with both that `data` and an
 `error` of code `verification_failed` (`details.assets` lists the failed
 asset paths, `hint` is `facet check <first failed asset>`), and the exit
 code is 3; `facet example --run` inherits the same envelope. Lock:
-an exclusive run serializes against other exclusive runs; a `--dry-run`
-never waits for one.
+every run holds `state/lock` (shared, or exclusive with `--ephemeral`,
+whose cleanup on failure waits on `state/lock` and warns instead of
+failing if it stays busy) so `update`, `pull`, `remove` and `clean`
+wait while it runs; a non-dry run of an `exclusive` package also
+takes `state/run.lock` exclusively to serialize against other exclusive
+runs, while light runs and every `--dry-run` start without waiting.
 
 Exit codes: `0` every asset passed; `3` an asset was made but failed its
 check; `2` bad arguments, an invalid piece, an unknown capability, a runner

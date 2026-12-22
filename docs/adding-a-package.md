@@ -168,9 +168,10 @@ host_hint = ""        # how a person installs them
 ```
 
 facet never installs host libraries; `host_hint` is what the readiness
-check prints, and `exclusive = false` is what lets several light runs
-overlap. `vram_gb` above 0 needs `gpu = true`; `doctor`, `pull` and `run`
-refuse a machine whose GPU reports less VRAM than the package needs.
+check prints, and `exclusive = false` is what lets a run start without
+waiting for an exclusive run and overlap with other light runs. `vram_gb`
+above 0 needs `gpu = true`; `doctor`, `pull` and `run` refuse a machine
+whose GPU reports less VRAM than the package needs.
 
 ### Tier groups
 

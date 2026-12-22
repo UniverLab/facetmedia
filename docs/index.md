@@ -113,12 +113,13 @@ FACET_HOME=/data/facet`. The directory is created on first use:
 ```
 
 Environments are persistent and safe to keep: two locks share the work.
-`state/lock` guards environments — every run holds it, so `update`,
-`pull`, `remove` and `clean` wait while a run is using one. `state/run.lock`
-serializes heavy runs: only a run under an exclusive manifest takes it
-exclusively, so light runs and `--dry-run` previews start without waiting
-while one runs. A crashed job leaves no stuck lock; the kernel
-holds it. `facet remove` and `facet clean` are how disk comes back when you
+`state/lock` guards environments — every run holds it (shared, or
+exclusive for `--ephemeral`), so `update`, `pull`, `remove` and `clean`
+wait while a run is using one. `state/run.lock` serializes heavy runs:
+only a non-dry run under an exclusive manifest takes it exclusively, so
+light runs and `--dry-run` previews start without waiting while one
+runs. A crashed job leaves no stuck lock; the kernel holds both.
+`facet remove` and `facet clean` are how disk comes back when you
 want it back, with one exception: a package's own data under
 `data/<package>/` — the state a package keeps between runs — survives both,
 and deleting that directory by hand is the only way to discard it. Every
