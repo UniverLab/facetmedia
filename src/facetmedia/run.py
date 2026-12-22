@@ -40,6 +40,9 @@ from facetmedia import (
     secrets,
     theme,
 )
+from facetmedia.check_errors import failed_ref as _failed_ref
+from facetmedia.check_errors import failure_reason as _failure_reason
+from facetmedia.check_errors import verification_error
 from facetmedia.contract import FacetError
 from facetmedia.home import Home, log_file
 from facetmedia.lock import hold, hold_run
@@ -189,48 +192,6 @@ def _receipt_name(capability: Capability, piece_path: Path | None) -> str:
     if not capability.outward:
         return ""
     return post.receipt_name(piece_path, capability.id)
-
-
-def verification_error(data: Mapping[str, object]) -> FacetError | None:
-    """The error a run's data implies when an asset failed verification.
-
-    The caller keeps the data and reports this error, so the envelope and the
-    exit code agree. A record stores the bare file name relative to the run's
-    ``out_dir``; it is joined back so ``facet check`` resolves it.
-    """
-    assets = data.get("assets")
-    entries = (
-        [entry for entry in assets if isinstance(entry, dict)] if isinstance(assets, list) else []
-    )
-    failed: list[str] = []
-    for entry in entries:
-        ref = _failed_ref(entry, data)
-        if ref is not None:
-            failed.append(ref)
-    if not failed:
-        return None
-    return FacetError(
-        "verification_failed",
-        f"{len(failed)} of {len(entries)} assets failed verification: {', '.join(failed)}",
-        hint=f"facet check {failed[0]}",
-        details={"assets": failed},
-    )
-
-
-def _failed_ref(entry: Mapping[str, object], data: Mapping[str, object]) -> str | None:
-    """The failed asset's path, as ``facet check`` resolves it, or ``None``."""
-    verification = entry.get("verification")
-    if not isinstance(verification, Mapping) or verification.get("status") != "failed":
-        return None
-    path = entry.get("path")
-    if not isinstance(path, str):
-        return None
-    if Path(path).is_absolute():
-        return path
-    out_dir = data.get("out_dir")
-    if isinstance(out_dir, str) and out_dir:
-        return str(Path(out_dir) / path)
-    return path
 
 
 def _ephemeral(args: argparse.Namespace, package: Package, home: Home) -> bool:
@@ -874,12 +835,17 @@ def _attempt(job: RunJob, temp_dir: Path) -> tuple[list[dict[str, object]], bool
         if warnings:
             details["warnings"] = _merged_warnings(warnings, details.get("warnings"))
         raise FacetError(exc.code, exc.message, exc.hint, details) from exc
-    failed = any(
-        isinstance(entry["verification"], Mapping)
-        and entry["verification"].get("status") == "failed"
+    out_data: dict[str, object] = {"out_dir": str(job.out_dir)}
+    failed_entries = [
+        entry
         for entry in records
-    )
-    return records, failed, warnings
+        if isinstance(entry["verification"], Mapping)
+        and entry["verification"].get("status") == "failed"
+    ]
+    for entry in failed_entries:
+        ref = _failed_ref(entry, out_data) or entry.get("path")
+        logger.warning("verification failed: %s (%s)", ref, _failure_reason(entry))
+    return records, bool(failed_entries), warnings
 
 
 def _parse_run(outcome: Outcome, inv: Invocation) -> tuple[dict[str, str], list[RunAsset]]:

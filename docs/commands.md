@@ -1072,9 +1072,13 @@ With `--json` on success, `data` carries `capability`, `out_dir`,
 `pulled`, `downloaded_bytes` and one full record per asset. Failed assets
 and their records are kept so an agent can inspect them. When an asset
 fails verification the envelope is `ok:false` with both that `data` and an
-`error` of code `verification_failed` (`details.assets` lists the failed
-asset paths, `hint` is `facet check <first failed asset>`), and the exit
-code is 3; `facet example --run` inherits the same envelope. Lock:
+`error` of code `verification_failed` (`message` lists each failed asset
+with its recorded `<metric> <measured> (threshold <T>)` reason and states
+`Delivered to <out_dir>.`, `details.assets` lists the failed asset paths,
+`hint` is `facet check <first failed asset>`), the run log records one
+warning line per failed asset with the same reason, text output appends the
+reason to the failed asset's line before `out <dir>`, and the exit code is
+3; `facet example --run` inherits the same envelope. Lock:
 every run holds `state/lock` (shared, or exclusive with `--ephemeral`,
 whose cleanup on failure waits on `state/lock` and warns instead of
 failing if it stays busy) so `update`, `pull`, `remove` and `clean`

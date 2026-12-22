@@ -17,6 +17,7 @@ from facetmedia import (
     auth,
     auth_wizard,
     check,
+    check_errors,
     config,
     contract,
     doctor,
@@ -409,7 +410,13 @@ def _announce_run(data: dict[str, object]) -> None:
         status = (
             verification.get("status", "unknown") if isinstance(verification, dict) else "unknown"
         )
-        _result_line(f"{entry.get('path')} {entry.get('name')}", status)
+        what = f"{entry.get('path')} {entry.get('name')}"
+        label = status
+        if status == "failed":
+            reason = check_errors.failure_reason(entry)
+            if reason != "verification failed":
+                label = f"failed ({reason})"
+        _result_line(what, label)
         props = entry.get("properties")
         if isinstance(props, dict) and props.get("state") == "processing":
             processing = True

@@ -592,7 +592,10 @@ def test_run_verify_failure_exits_3_and_keeps_asset_and_record(
     assert envelope["ok"] is False
     error = envelope["error"]
     assert error["code"] == "verification_failed"
-    assert error["message"] == f"1 of 1 assets failed verification: {out}/echo.txt"
+    assert error["message"] == (
+        f"1 of 1 assets failed verification: {out}/echo.txt (echo-contrary: match=0). "
+        f"Delivered to {out}."
+    )
     assert error["details"] == {"assets": [str(out / "echo.txt")]}
     assert error["hint"] == f"facet check {out}/echo.txt"
     stored = json.loads((out / "echo.txt.facet.json").read_text(encoding="utf-8"))
