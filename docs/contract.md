@@ -203,6 +203,7 @@ real run and absent for a dry run:
   "account": "lab.test",              // the account that sent it
   "state": "published",               // published | draft | private | scheduled | processing | unknown
   "posts": [{"id": "at://…", "url": "https://…"}],
+  "target": "at://…",                  // optional: the post this post points at (a repost, quote, or reshare); omitted when the post points at nothing. posts[0].id stays the id of the sent post itself, never the target
   "sources": [                        // the assets the post carried
     {"path": "card.png", "id": "sha256:…", "generated": false}
   ],
@@ -218,8 +219,8 @@ read from stdin uses the capability's short name). `sources[].generated` is
 derived from the source's own record: a non-empty `provenance.models` list
 means a model generated it, and a source without a record is not generated.
 `cost` is passed through without interpretation. The receipt is recorded like
-any asset, with `verification.metrics` carrying the read-back's `state` and
-`media` count.
+any asset, with `verification.metrics` carrying the read-back's `state`,
+`media` count, and `target` when the receipt carries one.
 
 A real outward run is never retried by facet. Once the runner reports that a
 request left, facet keeps the receipt even if a later step fails: the receipt
@@ -233,10 +234,14 @@ dry run named, because the runner said nothing facet could read.
 Verification of a `post` asset reads the post back from the network. It
 passes only when the state read back equals the receipt's state and the media
 count matches, so facet never reports `published` for a post the network
-holds as a draft or private. `unknown` is also a valid read-back state when
-the network forbids read-back: it passes when the receipt's `run` state was
-`unknown` too, and fails verification otherwise. `--no-verify` is refused
-for an outward capability with `invalid_input` (exit 2).
+holds as a draft or private. When the receipt carries a `target`, the
+read-back must point at the same target, so a later `facet check` fails a
+repost, quote, or reshare that no longer points where it was sent. A receipt
+without a `target` reads back exactly as before. `unknown` is also a valid
+read-back state when the network forbids read-back: it passes when the
+receipt's `run` state was `unknown` too, and fails verification otherwise.
+`--no-verify` is refused for an outward capability with `invalid_input`
+(exit 2).
 
 When either `run` or the read-back right after a send answers `processing`,
 the upload was accepted and the network is still handling it: facet writes
@@ -248,9 +253,9 @@ the receipt with `state: "processing"`, `posts` and `sources` kept, and
 this order:
 
 1. Read-back is `published`, `draft`, `private` or `scheduled` with matching
-   media count: passes (`0`, `settled: true`) at any age, rewrites the
-   receipt with that state and `verified_at` in ISO 8601 UTC (updating its
-   record).
+   media count (and matching `target` when the receipt carries one): passes
+   (`0`, `settled: true`) at any age, rewrites the receipt with that state and
+   `verified_at` in ISO 8601 UTC (updating its record).
 2. Read-back is `processing` within 24 hours of `sent_at` (UTC): passes (`0`,
    `settled: false`), leaves the receipt in `processing`, adds `"still
    processing"` to `data.warnings` and prints `warning: still processing`.

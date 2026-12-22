@@ -638,12 +638,13 @@ and the package only speaks to its network. It declares three verbs:
   ```python
   @runner.verb("verify")
   def verify(req: Request) -> dict:
-      # req.post names the receipt's network, account, state and posts.
+      # req.post names the receipt's network, account, state, posts, and optional target.
       return {"state": read_state(), "media": read_media()}
   ```
 
 The **receipt** facet writes is `<piece>.post.json`: `network`, `account`,
-`state`, `posts`, `sources`, `cost`, `sent_at` and `verified_at`. `sources`
+`state`, `posts`, optional `target` (for a repost, quote, or reshare — never
+replacing `posts[0].id`), `sources`, `cost`, `sent_at` and `verified_at`. `sources`
 carries each asset the post carried with its record `id` and `generated`,
 which facet derives from the source's own record — a non-empty
 `provenance.models` list means a model made it, and a source with no record

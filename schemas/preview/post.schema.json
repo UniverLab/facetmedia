@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "post receipt",
+  "description": "The receipt of a real outward run (<piece>.post.json): what left, where, its state, its target when the post points at another post, and its sources.",
+  "type": "object",
+  "properties": {
+    "receipt": {
+      "description": "Receipt format version.",
+      "type": "integer"
+    },
+    "network": {
+      "description": "The network, as the runner named it.",
+      "type": "string"
+    },
+    "account": {
+      "description": "The account that sent it.",
+      "type": "string"
+    },
+    "state": {
+      "description": "What the network holds: published, draft, private, scheduled, processing, or unknown.",
+      "type": "string",
+      "enum": ["published", "draft", "private", "scheduled", "processing", "unknown"]
+    },
+    "posts": {
+      "description": "One entry per sent post; posts[0].id is the id of the sent post itself, never the target.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "url": { "type": "string" }
+        },
+        "required": ["id", "url"],
+        "additionalProperties": false
+      }
+    },
+    "target": {
+      "description": "The post this post points at (a repost, quote, or reshare); omitted when the post points at nothing.",
+      "type": "string",
+      "minLength": 1
+    },
+    "sources": {
+      "description": "The assets the post carried, each with its record hash.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": { "type": "string" },
+          "id": { "type": ["string", "null"] },
+          "generated": { "type": "boolean" }
+        },
+        "required": ["path", "id", "generated"],
+        "additionalProperties": false
+      }
+    },
+    "cost": {
+      "description": "As the runner reported it; null when free.",
+      "type": ["object", "null"]
+    },
+    "sent_at": {
+      "description": "ISO 8601, UTC, when the post left.",
+      "type": "string"
+    },
+    "verified_at": {
+      "description": "ISO 8601, UTC, when the read-back verified it; null when unverified or still processing.",
+      "type": ["string", "null"]
+    }
+  },
+  "required": [
+    "receipt",
+    "network",
+    "account",
+    "state",
+    "posts",
+    "sources",
+    "cost",
+    "sent_at",
+    "verified_at"
+  ],
+  "additionalProperties": false
+}

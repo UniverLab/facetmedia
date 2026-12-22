@@ -21,7 +21,18 @@ from facetmedia import record
 from facetmedia import run as run_module
 from facetmedia.cli import main
 from facetmedia.contract import FacetError
-from facetmedia.post import parse_dry_run, parse_post, parse_read_back, sources
+from facetmedia.post import (
+    STATES,
+    build_receipt,
+    judge,
+    parse_dry_run,
+    parse_post,
+    parse_read_back,
+    post_section,
+    salvage,
+    sources,
+    verdict,
+)
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "outward-registry"
 EXIT_OK = 0
@@ -61,6 +72,8 @@ def facet_home(seed_home: Path, monkeypatch: pytest.MonkeyPatch, _facet_home_tmp
     store.write_text(json.dumps({"app-password": SECRET}), encoding="utf-8")
     monkeypatch.delenv("FIXTURE_POST_STATE", raising=False)
     monkeypatch.delenv("FIXTURE_READ_BACK", raising=False)
+    monkeypatch.delenv("FIXTURE_READ_BACK_TARGET", raising=False)
+    monkeypatch.delenv("FIXTURE_POST_TARGET", raising=False)
     monkeypatch.delenv("FIXTURE_DROP_MEDIA", raising=False)
     monkeypatch.delenv("FIXTURE_CALL_LOG", raising=False)
     monkeypatch.delenv("FIXTURE_BAD_RUN", raising=False)
@@ -527,8 +540,8 @@ def test_a_read_back_that_cannot_happen_says_the_post_may_exist(
     target = facet_home / "envs" / "bluesky" / "0.1.0" / "package" / "runner.py"
     original = target.read_text(encoding="utf-8")
     broken = original.replace(
-        'return {"state": state, "media": media}',
-        'raise RuntimeError("the network is unreachable")',
+        "    return result",
+        '    raise RuntimeError("the network is unreachable")',
     )
     assert broken != original
     target.write_text(broken, encoding="utf-8")
@@ -910,3 +923,316 @@ def test_check_processing_receipt_after_24h_moves_to_unknown_and_is_recheckable(
     assert recheck_code == EXIT_OK
     assert recheck_data["passed"] is True
     assert recheck_data["settled"] is True
+
+
+# --- the optional repost target: recorded on the receipt, re-checked on check.
+
+TARGET = "at://did:plc:other/app.bsky.feed.post/abc123"
+OTHER_TARGET = "at://did:plc:other/app.bsky.feed.post/def456"
+
+
+def _run_post(target: object) -> dict[str, object]:
+    """A runner's run-result ``post`` object, with ``target`` only when given."""
+    post: dict[str, object] = {
+        "network": "bluesky",
+        "account": "lab.test",
+        "state": "published",
+        "posts": [{"id": "at://sent", "url": "https://bsky.app/profile/lab.test/post/sent"}],
+    }
+    if target is not None:
+        post["target"] = target
+    return {"post": post}
+
+
+def _facts(target: str | None = None) -> dict[str, object]:
+    facts: dict[str, object] = {
+        "network": "bluesky",
+        "account": "lab.test",
+        "state": "published",
+        "posts": [{"id": "at://sent", "url": "https://bsky.app/profile/lab.test/post/sent"}],
+        "cost": None,
+    }
+    if target is not None:
+        facts["target"] = target
+    return facts
+
+
+def _carried() -> list[dict[str, object]]:
+    return [{"path": "card.png", "id": DIGEST, "generated": False}]
+
+
+def test_parse_post_keeps_a_repost_target(tmp_path: Path) -> None:
+    assert parse_post(_run_post(TARGET), tmp_path)["target"] == TARGET
+
+
+def test_parse_post_omits_a_missing_target(tmp_path: Path) -> None:
+    assert "target" not in parse_post(_run_post(None), tmp_path)
+
+
+@pytest.mark.parametrize("bad", ["", 42, {"id": "x"}, ["x"]])
+def test_parse_post_rejects_a_junk_target(tmp_path: Path, bad: object) -> None:
+    with pytest.raises(FacetError, match="target"):
+        parse_post(_run_post(bad), tmp_path)
+
+
+def test_build_receipt_without_target_is_byte_identical_to_today(tmp_path: Path) -> None:
+    receipt = build_receipt(_facts(), _carried(), sent_at="2026-11-17T19:44:03Z")
+    assert receipt == {
+        "receipt": 1,
+        "network": "bluesky",
+        "account": "lab.test",
+        "state": "published",
+        "posts": [{"id": "at://sent", "url": "https://bsky.app/profile/lab.test/post/sent"}],
+        "sources": [{"path": "card.png", "id": DIGEST, "generated": False}],
+        "cost": None,
+        "sent_at": "2026-11-17T19:44:03Z",
+        "verified_at": None,
+    }
+    assert "target" not in receipt
+
+
+def test_build_receipt_with_target_round_trips_through_post_section() -> None:
+    receipt = build_receipt(
+        _facts(TARGET),
+        _carried(),
+        sent_at="2026-11-17T19:44:03Z",
+        verified_at="2026-11-17T19:44:03Z",
+    )
+    assert receipt["target"] == TARGET
+    section = post_section(receipt)
+    assert section["target"] == TARGET
+    assert section["posts"][0]["id"] == "at://sent"
+
+
+def test_post_section_omits_a_missing_target() -> None:
+    assert "target" not in post_section(_facts())
+
+
+def test_parse_read_back_keeps_a_target(tmp_path: Path) -> None:
+    measured = parse_read_back(
+        {"state": "published", "media": ["card.png"], "target": TARGET}, tmp_path
+    )
+    assert measured["target"] == TARGET
+
+
+def test_parse_read_back_omits_a_missing_target(tmp_path: Path) -> None:
+    assert "target" not in parse_read_back({"state": "published", "media": []}, tmp_path)
+
+
+@pytest.mark.parametrize("bad", ["", 42, {"id": "x"}])
+def test_parse_read_back_rejects_a_junk_target(tmp_path: Path, bad: object) -> None:
+    with pytest.raises(FacetError, match="target"):
+        parse_read_back({"state": "published", "media": [], "target": bad}, tmp_path)
+
+
+def test_judge_compares_the_target_only_when_the_receipt_has_one() -> None:
+    matching = {"state": "published", "media": ["card.png"], "target": TARGET}
+    assert judge({"state": "published", "sources": [{}], "target": TARGET}, matching) is True
+    assert (
+        judge(
+            {"state": "published", "sources": [{}], "target": TARGET},
+            {**matching, "target": OTHER_TARGET},
+        )
+        is False
+    )
+    assert (
+        judge(
+            {"state": "published", "sources": [{}], "target": TARGET},
+            {"state": "published", "media": []},
+        )
+        is False
+    )
+    assert judge({"state": "published", "sources": [{}]}, matching) is True
+
+
+def test_verdict_metrics_carry_the_target_only_with_a_receipt_target() -> None:
+    passed = verdict(
+        {"state": "published", "sources": [{}], "target": TARGET},
+        {"state": "published", "media": ["card.png"], "target": TARGET},
+        {},
+    )
+    assert passed.passed is True
+    assert passed.metrics["target"] == TARGET
+    plain = verdict(
+        {"state": "published", "sources": [{}]}, {"state": "published", "media": []}, {}
+    )
+    assert plain.metrics == {"state": "published", "media": 0}
+
+
+def test_receipt_schema_is_closed_with_an_optional_target() -> None:
+    schema_path = (
+        Path(__file__).resolve().parent.parent / "schemas" / "preview" / "post.schema.json"
+    )
+    schema: dict[str, object] = json.loads(schema_path.read_text(encoding="utf-8"))
+    assert schema["additionalProperties"] is False
+    properties = schema["properties"]
+    assert isinstance(properties, dict)
+    assert properties["target"]["type"] == "string"
+    assert properties["target"]["minLength"] == 1
+    assert set(properties["state"]["enum"]) == set(STATES)
+    assert properties["posts"]["items"]["additionalProperties"] is False
+    assert properties["sources"]["items"]["additionalProperties"] is False
+    required = schema["required"]
+    assert isinstance(required, list)
+    assert "target" not in required
+    allowed = set(properties)
+    without_target = build_receipt(_facts(), _carried(), sent_at="s")
+    with_target = build_receipt(_facts(TARGET), _carried(), sent_at="s")
+    assert set(required) == set(without_target.keys())
+    assert set(without_target.keys()) <= allowed
+    assert set(with_target.keys()) == allowed
+    assert "repost_of" not in allowed
+
+
+def test_salvage_preserves_valid_target_and_omits_missing_or_junk() -> None:
+    base = {
+        "network": "bluesky",
+        "account": "lab.test",
+        "state": "bogus",
+        "posts": [{"id": "at://sent", "url": "https://bsky.app/profile/lab.test/post/sent"}],
+    }
+    kept = salvage(
+        {"post": {**base, "target": TARGET}},
+        _carried(),
+        network="fallback",
+        account="fallback",
+        sent_at="2026-11-17T19:44:03Z",
+    )
+    assert kept["target"] == TARGET
+    for bad in (None, "", 42):
+        post_data = dict(base) if bad is None else {**base, "target": bad}
+        dropped = salvage(
+            {"post": post_data},
+            _carried(),
+            network="fallback",
+            account="fallback",
+            sent_at="2026-11-17T19:44:03Z",
+        )
+        assert "target" not in dropped
+
+
+def test_a_send_with_target_and_mismatched_read_back_reports_target_and_seals(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_TARGET", TARGET)
+    monkeypatch.setenv("FIXTURE_READ_BACK_TARGET", OTHER_TARGET)
+    out = tmp_path / "out"
+    code = _send(piece, out, "--yes", "--json")
+    error = _envelope(capsys)["error"]
+    assert code == EXIT_VERIFICATION_FAILED
+    assert OTHER_TARGET in error["message"]
+    assert error["details"]["target"] == OTHER_TARGET
+    receipt = _receipt(out / "talk.post.json")
+    assert receipt["state"] == "unknown"
+    assert receipt["verified_at"] is None
+    assert receipt["target"] == TARGET
+
+
+def test_check_processing_receipt_with_target_requires_matching_target(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_STATE", "processing")
+    monkeypatch.setenv("FIXTURE_READ_BACK", "processing")
+    monkeypatch.setenv("FIXTURE_POST_TARGET", TARGET)
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+
+    receipt_path = out / "talk.post.json"
+    monkeypatch.setenv("FIXTURE_READ_BACK", "published")
+    monkeypatch.setenv("FIXTURE_READ_BACK_TARGET", OTHER_TARGET)
+    mismatch_code = main(["check", str(receipt_path), "--json"])
+    mismatch_data = _envelope(capsys)["data"]
+    assert mismatch_code == EXIT_VERIFICATION_FAILED
+    assert mismatch_data["passed"] is False
+    assert mismatch_data["settled"] is False
+    assert mismatch_data["fresh"]["metrics"]["target"] == OTHER_TARGET
+    assert _receipt(receipt_path)["state"] == "processing"
+
+    monkeypatch.delenv("FIXTURE_READ_BACK_TARGET", raising=False)
+    settled_code = main(["check", str(receipt_path), "--json"])
+    settled_data = _envelope(capsys)["data"]
+    assert settled_code == EXIT_OK
+    assert settled_data["passed"] is True
+    assert settled_data["settled"] is True
+    assert settled_data["fresh"]["metrics"]["target"] == TARGET
+    after = _receipt(receipt_path)
+    assert after["state"] == "published"
+    assert after["target"] == TARGET
+
+
+def test_a_send_with_target_writes_it_to_the_receipt(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_TARGET", TARGET)
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+    receipt = _receipt(out / "talk.post.json")
+    assert receipt["target"] == TARGET
+    assert receipt["posts"][0]["id"] != TARGET
+
+
+def test_check_passes_when_the_read_back_points_at_the_same_target(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_TARGET", TARGET)
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+    assert main(["check", str(out / "talk.post.json"), "--json"]) == EXIT_OK
+    data = _envelope(capsys)["data"]
+    assert data["passed"] is True
+    assert data["fresh"]["metrics"]["target"] == TARGET
+
+
+def test_check_fails_when_the_read_back_points_elsewhere(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_TARGET", TARGET)
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+    monkeypatch.setenv("FIXTURE_READ_BACK_TARGET", OTHER_TARGET)
+    assert main(["check", str(out / "talk.post.json"), "--json"]) == EXIT_VERIFICATION_FAILED
+    data = _envelope(capsys)["data"]
+    assert data["passed"] is False
+    assert data["fresh"]["metrics"]["target"] == OTHER_TARGET
+    assert _receipt(out / "talk.post.json")["target"] == TARGET
+
+
+def test_check_ignores_a_read_back_target_when_the_receipt_has_none(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+    monkeypatch.setenv("FIXTURE_READ_BACK_TARGET", TARGET)
+    assert main(["check", str(out / "talk.post.json"), "--json"]) == EXIT_OK
+    data = _envelope(capsys)["data"]
+    assert data["passed"] is True
+    assert data["fresh"]["metrics"] == {"state": "published", "media": 1}

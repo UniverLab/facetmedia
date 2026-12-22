@@ -7,11 +7,15 @@ Every verb keeps facet's outward contract without touching a real account:
 - ``run`` sends nothing either, but reports it as sent: the network, the
   account, the state the network answered and one id and URL per post.
   ``FIXTURE_BAD_RUN`` answers without the ``post`` object, so a test can show
-  a send whose result facet cannot read;
+  a send whose result facet cannot read; ``FIXTURE_POST_TARGET`` makes
+  ``run`` answer with that repost target, so a test can show a receipt that
+  points at another post;
 - ``verify`` re-reads the post back.  ``FIXTURE_READ_BACK`` changes the state
   the read-back answers, so a test can show a post facet sent but the network
   holds as a draft; ``FIXTURE_DROP_MEDIA`` reports no media, to show the count
-  must match;
+  must match; ``FIXTURE_READ_BACK_TARGET`` changes the target the read-back
+  answers (empty means none), so a test can show a post that no longer points
+  at its receipt's target — unset, the read-back echoes the request's target;
 - ``preview`` writes the kind's small preview file;
 - ``doctor`` answers at both depths.
 
@@ -88,15 +92,19 @@ def run(req: Request) -> dict[str, Any]:
     post_id = f"at://{hash(text) & 0xFFFF:04x}"
     if os.environ.get("FIXTURE_BAD_RUN"):
         return {"tool": {"name": "bluesky", "version": "0.1.0"}, "assets": []}
+    post: dict[str, Any] = {
+        "network": NETWORK,
+        "account": ACCOUNT,
+        "state": state,
+        "posts": [{"id": post_id, "url": f"https://bsky.app/profile/{ACCOUNT}/post/{post_id}"}],
+        "cost": COST,
+    }
+    target = os.environ.get("FIXTURE_POST_TARGET")
+    if target:
+        post["target"] = target
     return {
         "tool": {"name": "bluesky", "version": "0.1.0"},
-        "post": {
-            "network": NETWORK,
-            "account": ACCOUNT,
-            "state": state,
-            "posts": [{"id": post_id, "url": f"https://bsky.app/profile/{ACCOUNT}/post/{post_id}"}],
-            "cost": COST,
-        },
+        "post": post,
         "assets": [],
     }
 
@@ -114,7 +122,16 @@ def verify(req: Request) -> dict[str, Any]:
     media = [str(item.get("path")) for item in req.sources]
     if os.environ.get("FIXTURE_DROP_MEDIA"):
         media = []
-    return {"state": state, "media": media}
+    result: dict[str, Any] = {"state": state, "media": media}
+    override = os.environ.get("FIXTURE_READ_BACK_TARGET")
+    if override is not None:
+        if override:
+            result["target"] = override
+    else:
+        echoed = req.post.get("target")
+        if isinstance(echoed, str) and echoed:
+            result["target"] = echoed
+    return result
 
 
 @runner.verb("preview")

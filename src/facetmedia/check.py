@@ -166,9 +166,18 @@ def _judge_processing(
     media_count = len(media) if isinstance(media, list) else 0
     sources = receipt.get("sources")
     source_count = len(sources) if isinstance(sources, list) else 0
+    target = post.receipt_target(receipt)
     metrics: dict[str, object] = {"state": state, "media": media_count}
+    if target is not None:
+        metrics["target"] = measured.get("target")
+    target_ok = target is None or measured.get("target") == target
 
-    if isinstance(state, str) and state in post.SETTLED_STATES and media_count == source_count:
+    if (
+        isinstance(state, str)
+        and state in post.SETTLED_STATES
+        and media_count == source_count
+        and target_ok
+    ):
         verdict = runner.VerifyResult(
             file=asset_path.name,
             passed=True,

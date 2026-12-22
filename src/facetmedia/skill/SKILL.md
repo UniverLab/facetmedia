@@ -105,6 +105,8 @@ and the network may keep it as a draft or private. Follow these rules:
   receipt already exists with `invalid_input` (exit 2): tell the person both
   ways to send it again on purpose — remove the receipt, or use `--out` for
   another output folder.
+- **A repost names its target.** A repost, quote, or reshare carries `target`
+  (the post it points at) from the run result onto the receipt and into `verify`.
 - **Report the state as it is.** The receipt's `state` is what the network
   really holds. Read it (`published`, `draft`, `private`, `scheduled`,
   `processing`, `unknown`) and report exactly that; never call a draft,
