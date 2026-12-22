@@ -77,11 +77,15 @@ label = "Texto"
 
 [[packages]]
 name = "textured"
+experimental = true   # optional, default false
 ```
 
 `version` is `1`. Each entry names one directory under `packages/`; names
 are unique and match `[a-z][a-z0-9-]*`, and the directory's `package.toml`
-`name` must equal it.
+`name` must equal it. An entry may mark its package `experimental`; the flag
+defaults to `false` and must agree with the manifest's own `experimental`
+key — `facet registry validate` rejects a disagreement, naming the
+manifest's `experimental` key.
 
 Each facet in facet's own list (`voice`, `audio`, `image`, `video`, `cad`,
 `text`, `presentation`, `publish`) may carry a `[facets.<facet>]` table with the
@@ -182,6 +186,24 @@ Both keys are given together or neither is, and `facet registry validate`
 rejects a duplicate `tier` in one group. `facet pull` includes exactly one
 member of each group: the one with the highest declared `vram_gb` that
 fits, and `--tier NAME` prefers that tier even when it does not fit.
+
+### `experimental`
+
+One optional top-level key marks a package experimental:
+
+```toml
+experimental = true   # optional boolean, default false
+```
+
+Any other type is a manifest error naming `experimental`, like other
+malformed fields. The flag is metadata only: it never changes whether a
+verb runs, and pulling or running an experimental package needs no extra
+confirmation. What it promises is the opposite of stability: no stability
+guarantee — the verbs and their output may change between versions. `facet
+pull` labels the package in its plan and summary, `facet list`, `facet
+describe` and `facet doctor` mark it, and the package skill says it is
+experimental, all taken from this flag so the surfaces cannot drift from
+it.
 
 ### `[[licenses]]`
 

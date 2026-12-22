@@ -69,7 +69,7 @@ def list_data(
     home = Home.peek_env()
     recorded = installed.entries(home)
     rows = [
-        _package_row(package, home, recorded)
+        _package_row(package, home, recorded, experimental=active.is_experimental(package.name))
         for package in sorted(active.packages.values(), key=lambda item: item.name)
     ]
     if not available:
@@ -134,6 +134,8 @@ def _list_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
 def _list_line(package: dict[str, Any]) -> str:
     """One package's line: name, weight, snapshot version, install and update."""
     line = f"  {package.get('name')}  {package.get('weight')}  {package.get('version')}"
+    if package.get("experimental") is True:
+        line += "  experimental"
     installed_version = package.get("installed_version")
     if isinstance(installed_version, str):
         line += f"  installed {installed_version}"
@@ -161,12 +163,16 @@ def _available_summary(active: Registry) -> dict[str, int]:
 
 
 def _package_row(
-    package: Package, home: Home, recorded: dict[str, dict[str, object]]
+    package: Package,
+    home: Home,
+    recorded: dict[str, dict[str, object]],
+    *,
+    experimental: bool | None = None,
 ) -> dict[str, Any]:
     is_installed = env.is_installed(package, home)
     env_dir = home.env_dir(package.name, package.version)
     installed_version = _installed_version(package, is_installed, recorded)
-    return {
+    row: dict[str, Any] = {
         "name": package.name,
         "version": package.version,
         "tool_name": package.tool_name,
@@ -187,6 +193,9 @@ def _package_row(
             for cap in sorted(package.capabilities, key=lambda item: item.id)
         ],
     }
+    if experimental:
+        row["experimental"] = True
+    return row
 
 
 def _installed_version(
@@ -220,7 +229,7 @@ def describe_data(capability_id: str) -> dict[str, Any]:
     installed = env.is_installed(package, home)
     accepted = licenses.accepted_models(package.models)
     piece, example_path = _describe_piece(capability, package)
-    return {
+    data: dict[str, Any] = {
         "contract": CONTRACT_VERSION,
         "capability": capability.id,
         "summary": capability.summary,
@@ -264,6 +273,9 @@ def describe_data(capability_id: str) -> dict[str, Any]:
         "download_bytes": _download_bytes(package, home, installed),
         "installed": installed,
     }
+    if package.experimental:
+        data["experimental"] = True
+    return data
 
 
 def _preview_tool(capability: Capability) -> dict[str, Any] | None:
@@ -564,18 +576,20 @@ def _core_skill_data(reference: str | None) -> dict[str, Any]:
         for package in rows:
             description = _skill_description_of(package)
             capabilities = sorted(cap.id for cap in package.capabilities)
-            line = f"- {package.name} ({weight(package)}): {', '.join(capabilities)}"
+            marker = " (experimental)" if package.experimental else ""
+            line = f"- {package.name} ({weight(package)}){marker}: {', '.join(capabilities)}"
             if description:
                 line += f" — {description}"
             parts.append(line)
-            facets[facet].append(
-                {
-                    "name": package.name,
-                    "weight": weight(package),
-                    "capabilities": capabilities,
-                    "description": description,
-                }
-            )
+            entry: dict[str, Any] = {
+                "name": package.name,
+                "weight": weight(package),
+                "capabilities": capabilities,
+                "description": description,
+            }
+            if package.experimental:
+                entry["experimental"] = True
+            facets[facet].append(entry)
         parts.append("")
     return {
         "scope": "core",
@@ -721,6 +735,11 @@ def _machine_section(
         lines.append("- installed: yes.")
     else:
         lines.append(_not_installed_line(package, missing))
+    if package.experimental:
+        lines.append(
+            "- status: experimental — no stability guarantee; "
+            "verbs and output may change between versions."
+        )
     for row in models:
         lines.append(_model_line(row))
     doctor_checks: list[dict[str, Any]] | None = None
@@ -736,6 +755,8 @@ def _machine_section(
         "models": models,
         "doctor": doctor_checks,
     }
+    if package.experimental:
+        state["experimental"] = True
     return lines, state
 
 

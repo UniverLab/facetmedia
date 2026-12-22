@@ -27,6 +27,14 @@ or `null` when it declares none), and `facet list
 `index.toml` declares them. Both are additive, so no consumer written
 against this version needs to change.
 
+An experimental package carries `"experimental": true` on its row: the
+`facet pull` plan, installed and skipped entries (and single-package pull
+`data`), `facet list` rows, `facet describe`, the skill state (core facet
+rows and package state), and `facet doctor` package sections. The key is
+omitted when the package is not experimental, so existing consumers keep
+parsing. It promises no stability guarantee: the package's verbs and output
+may change between versions.
+
 ## Credentials
 
 Credentials live in one encrypted vault, `<home>/secrets/vault.enc`. The

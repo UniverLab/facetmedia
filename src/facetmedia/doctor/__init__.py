@@ -37,6 +37,7 @@ from facetmedia.doctor import host as doctor_host
 from facetmedia.doctor import node as doctor_node
 from facetmedia.doctor.draw import _draw_progress, _erase_progress
 from facetmedia.doctor.package import package_doctor
+from facetmedia.doctor.section import PackageSection
 from facetmedia.home import Home, require_linux
 from facetmedia.probes import (
     NO_HOST_LIBS_HINT,
@@ -148,29 +149,6 @@ class Check:
     fix: str = ""
     error: FacetError | None = None
     severity: str = "error"
-
-
-@dataclass(frozen=True)
-class PackageSection:
-    """One package's readiness, its doctor checks, and their gate failures."""
-
-    installed: bool
-    readiness: dict[str, dict[str, object]]
-    doctor: list[dict[str, object]]
-    failures: list[FacetError]
-    doctor_failure: FacetError | None
-    needs_pull: bool
-    warnings: list[str]
-
-    def as_data(self) -> dict[str, object]:
-        data: dict[str, object] = {
-            "installed": self.installed,
-            "readiness": self.readiness,
-            "doctor": self.doctor,
-        }
-        if self.warnings:
-            data["warnings"] = list(self.warnings)
-        return data
 
 
 # --- the readiness checks moved from check.py, each with its fix.
@@ -885,6 +863,7 @@ def _package_section(
         or readiness["node"]["ok"] is not True
         or readiness["shared_modules"]["ok"] is not True,
         warnings=list(warnings),
+        experimental=package.experimental,
     )
 
 

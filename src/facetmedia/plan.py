@@ -71,8 +71,12 @@ class PlanEntry:
     def disk_gb(self) -> float:
         return self.package.requirements.disk_gb
 
+    @property
+    def experimental(self) -> bool:
+        return self.package.experimental
+
     def as_dict(self) -> dict[str, object]:
-        return {
+        data: dict[str, object] = {
             "name": self.name,
             "version": self.version,
             "disk_gb": self.disk_gb,
@@ -81,6 +85,9 @@ class PlanEntry:
             "forced": self.forced,
             "reason": self.reason,
         }
+        if self.experimental:
+            data["experimental"] = True
+        return data
 
 
 def _skipped_error(registry: Registry, name: str) -> FacetError:
@@ -383,6 +390,8 @@ def _legacy_pull(
         announce_failure(getattr(args, "run_id", ""))
         raise
     elapsed = time.monotonic() - began
+    if package.experimental:
+        report["experimental"] = True
     emit(ok(report), args.json)
     if args.json:
         return 0
@@ -407,14 +416,15 @@ def _announce_pull(report: dict[str, object], has_models: bool) -> None:
     name = f"{report['package']} {report['version']}"
     if report["already_installed"] is True:
         print(f"{name} already installed at {report['env']}")
-        return
-    if not has_models:
+    elif not has_models:
         print(f"{name} installed at {report['env']} (no model downloads in {report['seconds']} s)")
-        return
-    print(
-        f"{name} installed at {report['env']} "
-        f"({report['downloaded_bytes']} bytes downloaded in {report['seconds']} s)"
-    )
+    else:
+        print(
+            f"{name} installed at {report['env']} "
+            f"({report['downloaded_bytes']} bytes downloaded in {report['seconds']} s)"
+        )
+    if report.get("experimental") is True:
+        print(f"{name} is experimental: no stability guarantee; verbs and output may change")
 
 
 def _planned_pull(
@@ -489,10 +499,11 @@ def _print_plan(entries: list[PlanEntry]) -> None:
         return
     for entry in entries:
         state = _state_text(entry)
+        experimental = "  experimental" if entry.experimental else ""
         print(
             f"{entry.name} {entry.version}  disk {entry.disk_gb:.1f} GB  "
             f"models {_models_text(entry.model_download_bytes)}  "
-            f"{state}: {entry.reason}"
+            f"{state}: {entry.reason}{experimental}"
         )
 
 
@@ -505,8 +516,11 @@ def _plan_table(entries: list[PlanEntry]) -> Table:
     table.add_column("models")
     table.add_column("decision")
     for entry in entries:
+        name = f"[accent]{escape(entry.name)}[/]"
+        if entry.experimental:
+            name += " [muted](experimental)[/]"
         table.add_row(
-            f"[accent]{escape(entry.name)}[/]",
+            name,
             f"[muted]{escape(entry.version)}[/]",
             f"[muted]{entry.disk_gb:.1f} GB[/]",
             f"[muted]{_models_text(entry.model_download_bytes)}[/]",
@@ -567,7 +581,7 @@ def _install_all(
             continue
         if entry.noop:
             summary.noop(entry.name, entry.version)
-            installed.append({"name": entry.name, "version": entry.version})
+            installed.append(_installed_row(entry))
             if not args.json:
                 _announce_signin(entry.package, home)
             continue
@@ -585,7 +599,7 @@ def _install_all(
                     time.monotonic() - started,
                 )
             raise _with_partial(error, entries, installed, skipped, downloaded) from error
-        installed.append({"name": entry.name, "version": entry.version})
+        installed.append(_installed_row(entry))
     data = {
         "plan": [entry.as_dict() for entry in entries],
         "installed": installed,
@@ -627,8 +641,24 @@ def _pull_entry(
     return _bytes(report)
 
 
+def _installed_row(entry: PlanEntry) -> dict[str, object]:
+    """One installed row: the name and version, plus ``experimental`` when set."""
+    row: dict[str, object] = {"name": entry.name, "version": entry.version}
+    if entry.experimental:
+        row["experimental"] = True
+    return row
+
+
 def _skipped(entries: list[PlanEntry]) -> list[dict[str, object]]:
-    return [{"name": entry.name, "reason": entry.reason} for entry in entries if not entry.install]
+    rows: list[dict[str, object]] = []
+    for entry in entries:
+        if entry.install:
+            continue
+        row: dict[str, object] = {"name": entry.name, "reason": entry.reason}
+        if entry.experimental:
+            row["experimental"] = True
+        rows.append(row)
+    return rows
 
 
 def _bytes(report: dict[str, object]) -> int:
@@ -665,11 +695,17 @@ def _announce_summary(
         _print_skipped(skipped)
         return
     for item in installed:
-        print(f"installed {item['name']} {item['version']}")
+        line = f"installed {item['name']} {item['version']}"
+        if item.get("experimental") is True:
+            line += "  experimental"
+        print(line)
     _print_skipped(skipped)
     print(f"{downloaded} bytes downloaded")
 
 
 def _print_skipped(skipped: list[dict[str, object]]) -> None:
     for item in skipped:
-        print(f"skipped {item['name']}: {item['reason']}")
+        line = f"skipped {item['name']}: {item['reason']}"
+        if item.get("experimental") is True:
+            line += "  experimental"
+        print(line)

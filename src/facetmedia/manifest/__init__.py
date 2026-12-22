@@ -157,6 +157,7 @@ _PACKAGE_KEYS: Final[frozenset[str]] = frozenset(
         "ffmpeg",
         "tier_group",
         "tier",
+        "experimental",
     }
 )
 _BROWSER_KEYS: Final[frozenset[str]] = frozenset({"channel", "revision", "version", "sha256"})
@@ -207,6 +208,7 @@ class RegistryLoader:
         self.model_ids: dict[str, str] = {}
         self.acceptance_repo_owners: dict[str, str] = {}
         self.skipped: list[SkippedPackage] = []
+        self.index_experimental: dict[str, bool] = {}
 
     def add(self, file: str, key: str, problem: str) -> None:
         found = Problem(file, key, problem)
@@ -321,10 +323,21 @@ class RegistryLoader:
             if data is None or leaves_out(self, name, file, data):
                 continue
             package = self.package(name, file, data)
-            if package is not None:
-                packages[name] = package
+            if package is None:
+                continue
+            if self.strict and package.experimental != self.index_experimental.get(name, False):
+                self.add(file, "experimental", "value: disagrees with index.toml")
+                continue
+            packages[name] = package
         self.duplicate_tiers(packages)
-        return Registry(self.root, version, packages, facets, tuple(sorted(self.skipped)))
+        return Registry(
+            self.root,
+            version,
+            packages,
+            facets,
+            tuple(sorted(self.skipped)),
+            dict(self.index_experimental),
+        )
 
     def duplicate_tiers(self, packages: Mapping[str, Package]) -> None:
         """Every ``tier`` is unique within its ``tier_group``."""
@@ -360,22 +373,32 @@ class RegistryLoader:
             return ()
         names: list[str] = []
         for position, item in enumerate(raw):
-            prefix = f"packages[{position}]."
-            if not isinstance(item, dict):
-                self.add("index.toml", f"{prefix}name", "type")
-                continue
-            self.unknown(item, frozenset({"name"}), "index.toml", prefix)
-            name = self.string(item, "name", "index.toml", prefix, required=True)
-            if name is None:
-                continue
-            if not _NAME_RE.fullmatch(name):
-                self.add("index.toml", f"{prefix}name", "value")
-                continue
-            if name in names:
-                self.add("index.toml", f"{prefix}name", "duplicate")
-                continue
-            names.append(name)
+            name = self._index_entry(item, position, names)
+            if name is not None:
+                names.append(name)
         return tuple(names)
+
+    def _index_entry(self, item: object, position: int, names: list[str]) -> str | None:
+        """One index entry's name, recording its experimental flag; ``None`` when broken."""
+        prefix = f"packages[{position}]."
+        if not isinstance(item, dict):
+            self.add("index.toml", f"{prefix}name", "type")
+            return None
+        self.unknown(item, frozenset({"name", "experimental"}), "index.toml", prefix)
+        name = self.string(item, "name", "index.toml", prefix, required=True)
+        if name is None:
+            return None
+        if not _NAME_RE.fullmatch(name):
+            self.add("index.toml", f"{prefix}name", "value")
+            return None
+        if name in names:
+            self.add("index.toml", f"{prefix}name", "duplicate")
+            return None
+        if "experimental" in item:
+            self.index_experimental[name] = self.boolean(
+                item, "experimental", "index.toml", prefix, default=False
+            )
+        return name
 
     def package(self, name: str, file: str, data: dict[str, Any]) -> Package | None:
         before = len(self.problems)
@@ -404,6 +427,7 @@ class RegistryLoader:
         browser = self.browser(data, file)
         ffmpeg = read_ffmpeg(self, data, file)
         tier_group, tier = self.tier(data, file)
+        experimental = self.boolean(data, "experimental", file, "", default=False)
         if len(self.problems) != before:
             return None
         if (
@@ -446,6 +470,7 @@ class RegistryLoader:
             binary=binary,
             tier_group=tier_group,
             tier=tier,
+            experimental=experimental,
         )
 
     def tier(self, data: dict[str, Any], file: str) -> tuple[str, str]:

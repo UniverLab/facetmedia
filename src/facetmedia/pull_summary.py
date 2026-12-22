@@ -123,22 +123,39 @@ def _head(widths: Widths, mark: str, name: str, version: str) -> str:
     return f"{mark} [accent]{labelled}[/]{GAP}"
 
 
-def collapse_line(widths: Widths, name: str, version: str, size: str, seconds: float) -> str:
+def _experimental_tag(experimental: bool) -> str:
+    """The ``experimental`` label an experimental package's line carries."""
+    return f"{GAP}{_muted('experimental')}" if experimental else ""
+
+
+def collapse_line(
+    widths: Widths,
+    name: str,
+    version: str,
+    size: str,
+    seconds: float,
+    *,
+    experimental: bool = False,
+) -> str:
     """The line a finished package leaves behind: ``✓ kokoro 0.1.2   812 MB   27.6s``."""
     head = _head(widths, "[ok]✓[/]", name, version)
     tail = _muted(f"{size.ljust(widths.size)}{GAP}{time_text(seconds)}")
-    return f"{head}{tail}".rstrip()
+    return f"{head}{tail}{_experimental_tag(experimental)}".rstrip()
 
 
-def noop_line(widths: Widths, name: str, version: str) -> str:
+def noop_line(widths: Widths, name: str, version: str, *, experimental: bool = False) -> str:
     """A package the plan found installed: ``· kokoro 0.1.2   already installed``."""
-    return f"{_head(widths, '·', name, version)}{_muted('already installed')}".rstrip()
+    line = f"{_head(widths, '·', name, version)}{_muted('already installed')}"
+    return f"{line}{_experimental_tag(experimental)}".rstrip()
 
 
-def failed_line(widths: Widths, name: str, version: str, seconds: float, err: str) -> str:
+def failed_line(
+    widths: Widths, name: str, version: str, seconds: float, err: str, *, experimental: bool = False
+) -> str:
     """A package that broke: ``✗ kokoro 0.1.2   failed in 12.3s: <one line>``."""
     head = _head(widths, "[error]✗[/]", name, version)
-    return f"{head}{_muted(f'failed in {time_text(seconds)}')}: {escape(err)}".rstrip()
+    line = f"{head}{_muted(f'failed in {time_text(seconds)}')}: {escape(err)}"
+    return f"{line}{_experimental_tag(experimental)}".rstrip()
 
 
 def total_line(count: int, downloaded: int, seconds: float) -> str:
@@ -157,6 +174,7 @@ class PullSummary:
     def __init__(self, reporter: Progress | None = None) -> None:
         self._reporter = reporter
         self._widths = Widths()
+        self._experimental: dict[str, bool] = {}
 
     @property
     def enabled(self) -> bool:
@@ -165,8 +183,12 @@ class PullSummary:
 
     def plan(self, entries: Iterable[Planned]) -> None:
         """Fix the columns from the whole plan, before the first package starts."""
+        items = list(entries)
+        self._experimental = {
+            entry.name: bool(getattr(entry, "experimental", False)) for entry in items
+        }
         if self.enabled:
-            self._widths = plan_widths(entries)
+            self._widths = plan_widths(items)
 
     def begin(self, name: str, version: str) -> None:
         """The header the live phase line draws under."""
@@ -179,17 +201,42 @@ class PullSummary:
             return
         size = size_text(downloaded)
         self._widths = replace(self._widths, size=max(self._widths.size, len(size)))
-        self._note(collapse_line(self._widths, name, version, size, seconds))
+        self._note(
+            collapse_line(
+                self._widths,
+                name,
+                version,
+                size,
+                seconds,
+                experimental=self._experimental.get(name, False),
+            )
+        )
 
     def noop(self, name: str, version: str) -> None:
         """One line for a package the plan found already installed."""
         if self.enabled:
-            self._note(noop_line(self._widths, name, version))
+            self._note(
+                noop_line(
+                    self._widths,
+                    name,
+                    version,
+                    experimental=self._experimental.get(name, False),
+                )
+            )
 
     def failed(self, name: str, version: str, seconds: float, err: str) -> None:
         """One line for a package that broke, with its one-line error."""
         if self.enabled:
-            self._note(failed_line(self._widths, name, version, seconds, err))
+            self._note(
+                failed_line(
+                    self._widths,
+                    name,
+                    version,
+                    seconds,
+                    err,
+                    experimental=self._experimental.get(name, False),
+                )
+            )
 
     def total(self, count: int, downloaded: int, seconds: float) -> None:
         """The closing line: every planned package, the bytes and the time."""

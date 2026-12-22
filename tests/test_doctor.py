@@ -1602,3 +1602,56 @@ def test_handle_doctor_enables_progress_only_on_a_terminal_without_json(
     run_case(tty=True, as_json=False)
     assert seen == [False, False, True]
     capsys.readouterr()
+
+
+def _experimental_fixture_registry(tmp_path: Path) -> Path:
+    """The fixture registry with echo marked experimental in its index and manifest."""
+    root = tmp_path / "exp-registry"
+    shutil.copytree(FIXTURES, root)
+    manifest = root / "packages" / "echo" / "package.toml"
+    manifest.write_text(
+        "experimental = true\n" + manifest.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    index = root / "index.toml"
+    index.write_text(
+        index.read_text(encoding="utf-8").replace(
+            'name = "echo"\n', 'name = "echo"\nexperimental = true\n'
+        ),
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_doctor_package_section_reports_experimental_in_json(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FACET_HOME", str(tmp_path / "fresh-home"))
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_fixture_registry(tmp_path)))
+    code = main(["doctor", "echo.text", "--json"])
+    data = _data(_envelope(capsys))
+    assert code == EXIT_NOT_INSTALLED
+    assert data["packages"]["echo"]["experimental"] is True
+
+
+def test_doctor_package_section_marks_experimental_in_text(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FACET_HOME", str(tmp_path / "fresh-home"))
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_fixture_registry(tmp_path)))
+    main(["doctor", "echo.text"])
+    assert "echo (not installed, experimental):" in capsys.readouterr().out
+
+
+def test_doctor_package_section_omits_experimental_when_stable() -> None:
+    section = doctor_module.PackageSection(
+        installed=True,
+        readiness={},
+        doctor=[],
+        failures=[],
+        doctor_failure=None,
+        needs_pull=False,
+        warnings=[],
+    )
+    assert "experimental" not in section.as_data()
+    experimental = dataclasses.replace(section, experimental=True)
+    assert experimental.as_data()["experimental"] is True

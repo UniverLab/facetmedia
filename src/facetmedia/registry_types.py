@@ -331,6 +331,7 @@ class Package:
     binary: Binary | None = None
     tier_group: str = ""
     tier: str = ""
+    experimental: bool = False
 
     @property
     def dir(self) -> Path:
@@ -422,6 +423,14 @@ class Registry:
     packages: Mapping[str, Package]
     facets: Mapping[str, FacetLabel] = dc_field(default_factory=dict)
     skipped: tuple[SkippedPackage, ...] = ()
+    index_experimental: Mapping[str, bool] = dc_field(default_factory=dict)
+
+    def is_experimental(self, name: str) -> bool:
+        """Whether ``name`` is experimental: the index entry wins over the manifest."""
+        if name in self.index_experimental:
+            return self.index_experimental[name]
+        package = self.packages.get(name)
+        return package.experimental if package is not None else False
 
     def package(self, name: str) -> Package | None:
         return self.packages.get(name)

@@ -512,6 +512,8 @@ def _announce_doctor(data: dict[str, object], depth: str) -> None:
         if not isinstance(section, dict):
             continue
         mark = "installed" if section.get("installed") is True else "not installed"
+        if section.get("experimental") is True:
+            mark += ", experimental"
         print(f"{name} ({mark}):")
         readiness = section.get("readiness")
         if isinstance(readiness, dict):
@@ -630,6 +632,8 @@ def _announce_describe(data: dict[str, object]) -> None:
     if isinstance(tool, dict):
         print(f"tool: {tool.get('label')} ({_tool_accepts(tool)})")
     print(f"installed: {'yes' if data.get('installed') is True else 'no'}")
+    if data.get("experimental") is True:
+        print("experimental: no stability guarantee; verbs and output may change between versions")
 
 
 def _tool_accepts(tool: dict[str, object]) -> str:

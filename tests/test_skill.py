@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -640,3 +641,53 @@ def test_fixture_packages_carry_facets() -> None:
     assert echo is not None
     assert weight(termsy) == "cpu-heavy"
     assert weight(echo) == "light"
+
+
+def _experimental_registry(tmp_path: Path) -> Path:
+    """The fixture registry with echo marked experimental in its index and manifest."""
+    root = tmp_path / "exp-registry"
+    shutil.copytree(FIXTURES, root)
+    manifest = root / "packages" / "echo" / "package.toml"
+    manifest.write_text(
+        "experimental = true\n" + manifest.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    index = root / "index.toml"
+    index.write_text(
+        index.read_text(encoding="utf-8").replace(
+            'name = "echo"\n', 'name = "echo"\nexperimental = true\n'
+        ),
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_skill_experimental_package_states_it_in_text_and_json(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_registry(tmp_path)))
+    assert main(["skill", "echo", "--no-doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "- status: experimental" in out
+    assert "no stability guarantee" in out
+    assert main(["skill", "echo", "--no-doctor", "--json"]) == 0
+    assert _data(capsys)["state"]["experimental"] is True
+
+
+def test_skill_core_marks_the_experimental_package(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_registry(tmp_path)))
+    assert main(["skill", "--json"]) == 0
+    facets = _data(capsys)["state"]["facets"]
+    echo = next(package for package in facets["text"] if package["name"] == "echo")
+    assert echo["experimental"] is True
+    assert main(["skill"]) == 0
+    assert "- echo (light) (experimental): echo.text" in capsys.readouterr().out
+
+
+def test_skill_stable_package_state_omits_experimental(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch)
+    assert main(["skill", "echo", "--no-doctor", "--json"]) == 0
+    assert "experimental" not in _data(capsys)["state"]
