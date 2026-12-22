@@ -201,9 +201,9 @@ verb runs, and pulling or running an experimental package needs no extra
 confirmation. What it promises is the opposite of stability: no stability
 guarantee — the verbs and their output may change between versions. `facet
 pull` labels the package in its plan and summary, `facet list`, `facet
-describe` and `facet doctor` mark it, and the package skill says it is
-experimental, all taken from this flag so the surfaces cannot drift from
-it.
+describe` and `facet doctor` mark it, and the core and package skills say
+it is experimental, all taken from this flag so the surfaces cannot drift
+from it.
 
 ### `[[licenses]]`
 

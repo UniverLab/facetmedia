@@ -176,11 +176,16 @@ A plan that installs more than one package is shown and asks once at a
 terminal, defaulting to no; anything but yes installs nothing and exits 0. `--yes`
 skips the question. Without a terminal, or with `--json`, such a plan
 fails with `confirmation_required` (exit 11) unless `--yes` or `--plan` is
-given. A single package installs as before, with no question: naming it
-positionally or with `--package` keeps today's output and the same `--json`
-keys (`package`, `version`, `env`, `python`, `already_installed`,
-`downloaded_bytes`, `seconds`, `models`), and `--yes` changes nothing
-there.
+given. An experimental package never needs an extra confirmation by itself:
+its plan row reads `(experimental)` in muted text after the name in the
+terminal table (`  experimental` at the end of the plain-text row). A single
+package installs as before, with no question: naming it positionally or with
+`--package` keeps today's output and the same `--json` keys (`package`,
+`version`, `env`, `python`, `already_installed`, `downloaded_bytes`,
+`seconds`, `models`), plus `experimental: true` when the package is
+experimental (omitted otherwise) and the notice `<name> <version> is
+experimental: no stability guarantee; verbs and output may change` in text;
+`--yes` changes nothing there.
 
 With no facet and no `--package` at a terminal, `facet pull` opens a
 wizard instead of failing. It walks through numbered steps: the banner
@@ -229,10 +234,13 @@ downloaded nothing says `already present` instead. Sizes read in MB under
 `10.5 GB`), and the columns line up across packages. A package that was
 already installed shows `· kokoro 0.1.2   already installed`; a failure
 shows `✗ kokoro 0.1.2   failed in 12.3s: <one-line error>` and stops the
-pull there. After the last package comes the total line,
-`16 packages · 14.2 GB · 12m 41s`, counting every package of the plan,
-followed by the `skipped <name>: <reason>` lines. A host-application
-package draws no phase line.
+pull there. An experimental package appends `experimental` in muted text to
+its finished, already-installed and failed summary lines, and
+`  experimental` to its plain-text `installed` and `skipped` lines. After
+the last package comes the total line, `16 packages · 14.2 GB · 12m 41s`,
+counting every package of the plan, followed by the
+`skipped <name>: <reason>` lines. A host-application package draws no phase
+line.
 
 Without a terminal — a pipe or a CI log — stderr keeps one plain
 `start phase` / `end ✓ phase (X.Xs)` line per phase and no carriage-return
@@ -253,7 +261,9 @@ and details naming the needed and free GB and each package's size. The
 the summary lists what was installed before the failure. Each `data.plan`
 row carries the same two sizes as its text line — `disk_gb` and
 `model_download_bytes` — plus `install`, `forced` (true only for a tier the
-machine does not fit) and `reason`.
+machine does not fit) and `reason`, and `experimental: true` when the
+package is experimental (omitted otherwise); `data.installed` and
+`data.skipped` entries carry `experimental: true` the same way.
 
 Each package installs into `~/.facet/envs/<package>/<version>/`: a
 uv-managed Python, the exact dependency set of the package's `uv.lock`,
@@ -350,8 +360,10 @@ failed; `11` a multi-package plan without a terminal to confirm it and no
 
 Packages grouped by facet. Each package line carries its name, its weight
 (`light`, `cpu-heavy`, `gpu`) and its version in the current snapshot; an
-installed package adds `installed <version>` and, when the snapshot's
-version is newer, `update: <installed> → <snapshot>`.
+experimental package adds `  experimental` (taken from `index.toml` when
+present, otherwise its manifest), an installed package adds `installed
+<version>` and, when the snapshot's version is newer, `update: <installed>
+→ <snapshot>`.
 
 Flags: `--available` (also list packages not installed), `--facet NAME` (one
 facet's packages). A package requiring a newer facet is omitted; human output
@@ -385,6 +397,7 @@ of printing nothing: ``no packages installed; `facet list --available`
 shows the registry's``. `--json` adds the machine data: per package
 `name`, `version`, `facet`, `weight`, `vram_gb`, `compatible`, `installed`,
 `installed_version` (string or null), `update_available`,
+`experimental: true` (omitted when false),
 sizes and its capabilities; an `available` summary of the registry's package,
 capability and facet counts; and the registry it read. With `--available`, a
 `facets` map carries the `label` and `i18n` of every facet `index.toml`
@@ -419,7 +432,7 @@ instead, and `example_path` is then `null`; when there is one it is the
 example's path relative to the package directory
 (`examples/demo.toml`). `i18n` carries the capability's localized
 summaries by language tag (`{"es": {"summary": "…"}}`), `{}` when the
-manifest declares none; `summary` stays the English default. `secrets` carries one `{name, description, required, set, obtain, produced_by}` row per credential the capability's package declares — never a value (`obtain` says where to get it; `produced_by: "auth"` means the package's `auth` verb mints it). Lock: none.
+manifest declares none; `summary` stays the English default. `secrets` carries one `{name, description, required, set, obtain, produced_by}` row per credential the capability's package declares — never a value (`obtain` says where to get it; `produced_by: "auth"` means the package's `auth` verb mints it). An experimental package prints `experimental: no stability guarantee; verbs and output may change between versions` after `installed:` and carries `experimental: true` in `--json` (omitted when false). Lock: none.
 
 Exit codes: `0`; `2` an unknown capability id, listing the known ids in
 `details.known`; a package name lists its capability ids in
@@ -455,7 +468,13 @@ Both capabilities write the `text` kind and are checked by `verify`.
 ```
 
 Skills are never installed into any agent directory; they live in the
-registry snapshot and change with `facet update`. Lock: none.
+registry snapshot and change with `facet update`. An experimental package is
+marked `(experimental)` in the core skill's package list (with
+`experimental: true` on its facet entry in `state.facets`, omitted when
+false), and its package skill adds `- status: experimental — no stability
+guarantee; verbs and output may change between versions.` under
+`## On this machine` (with `experimental: true` in `state`, omitted when
+false). Lock: none.
 
 When no registry can be loaded, `facet skill` still prints the core skill
 plus a `## Packages in this registry` section with one line of advice, and
@@ -811,6 +830,10 @@ ffmpeg (installed):
   ✓ encoders: flac, libmp3lame, libopus, pcm_s16le
   ✓ imports: numpy 2.5.4, pyloudnorm 0.2.0, soundfile 0.13.1
 ```
+
+An experimental package's heading reads `<name> (installed, experimental):`
+or `<name> (not installed, experimental):`, and its `--json` section
+carries `experimental: true` (omitted when false).
 
 Every failing line carries `→ fix: <command>`. Exit codes, in order of the
 first failing class: `0` healthy; `5` `machine_cannot` (a facet check, a
@@ -1336,8 +1359,11 @@ A clean registry prints nothing and exits 0 — no news is the clean news.
 Problems print to stderr as `file: key: problem`, and with `--json` the
 same list is in `details.errors`. Unlike the user commands, which skip what
 they cannot load, validate stays strict: a package needing a newer facet is
-reported as `package.toml: requires_facet: needs facet ...`, and an unknown
-facet label table as `index.toml: facets.<name>: unknown to facet ...`.
+reported as `package.toml: requires_facet: needs facet ...`, an unknown
+facet label table as `index.toml: facets.<name>: unknown to facet ...`, and
+an `experimental` flag that disagrees with `index.toml` (where an omitted
+index entry counts as `false`) as `package.toml: experimental: value:
+disagrees with index.toml`.
 Lock: none.
 
 Exit codes: `0` clean; `2` problems found.
