@@ -181,10 +181,12 @@ facet update --ref <40-hex commit>  # pin one commit
   40-hex commit skips resolution altogether; the archive is then fetched for
   that exact commit. `GITHUB_TOKEN` is optional and used only when already
   set in the environment to raise limits.
-- When the network is down or a host rate-limits the fetch, `facet update`
-  exits `8`, reports any reset time (`X-RateLimit-Reset` or `Retry-After`),
-  and keeps the previously pinned snapshot in place. Keep working offline
-  with the pinned snapshot or pass `FACET_REGISTRY=/path/to/checkout`.
+- When a host rate-limits or the network is down during `facet update` (or a
+  first-use fetch by commands such as `facet list` or `facet pull`), facet
+  exits `8` and keeps any previously pinned snapshot in place. Rate-limit
+  errors include any reset time (`X-RateLimit-Reset` or `Retry-After`) in
+  UTC; keep working offline with the pinned snapshot or pass
+  `FACET_REGISTRY=/path/to/checkout`.
 
 For development and tests, `FACET_REGISTRY=/path/to/checkout` selects a
 local checkout instead — facet validates it, as `facet registry validate`

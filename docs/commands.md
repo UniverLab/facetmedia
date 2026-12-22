@@ -128,11 +128,15 @@ snapshot **or** its files changed under the same version, meaning its next
 `pull` or `run` rebuilds the environment: a registry fix that keeps the
 version and the lock still reaches an installed package. A branch or tag is
 resolved via git smart HTTP (`info/refs?service=git-upload-pack`), never
-`api.github.com`, and a 40-hex commit is used as given with no lookup;
+`api.github.com` (checking `HEAD` when requested, then branches, peeled
+tags, lightweight tags, and the literal ref name; an unknown ref fails with
+`<ref>: ref not found in registry`), and a 40-hex commit is used as given
+with no lookup; the archive is then fetched for that exact commit.
 `GITHUB_TOKEN` is optional and sent only when set (Basic auth for git HTTP,
-Bearer for archive downloads). When the network is down or a host rate-limits
-the fetch, the error reports any reset time, exits `8`, and leaves the
-previously pinned snapshot in use; use that pinned snapshot or set
+Bearer for archive downloads). When a host rate-limits the fetch, the error
+reports any reset time (`X-RateLimit-Reset` or `Retry-After`) in UTC and,
+without a token, suggests setting `GITHUB_TOKEN`. On any network outage or
+rate limit, the error exits `8` and points to the pinned snapshot or
 `FACET_REGISTRY=/path/to/checkout`.
 Installing environments is never touched.
 Lock: exclusive (`update` is the writer the other heavy verbs wait for).
