@@ -42,7 +42,7 @@ from facetmedia import (
 )
 from facetmedia.contract import FacetError
 from facetmedia.home import Home, log_file
-from facetmedia.lock import LockMode, hold
+from facetmedia.lock import hold, hold_run
 from facetmedia.progress import Progress, one_line
 from facetmedia.pull_summary import PullSummary
 from facetmedia.registry import Capability, Field, Package, load_active_registry
@@ -134,11 +134,17 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
         )
         records, exit_code, data = _run_locked(args, job, ephemeral)
     except BaseException:
-        # The install happened but the run never took the lock (a bad piece,
-        # a lock that never came free): that environment is nobody's either.
-        # When the lock was taken, ``_run_locked`` already removed it and this
-        # second call is a no-op.
-        _drop_ephemeral(home, package, ephemeral)
+        # The install happened but the run never finished (a bad piece, a
+        # lock that never came free, a failure under the lock): that
+        # environment is nobody's either, and its removal waits for whoever
+        # holds the lock instead of deleting under a live run. When the lock
+        # was taken, ``_run_locked`` already removed it under that lock and
+        # this second call is a no-op.
+        if ephemeral:
+            wait, wait_timeout = _lock_params(args)
+            prune.rm_env_locked(home, package.name, package.version, wait, wait_timeout)
+        else:
+            _drop_ephemeral(home, package, ephemeral)
         raise
     data.update(
         {
@@ -252,10 +258,9 @@ def _run_locked(
     The removal shares the lock with the run so no other job can start against
     an environment that is about to disappear.
     """
-    exclusive = job.package.requirements.exclusive or ephemeral
-    mode: LockMode = "exclusive" if exclusive else "shared"
+    need_run = job.package.requirements.exclusive and not job.dry_run
     wait, wait_timeout = _lock_params(args)
-    with hold(mode, "facet run", wait, wait_timeout):
+    with hold_run("facet run", need_run, ephemeral, wait, wait_timeout):
         try:
             if job.capability.outward:
                 return _produce_outward(args, job)

@@ -60,8 +60,19 @@ def test_path_properties() -> None:
     assert home.licenses_file == root / "state" / "licenses.json"
     assert home.lock_file == root / "state" / "lock"
     assert home.lock_json == root / "state" / "lock.json"
+    assert home.run_lock_file == root / "state" / "run.lock"
+    assert home.run_lock_json == root / "state" / "run.lock.json"
     assert home.logs_dir == root / "logs"
     assert home.tmp_dir == root / "tmp"
+
+
+def test_run_lock_paths_live_under_state() -> None:
+    """The run lock and its holder file sit beside the environment lock."""
+    home = _home()
+    assert home.run_lock_file.parent == home.lock_file.parent
+    assert home.run_lock_json.parent == home.lock_json.parent
+    assert home.run_lock_file.name == "run.lock"
+    assert home.run_lock_json.name == "run.lock.json"
 
 
 def test_uv_env_has_every_variable(monkeypatch: pytest.MonkeyPatch) -> None:

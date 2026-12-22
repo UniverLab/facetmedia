@@ -19,7 +19,6 @@ package doctor (excluding secret rows), through :func:`requirement_errors`.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import shutil
@@ -579,41 +578,13 @@ def _state_check(home: Home) -> Check:
 
 
 def _lock_check(home: Home) -> Check:
-    """The lock is free, held by a live process, or carries stale information.
+    """The locks are free, held by a live process, or carry stale information.
 
     The probe is a non-blocking exclusive ``flock`` on a second descriptor;
-    the kernel is the truth, ``lock.json`` only names the holder.  A stale
+    the kernel is the truth, the info files only name the holder.  A stale
     holder is reported and never removed.
     """
-    fd = os.open(home.lock_file, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return _held_lock_check(home)
-        fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
-    return _free_lock_check(home)
-
-
-def _free_lock_check(home: Home) -> Check:
-    holder, stale = lock.holder_info(home)
-    if holder is not None:
-        return Check(
-            False, f"free, but state/lock.json still names {holder}", f"remove {home.lock_json}"
-        )
-    if stale is not None:
-        return Check(False, f"free, but {stale}", f"remove {home.lock_json}")
-    return Check(True, "free")
-
-
-def _held_lock_check(home: Home) -> Check:
-    holder, stale = lock.holder_info(home)
-    if holder is not None:
-        return Check(True, f"held by {holder}")
-    note = stale or "held by another process"
-    return Check(True, f"busy: {note}; the flock is the truth")
+    return Check(*lock.probe_state(home))
 
 
 def _registry_check(home: Home) -> Check:

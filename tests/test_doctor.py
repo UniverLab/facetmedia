@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import fcntl
 import json
 import os
 import shutil
@@ -1655,3 +1656,51 @@ def test_doctor_package_section_omits_experimental_when_stable() -> None:
     assert "experimental" not in section.as_data()
     experimental = dataclasses.replace(section, experimental=True)
     assert experimental.as_data()["experimental"] is True
+
+
+def test_doctor_reports_a_stale_run_lock_and_leaves_it_alone(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A dead run's ``run.lock.json`` is stale: reported, with its own fix, never removed."""
+    home = _fresh_home(monkeypatch, tmp_path)
+    (home / "state").mkdir(parents=True, exist_ok=True)
+    run_lock_json = home / "state" / "run.lock.json"
+    run_lock_json.write_text(
+        json.dumps({"mode": "exclusive", "pid": _dead_pid(), "purpose": "long gone"}),
+        encoding="utf-8",
+    )
+
+    code = main(["doctor", "--json"])
+    data = _data(_envelope(capsys))
+    assert code == EXIT_MACHINE_CANNOT
+    lock_check = data["facet"]["lock"]
+    assert lock_check["ok"] is False
+    assert "stale info" in lock_check["detail"]
+    assert lock_check["fix"].endswith("state/run.lock.json")
+    # Reported, never removed: doctor repairs nothing.
+    assert run_lock_json.is_file()
+
+
+def test_doctor_sees_a_live_run_lock_held_by_another_run(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A live ``run.lock`` holder is healthy detail, naming the run; ``state/lock`` stays free."""
+    home = _fresh_home(monkeypatch, tmp_path)
+    (home / "state").mkdir(parents=True, exist_ok=True)
+    (home / "state" / "run.lock.json").write_text(
+        json.dumps({"mode": "exclusive", "pid": os.getpid(), "purpose": "cloning voice"}),
+        encoding="utf-8",
+    )
+    fd = os.open(home / "state" / "run.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code = main(["doctor", "--json"])
+        data = _data(_envelope(capsys))
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    assert code == 0
+    lock_check = data["facet"]["lock"]
+    assert lock_check["ok"] is True
+    assert "held by" in lock_check["detail"]
+    assert "cloning voice" in lock_check["detail"]

@@ -33,6 +33,7 @@ from facetmedia import env as env_module
 from facetmedia import installed as installed_module
 from facetmedia.contract import FacetError
 from facetmedia.home import Home, atomic_write_json, read_json, uv_env
+from facetmedia.lock import hold
 from facetmedia.registry import override_dir, snapshot_commit
 from facetmedia.registry_types import Model, Package, Registry
 
@@ -44,6 +45,7 @@ __all__ = [
     "orphans",
     "record_leftover",
     "rm_env",
+    "rm_env_locked",
     "rm_package",
 ]
 
@@ -168,6 +170,27 @@ def rm_env(home: Home, name: str, version: str) -> None:
     _delete(home.env_dir(name, version))
     _rmdir_if_empty(home.envs_dir / name)
     installed_module.forget(home, name)
+
+
+def rm_env_locked(
+    home: Home,
+    name: str,
+    version: str,
+    wait: bool = True,
+    timeout_s: float = 3600.0,
+) -> None:
+    """Delete one environment, waiting for the run using it to finish first.
+
+    The removal takes ``state/lock`` exclusively, so it waits while a run —
+    including an exclusive one — holds it shared. A lock that never comes
+    free is a warning, never a new failure: the leftover sweep reclaims the
+    directory later.
+    """
+    try:
+        with hold("exclusive", "facet run cleanup", wait, timeout_s):
+            rm_env(home, name, version)
+    except FacetError as exc:
+        print(f"warning: cannot remove {name} {version}: {exc.message}", file=sys.stderr)
 
 
 def rm_package(

@@ -161,7 +161,7 @@ gpu = false           # default false
 ram_gb = 2            # default 0
 vram_gb = 0           # default 0; needs gpu = true when above 0
 disk_gb = 1.2         # default 0
-exclusive = true      # default true: a run takes the facet lock exclusively
+exclusive = true      # default true: an exclusive run waits for other exclusive runs only
 platforms = ["linux"] # default ["linux"]
 host_libs = []        # shared libraries by soname, e.g. "libGL.so.1"
 host_hint = ""        # how a person installs them

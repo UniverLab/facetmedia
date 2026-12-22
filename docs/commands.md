@@ -47,8 +47,11 @@ one line to stderr naming the holder — except `pull` and `update`, which
 keep that line for their run log and print it with `-v`/`--verbose`.
 `run` and `check` follow the package manifest's
 `requirements.exclusive` (the default): exclusive when set,
-shared otherwise, so several light runs overlap. The asset form of `check`
-always waits with the defaults.
+shared otherwise, so several light runs overlap. A `run` never waits for
+another run's heavy work unless both are exclusive: light runs and every
+`--dry-run` start while an exclusive run is in progress. `remove` and
+`clean` wait while any run is using the environment instead. The asset
+form of `check` always waits with the defaults.
 
 ## Help
 
@@ -1063,7 +1066,8 @@ fails verification the envelope is `ok:false` with both that `data` and an
 `error` of code `verification_failed` (`details.assets` lists the failed
 asset paths, `hint` is `facet check <first failed asset>`), and the exit
 code is 3; `facet example --run` inherits the same envelope. Lock:
-exclusive or shared per the manifest.
+an exclusive run serializes against other exclusive runs; a `--dry-run`
+never waits for one.
 
 Exit codes: `0` every asset passed; `3` an asset was made but failed its
 check; `2` bad arguments, an invalid piece, an unknown capability, a runner
