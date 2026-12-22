@@ -15,13 +15,13 @@ import shutil
 import sys
 import time
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import questionary
 from rich.markup import escape
 from rich.table import Table
 
-from facetmedia import config, env, lock, probes, secrets, theme
+from facetmedia import config, env, lock, locked, probes, secrets, theme
 from facetmedia.contract import FacetError, emit, ok
 from facetmedia.home import Home
 from facetmedia.introspect import announce_skipped
@@ -58,6 +58,7 @@ class PlanEntry:
     noop: bool = False
     model_download_bytes: int = 0
     forced: bool = False
+    locked_flows: tuple[dict[str, Any], ...] = ()
 
     @property
     def name(self) -> str:
@@ -84,6 +85,10 @@ class PlanEntry:
             "install": self.install,
             "forced": self.forced,
             "reason": self.reason,
+            "locked_flows": [
+                {**flow, "models": [dict(model) for model in flow["models"]]}
+                for flow in self.locked_flows
+            ],
         }
         if self.experimental:
             data["experimental"] = True
@@ -184,11 +189,15 @@ def build_plan(packages: list[Package], home: Home, cpu: bool, tier: str | None)
 
 def decide(package: Package, home: Home, machine: Machine) -> PlanEntry:
     """One package against the machine: skip reason first, then installed state."""
+    flows = locked.locked_flows(package)
+    noun = "flow" if len(flows) == 1 else "flows"
+    reason = FITS if not flows else f"{FITS}, {len(flows)} {noun} locked"
     entry = PlanEntry(
         package,
         install=True,
-        reason=FITS,
+        reason=reason,
         model_download_bytes=_missing_model_bytes(package, home),
+        locked_flows=tuple(flows),
     )
     reason = requirement_reason(package, machine, home)
     if reason:
@@ -201,9 +210,16 @@ def decide(package: Package, home: Home, machine: Machine) -> PlanEntry:
 def _missing_model_bytes(package: Package, home: Home) -> int:
     """The declared ``bytes`` of the models not yet present; never fetched to size.
 
-    A backend-owned model is always present, so its declared bytes never count.
+    A backend-owned model is always present, so its declared bytes never
+    count; a model whose licence is not accepted stays locked, so neither do
+    its — the pull reports it instead of downloading it.
     """
-    return sum(model.bytes for model in package.models if not env.model_present(model, home, False))
+    skipped = locked.unaccepted_ids(package.models)
+    return sum(
+        model.bytes
+        for model in package.models
+        if model.id not in skipped and not env.model_present(model, home, False)
+    )
 
 
 def requirement_reason(package: Package, machine: Machine, home: Home) -> str:
@@ -401,6 +417,7 @@ def _legacy_pull(
         summary.collapse(package.name, package.version, _bytes(report), elapsed)
     if not summary.enabled:
         _announce_pull(report, bool(package.models))
+    _announce_flows(report)
     _announce_signin(package, home)
     return 0
 
@@ -425,6 +442,15 @@ def _announce_pull(report: dict[str, object], has_models: bool) -> None:
         )
     if report.get("experimental") is True:
         print(f"{name} is experimental: no stability guarantee; verbs and output may change")
+
+
+def _announce_flows(report: dict[str, object]) -> None:
+    """The locked flows of one pull report, each with its unlock command."""
+    flows = report.get("locked_flows")
+    if not isinstance(flows, list):
+        return
+    for line in locked.human_lines(flows):
+        print(line)
 
 
 def _planned_pull(
@@ -496,6 +522,7 @@ def confirm_prompt(count: int) -> str:
 def _print_plan(entries: list[PlanEntry]) -> None:
     if theme.styled():
         theme.console().print(_plan_table(entries))
+        _print_locked(entries)
         return
     for entry in entries:
         state = _state_text(entry)
@@ -505,6 +532,16 @@ def _print_plan(entries: list[PlanEntry]) -> None:
             f"models {_models_text(entry.model_download_bytes)}  "
             f"{state}: {entry.reason}{experimental}"
         )
+    _print_locked(entries)
+
+
+def _print_locked(entries: list[PlanEntry]) -> None:
+    """One line per locked flow: its models, licences, terms and unlock command."""
+    for entry in entries:
+        if not entry.install:
+            continue
+        for line in locked.human_lines(entry.locked_flows):
+            print(line)
 
 
 def _plan_table(entries: list[PlanEntry]) -> Table:
@@ -611,6 +648,7 @@ def _install_all(
         _announce_summary(
             installed, skipped, downloaded, summary, len(entries), time.monotonic() - started
         )
+        _print_locked(entries)
     return 0
 
 

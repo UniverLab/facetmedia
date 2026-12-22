@@ -9,8 +9,11 @@ order: 6
 Some models come with terms — a non-commercial licence, for example. Such
 a model is used only after the person who governs the machine has accepted
 its terms once, explicitly, with `facet license accept`. Only that verb
-accepts; `pull` and `run` never accept on their own and instead fail with
-the command to run. No environment variable accepts licences.
+accepts; `pull` and `run` never accept on their own. A pull installs the
+environment and every model that needs no acceptance and reports the flows
+that stay locked with the command that unlocks them; a run of a locked flow
+fails with that command until the owner accepts. No environment variable
+accepts licences.
 
 ## Accepting
 
@@ -71,9 +74,9 @@ naming the pending ids and the form `facet license accept <model-id>`.
 
 The wizard first prints the banner, then lists every model that needs
 acceptance and has none recorded, whether or not its package is
-installed — `pull` demands acceptance before downloading, so a pending
-model of a package that is not installed is exactly the case a person must
-handle. Each line shows the model id, its package, whether that package is
+installed — a pending model of a package that is not installed is exactly
+the case a person can settle up front, before any pull leaves its flows
+locked. Each line shows the model id, its package, whether that package is
 installed, its SPDX and whether commercial use is allowed:
 
     omnivoice  omnivoice (not installed)  CC-BY-NC-4.0  commercial use not allowed
@@ -101,6 +104,26 @@ exactly like a downloadable one, and `run` requires acceptance for the
 pieces that select it (see below) — a missing record fails with
 `license_not_accepted` (exit 4) and the `facet license accept <model>`
 command, even though there is nothing to download.
+
+## Locked flows
+
+`facet pull` never refuses on acceptance and never downloads an unaccepted
+model. It installs the environment and every model that needs no
+acceptance, and reports each flow that stays locked: the capability, the
+unaccepted model locking it, its licence and terms URL, and the exact
+command that unlocks it (`facet license accept <model>`). A model whose
+record is `locked` carries that command in its pull record too. A package
+whose every flow needs an unaccepted model still installs its environment
+and reports every flow as locked rather than failing. `facet pull --plan`
+shows the same locked flows and unlock commands before anything is
+installed, and its reason reads `fits this machine, N flow(s) locked`
+(singular for one) instead of `fits this machine` alone.
+
+Running a locked flow still refuses with `license_not_accepted` (exit 4)
+and its accept command. Once the owner accepts, the flow's model is fetched
+on demand — with the same sha256 checks as the pull — and the flow runs.
+`--yes` and every other flag never accept a licence; only `facet license
+accept` does. An already accepted licence behaves as before.
 
 ## Which models a run requires
 
@@ -137,9 +160,9 @@ An accepted record may also carry a `backend` map of backend repo ids to
 catalogue receipts, each with `fingerprint` and `at`; records without it
 keep working.
 
-Acceptance happens through `license accept` alone, and until then
-every gate (`pull`, `run`, `doctor`, `check`) names the exact accept
-command.
+Acceptance happens through `license accept` alone, and until then the
+run gate and `doctor` name the exact accept command while `pull` reports
+the locked flows that command would unlock.
 
 ## Listing
 

@@ -112,7 +112,9 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
     pulled, downloaded = _ensure_installed(args, package, run_id)
     try:
         inputs = _piece_inputs(capability, piece, piece_dir)
-        accepted = tuple(licenses.require(_required_models(package, capability, inputs)))
+        required = _required_models(package, capability, inputs)
+        accepted = tuple(licenses.require(required))
+        downloaded += _ensure_required_models(args, package, home, required)
         paths = _input_paths(capability, inputs)
         input_entries = {
             str(Path(os.path.abspath(path))): record.input_entry(path, out_dir) for path in paths
@@ -345,6 +347,17 @@ def _ensure_installed(args: argparse.Namespace, package: Package, run_id: str) -
         size = downloaded if isinstance(downloaded, int) else 0
         summary.collapse(package.name, package.version, size, time.monotonic() - began)
     return True, size
+
+
+def _ensure_required_models(
+    args: argparse.Namespace, package: Package, home: Home, required: Sequence[Model]
+) -> int:
+    """Fetch any required model the pull left locked, under the exclusive lock."""
+    if all(env.model_present(model, home, False) for model in required):
+        return 0
+    wait, wait_timeout = _lock_params(args)
+    with hold("exclusive", "facet run models", wait, wait_timeout):
+        return env.ensure_models(package, home, required)
 
 
 def _reporter(args: argparse.Namespace) -> Progress | None:

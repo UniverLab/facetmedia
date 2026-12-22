@@ -171,7 +171,10 @@ install 2 packages? [default: no] y
 Each package gets one line with its include or skip reason, decided in this
 order: the platform, `--cpu` against a GPU package, a missing NVIDIA GPU,
 declared VRAM and RAM, a missing host application (with the exact `facet
-config set <key> <path>` fix), and finally its tier group. When no package
+config set <key> <path>` fix), and finally its tier group. A package whose
+models need acceptance still installs: its reason reads `fits this
+machine, N flow(s) locked` (singular for one) and the locked flows print
+below the plan with their unlock commands. When no package
 of the request fits, `pull` installs nothing and fails with `machine_cannot`
 (exit 5), its details carrying the plan and every skip reason. Packages sharing
 a `tier_group` are alternatives of one tool; `--tier NAME` prefers that
@@ -200,10 +203,10 @@ terminal table (`  experimental` at the end of the plain-text row). A single
 package installs as before, with no question: naming it positionally or with
 `--package` keeps today's output and the same `--json` keys (`package`,
 `version`, `env`, `python`, `already_installed`, `downloaded_bytes`,
-`seconds`, `models`), plus `experimental: true` when the package is
+`seconds`, `models`, `locked_flows`), plus `experimental: true` when the package is
 experimental (omitted otherwise) and the notice `<name> <version> is
 experimental: no stability guarantee; verbs and output may change` in text;
-`--yes` changes nothing there.
+`--yes` changes nothing there, and never accepts a licence.
 
 With no facet and no `--package` at a terminal, `facet pull` opens a
 wizard instead of failing. It walks through numbered steps: the banner
@@ -279,9 +282,13 @@ and details naming the needed and free GB and each package's size. The
 the summary lists what was installed before the failure. Each `data.plan`
 row carries the same two sizes as its text line — `disk_gb` and
 `model_download_bytes` — plus `install`, `forced` (true only for a tier the
-machine does not fit) and `reason`, and `experimental: true` when the
+machine does not fit), `reason` and `locked_flows`, and `experimental: true` when the
 package is experimental (omitted otherwise); `data.installed` and
-`data.skipped` entries carry `experimental: true` the same way.
+`data.skipped` entries carry `experimental: true` the same way. A
+`locked_flows` entry names the locked `capability` and, per locking model,
+its `id`, `spdx`, `terms_url` and the exact `facet license accept <model>`
+`command` that unlocks it; a flow whose models are all accepted, or need
+none, is not listed.
 
 Each package installs into `~/.facet/envs/<package>/<version>/`: a
 uv-managed Python, the exact dependency set of the package's `uv.lock`,
@@ -351,8 +358,9 @@ bit set on the declared `bin`.
 Nothing is written or downloaded before the doctor's readiness checks
 (compatibility, platform, RAM, disk, GPU, host libraries — plus the
 package's own `doctor` verb at quick depth when it is already installed)
-and the licence check pass; a model needing acceptance fails with the
-exact `facet license accept <model>` command instead. A `doctor` row that
+pass. Acceptance never blocks a pull: a model needing it is skipped, its
+pull record reads `locked` with the exact `facet license accept <model>`
+command, and the locked flows print with their unlock commands. A `doctor` row that
 names one of the package's declared `[[secrets]]` credentials never fails
 the pull: after the installed line the pull prints
 `sign in with facet auth login <package>` while one of its required
@@ -368,11 +376,12 @@ Lock: exclusive.
 Exit codes: `0` (`already installed` is also `0`, and a declined
 confirmation installs nothing with `0`); `2` a name neither a facet nor a
 package carries, mixing positional names with `--package`, or naming
-nothing; `4` a model's terms are not accepted; `5` a readiness check
+nothing; `5` a readiness check
 fails, or the packages to install need more disk than is free under the
 facet home; `8` the environment build, a model download or its hash
 failed; `11` a multi-package plan without a terminal to confirm it and no
-`--yes` or `--plan`.
+`--yes` or `--plan`. Acceptance never fails a pull; it fails a run of a
+locked flow with `4` until the owner accepts.
 
 ## `facet list`
 

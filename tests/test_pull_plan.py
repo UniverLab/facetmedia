@@ -619,7 +619,16 @@ def test_plan_text_row_prints_no_models_when_all_are_present(
     assert "  disk 40.0 GB  models 0 GB  install: fits this machine\n" in out
 
 
-ENTRY_KEYS = {"name", "version", "disk_gb", "model_download_bytes", "install", "forced", "reason"}
+ENTRY_KEYS = {
+    "name",
+    "version",
+    "disk_gb",
+    "model_download_bytes",
+    "install",
+    "forced",
+    "reason",
+    "locked_flows",
+}
 
 
 def test_plan_json_row_carries_exactly_the_new_keys(use_registry, monkeypatch, capsys) -> None:

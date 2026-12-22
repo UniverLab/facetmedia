@@ -27,6 +27,15 @@ or `null` when it declares none), and `facet list
 `index.toml` declares them. Both are additive, so no consumer written
 against this version needs to change.
 
+A pull whose package ships a model with terms reports the flows that stay
+locked until the owner accepts: `data.locked_flows` on a single-package
+pull, and `locked_flows` on every `data.plan` row of a planned pull. Each
+entry names the locked `capability` and, per locking model, its `id`,
+`spdx`, `terms_url` and the exact `facet license accept <model>` `command`
+that unlocks it. A pulled model that stays locked carries `"status":
+"locked"` with the same `command` in its `models` record; `downloaded` and
+`present` keep their meaning.
+
 An experimental package carries `"experimental": true` on its row: the
 `facet pull` plan, installed and skipped entries (and single-package pull
 `data`), `facet list` rows, `facet describe`, the skill state (core facet
