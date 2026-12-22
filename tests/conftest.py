@@ -59,7 +59,7 @@ def _facet_home_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def fake_github(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeGitHub]:
     """Serve both GitHub endpoints locally and point facet at them."""
     server = FakeGitHub().start()
-    monkeypatch.setenv("FACET_GITHUB_API", server.base)
+    monkeypatch.setenv("FACET_GITHUB_GIT", server.base)
     monkeypatch.setenv("FACET_GITHUB_CODELOAD", server.base)
     monkeypatch.delenv("FACET_REGISTRY", raising=False)
     monkeypatch.delenv("FACET_REGISTRY_REF", raising=False)

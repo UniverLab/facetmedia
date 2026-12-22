@@ -21,6 +21,7 @@ from facetmedia import installed, introspect, prune, update, updates
 from facetmedia.cli import main
 from facetmedia.home import Home
 from facetmedia.registry import load_registry
+from tests.registry_server import build_refs
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -73,16 +74,19 @@ def _stamp(hours_ago: float = 0.0) -> str:
 def _fake_urlopen(
     monkeypatch: pytest.MonkeyPatch,
     calls: list[str],
-    bodies: dict[str, str] | None = None,
+    bodies: dict[str, bytes] | None = None,
 ) -> None:
     """Answer ``urlopen`` by URL substring, recording every request."""
-    answers = bodies or {"commits/": COMMIT, "packages/echo/package.toml": ECHO_AVAILABLE}
+    answers = bodies or {
+        "info/refs": build_refs(COMMIT),
+        "packages/echo/package.toml": ECHO_AVAILABLE.encode("utf-8"),
+    }
 
     def urlopen(request: urllib.request.Request, timeout: float | None = None) -> _Answer:
         calls.append(request.full_url)
         for needle, body in answers.items():
             if needle in request.full_url:
-                return _Answer(body.encode("utf-8"))
+                return _Answer(body)
         raise OSError(f"unexpected url: {request.full_url}")
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
@@ -183,7 +187,7 @@ def test_the_check_resolves_the_recorded_ref_and_stores_the_updates(
 
     updates.maybe_check(home)
 
-    assert calls[0].endswith(f"/commits/{REF}")
+    assert calls[0].endswith("/info/refs?service=git-upload-pack")
     assert calls[1] == f"{RAW_BASE}/{COMMIT}/packages/echo/package.toml"
     state = _read(home, "update-check.json")
     assert state["ref"] == REF
@@ -266,7 +270,7 @@ def test_a_failure_to_resolve_stores_the_failed_flag_and_raises_nothing(
 ) -> None:
     _registry(monkeypatch)
     _checking(monkeypatch)
-    monkeypatch.setenv("FACET_GITHUB_API", "http://127.0.0.1:1")
+    monkeypatch.setenv("FACET_GITHUB_GIT", "http://127.0.0.1:1")
     home = _home()
     _recorded_echo(home)
 
@@ -282,7 +286,7 @@ def test_a_failed_check_does_not_change_the_verb(
 ) -> None:
     _registry(monkeypatch)
     _checking(monkeypatch)
-    monkeypatch.setenv("FACET_GITHUB_API", "http://127.0.0.1:1")
+    monkeypatch.setenv("FACET_GITHUB_GIT", "http://127.0.0.1:1")
     home = _home()
     _recorded_echo(home)
 

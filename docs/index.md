@@ -176,8 +176,15 @@ facet update --ref <40-hex commit>  # pin one commit
   always pinned and never moves silently: `state/registry.json` records the
   commit, and every later command reads that snapshot offline until the
   next `facet update`.
-- The GitHub API resolve counts against the anonymous limit (60 requests an
-  hour per IP); `GITHUB_TOKEN` is sent when set and lifts the limit.
+- A branch or tag is resolved through git smart HTTP
+  (`info/refs?service=git-upload-pack`), never `api.github.com`, and a
+  40-hex commit skips resolution altogether; the archive is then fetched for
+  that exact commit. `GITHUB_TOKEN` is optional and used only when already
+  set in the environment to raise limits.
+- When the network is down or a host rate-limits the fetch, `facet update`
+  exits `8`, reports any reset time (`X-RateLimit-Reset` or `Retry-After`),
+  and keeps the previously pinned snapshot in place. Keep working offline
+  with the pinned snapshot or pass `FACET_REGISTRY=/path/to/checkout`.
 
 For development and tests, `FACET_REGISTRY=/path/to/checkout` selects a
 local checkout instead — facet validates it, as `facet registry validate`

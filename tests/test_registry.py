@@ -352,5 +352,8 @@ def test_registry_dir_no_snapshot_raises(
     with pytest.raises(FacetError) as exc:
         registry_dir()
     assert exc.value.code == "download_failed"
-    assert exc.value.hint == "run facet update when online"
+    assert exc.value.hint == (
+        "run facet update when online, or use the pinned snapshot "
+        "or FACET_REGISTRY=/path/to/checkout"
+    )
     assert "fetching the registry (first use)" in capsys.readouterr().err

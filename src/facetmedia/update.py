@@ -6,12 +6,13 @@ is downloaded, and it is kept as an immutable snapshot under
 ``<home>/registry/<commit>/``.  Everything facet does afterwards reads that
 snapshot, offline, and asset records can name the commit they came from.
 
-``FACET_GITHUB_API`` and ``FACET_GITHUB_CODELOAD`` replace the two GitHub base
+``FACET_GITHUB_GIT`` and ``FACET_GITHUB_CODELOAD`` replace the two GitHub base
 URLs.  They exist for the tests and for nothing else.
 """
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import http.client
 import os
@@ -19,10 +20,10 @@ import shutil
 import tarfile
 import tempfile
 import urllib.error
-import urllib.parse
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.message import Message
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Final
 
@@ -53,13 +54,18 @@ __all__ = [
 REPO: Final[str] = "UniverLab/facetmedia-registry"
 SOURCE: Final[str] = f"https://github.com/{REPO}"
 DEFAULT_REF: Final[str] = "main"
-API_BASE: Final[str] = "https://api.github.com"
+GIT_BASE: Final[str] = "https://github.com"
+GIT_SERVICE: Final[str] = "git-upload-pack"
+GIT_ACCEPT: Final[str] = "application/x-git-upload-pack-advertisement"
 CODELOAD_BASE: Final[str] = "https://codeload.github.com"
 COMPLETE: Final[str] = ".complete"
 COMMIT_HEX_LEN: Final[int] = 40
+PKT_LEN_BYTES: Final[int] = 4
 TIMEOUT_S: Final[float] = 60.0
 ARCHIVE_SUFFIX: Final[str] = ".tar.gz"
-HINT: Final[str] = "run facet update when online"
+HINT: Final[str] = (
+    "run facet update when online, or use the pinned snapshot or FACET_REGISTRY=/path/to/checkout"
+)
 #: GitHub's status for a quota that is already spent (429 has no Remaining header).
 RATE_LIMITED_STATUS: Final[int] = 429
 #: Where the ref `facet update` resolved came from, as the caller observed it.
@@ -82,20 +88,14 @@ def resolve_ref(ref: str, timeout: float = TIMEOUT_S) -> str:
     ``timeout`` bounds the request; the update check passes the time it has
     left, everything else keeps the default.
     """
-    url = f"{_base('FACET_GITHUB_API', API_BASE)}/repos/{REPO}/commits/{_quote(ref)}"
-    answer = (
-        _get(url, accept="application/vnd.github.sha", timeout=timeout)
-        .decode("utf-8", "replace")
-        .strip()
-    )
-    if not is_commit(answer):
-        raise FacetError(
-            "download_failed",
-            f"{ref}: GitHub returned no commit",
-            hint=HINT,
-            details={"ref": ref, "answer": answer[:80]},
-        )
-    return answer.lower()
+    if is_commit(ref):
+        return ref.lower()
+    url = f"{_base('FACET_GITHUB_GIT', GIT_BASE)}/{REPO}.git/info/refs?service={GIT_SERVICE}"
+    body = _get(url, accept=GIT_ACCEPT, timeout=timeout, git_auth=True)
+    refs = _parse_git_refs(_parse_pkt_lines(body, ref))
+    if not refs:
+        raise _bad_git_answer(ref, body.decode("utf-8", "replace"))
+    return _lookup_ref(refs, ref)
 
 
 def download_archive(home: Home, commit: str) -> Path:
@@ -219,9 +219,75 @@ def _base(variable: str, fallback: str) -> str:
     return (os.environ.get(variable) or fallback).rstrip("/")
 
 
-def _quote(ref: str) -> str:
-    """``ref`` for a URL path, keeping the ``/`` of a branch name."""
-    return urllib.parse.quote(ref, safe="/")
+def _bad_git_answer(ref: str, answer: str) -> FacetError:
+    return FacetError(
+        "download_failed",
+        f"{ref}: GitHub returned no commit",
+        hint=HINT,
+        details={"ref": ref, "answer": answer[:80]},
+    )
+
+
+def _is_hex(data: bytes) -> bool:
+    return all(byte in b"0123456789abcdefABCDEF" for byte in data)
+
+
+def _parse_pkt_lines(body: bytes, ref: str) -> list[bytes]:
+    """Decode git smart HTTP pkt-lines, skipping flush (``0000``) markers."""
+    lines: list[bytes] = []
+    pos = 0
+    total = len(body)
+    while pos < total:
+        if pos + PKT_LEN_BYTES > total:
+            raise _bad_git_answer(ref, body[pos:].decode("utf-8", "replace"))
+        prefix = body[pos : pos + PKT_LEN_BYTES]
+        if not _is_hex(prefix):
+            raise _bad_git_answer(ref, body[pos:].decode("utf-8", "replace"))
+        length = int(prefix, 16)
+        if length == 0:
+            pos += PKT_LEN_BYTES
+            continue
+        if length < PKT_LEN_BYTES or pos + length > total:
+            raise _bad_git_answer(ref, body[pos:].decode("utf-8", "replace"))
+        lines.append(body[pos + PKT_LEN_BYTES : pos + length])
+        pos += length
+    return lines
+
+
+def _parse_git_refs(lines: list[bytes]) -> dict[str, str]:
+    """Extract ``ref -> commit`` pairs from decoded git advertisement lines."""
+    refs: dict[str, str] = {}
+    for raw in lines:
+        if raw.startswith(b"#"):
+            continue
+        text = raw.decode("utf-8", "replace").rstrip("\r\n")
+        if "\x00" in text:
+            text = text.split("\x00", 1)[0]
+        sha, sep, rest = text.partition(" ")
+        if not sep:
+            continue
+        name = rest.strip()
+        if name and is_commit(sha):
+            refs[name] = sha.lower()
+    return refs
+
+
+def _lookup_ref(refs: dict[str, str], ref: str) -> str:
+    """Pick the commit for ``ref``, preferring branches and peeled tags."""
+    candidates: list[str] = []
+    if ref == "HEAD":
+        candidates.append("HEAD")
+    candidates.extend([f"refs/heads/{ref}", f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}", ref])
+    for name in candidates:
+        commit = refs.get(name)
+        if commit is not None:
+            return commit
+    raise FacetError(
+        "download_failed",
+        f"{ref}: ref not found in registry",
+        hint=HINT,
+        details={"ref": ref},
+    )
 
 
 def _token() -> str | None:
@@ -239,19 +305,41 @@ def _headers(accept: str | None) -> dict[str, str]:
     return headers
 
 
-def _get(url: str, accept: str | None = None, timeout: float = TIMEOUT_S) -> bytes:
+def _git_headers(accept: str | None) -> dict[str, str]:
+    headers = {"User-Agent": f"facetmedia/{__version__}"}
+    if accept is not None:
+        headers["Accept"] = accept
+    token = _token()
+    if token is not None:
+        encoded = base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii")
+        headers["Authorization"] = f"Basic {encoded}"
+    return headers
+
+
+def _get(
+    url: str,
+    accept: str | None = None,
+    timeout: float = TIMEOUT_S,
+    *,
+    git_auth: bool = False,
+) -> bytes:
     """Fetch ``url`` and return its body."""
-    with _opened(url, accept, timeout) as response:
+    with _opened(url, accept, timeout, git_auth=git_auth) as response:
         return bytes(response.read())
 
 
 @contextlib.contextmanager
 def _opened(
-    url: str, accept: str | None, timeout: float = TIMEOUT_S
+    url: str,
+    accept: str | None,
+    timeout: float = TIMEOUT_S,
+    *,
+    git_auth: bool = False,
 ) -> Iterator[http.client.HTTPResponse]:
     """Open ``url``, turning every network failure into ``download_failed``."""
+    headers = _git_headers(accept) if git_auth else _headers(accept)
     try:
-        with open_checked_url(url, headers=_headers(accept), timeout=timeout) as response:
+        with open_checked_url(url, headers=headers, timeout=timeout) as response:
             yield response
     except urllib.error.HTTPError as exc:
         rate_limited = _rate_limit_error(url, exc)
@@ -267,6 +355,54 @@ def _failed(url: str, why: str) -> FacetError:
     return FacetError("download_failed", f"{url}: {why}", hint=HINT, details={"url": url})
 
 
+def _format_utc(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_epoch(raw: str) -> str | None:
+    try:
+        return _format_utc(datetime.fromtimestamp(int(raw.strip()), tz=UTC))
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _parse_retry_after(raw: str) -> str | None:
+    value = raw.strip()
+    if not value:
+        return None
+    try:
+        seconds = int(value)
+    except ValueError:
+        try:
+            moment = parsedate_to_datetime(value)
+        except (TypeError, ValueError, IndexError):
+            return None
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        return _format_utc(moment)
+    if seconds < 0:
+        return None
+    try:
+        return _format_utc(datetime.now(UTC) + timedelta(seconds=seconds))
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _parse_reset(headers: Message | None) -> str | None:
+    """Parse ``X-RateLimit-Reset`` or ``Retry-After`` into a UTC ISO timestamp."""
+    if headers is None:
+        return None
+    raw_epoch = headers.get("X-RateLimit-Reset")
+    if raw_epoch is not None:
+        parsed = _parse_epoch(raw_epoch)
+        if parsed is not None:
+            return parsed
+    raw_retry = headers.get("Retry-After")
+    if raw_retry is not None:
+        return _parse_retry_after(raw_retry)
+    return None
+
+
 def _rate_limit_error(url: str, exc: urllib.error.HTTPError) -> FacetError | None:
     """The GitHub rate-limit failure for ``exc``, or ``None`` for any other HTTP error."""
     if exc.code not in (403, 429):
@@ -275,21 +411,13 @@ def _rate_limit_error(url: str, exc: urllib.error.HTTPError) -> FacetError | Non
     remaining = headers.get("X-RateLimit-Remaining") if headers is not None else None
     if exc.code != RATE_LIMITED_STATUS and (remaining is None or remaining.strip() != "0"):
         return None
-    raw = headers.get("X-RateLimit-Reset") if headers is not None else None
-    reset: str | None = None
-    if raw is not None:
-        try:
-            reset = datetime.fromtimestamp(int(raw), tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        except (ValueError, OverflowError, OSError):
-            reset = None  # an unreadable reset is reported as null
+    reset = _parse_reset(headers)
     message = f"{url}: GitHub rate limit reached"
     if reset is not None:
         message = f"{message} (retry after {reset})"
-    hint = (
-        "retry after the reset"
-        if _token() is not None
-        else "set GITHUB_TOKEN to a GitHub token to lift the limit, or retry after the reset"
-    )
+    hint = "retry after the reset, or use the pinned snapshot or FACET_REGISTRY=/path/to/checkout"
+    if _token() is None:
+        hint = f"{hint}, or set GITHUB_TOKEN to raise the limit"
     return FacetError(
         "download_failed",
         message,

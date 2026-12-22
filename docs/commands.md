@@ -126,8 +126,14 @@ registry 3decd7089bfbc7196d08851df7221c4ccf76d635 (ref feature/v0.1)
 Each package line names whether its version differs from the previous
 snapshot **or** its files changed under the same version, meaning its next
 `pull` or `run` rebuilds the environment: a registry fix that keeps the
-version and the lock still reaches an installed package. The GitHub
-resolve counts against the anonymous API limit; `GITHUB_TOKEN` lifts it.
+version and the lock still reaches an installed package. A branch or tag is
+resolved via git smart HTTP (`info/refs?service=git-upload-pack`), never
+`api.github.com`, and a 40-hex commit is used as given with no lookup;
+`GITHUB_TOKEN` is optional and sent only when set (Basic auth for git HTTP,
+Bearer for archive downloads). When the network is down or a host rate-limits
+the fetch, the error reports any reset time, exits `8`, and leaves the
+previously pinned snapshot in use; use that pinned snapshot or set
+`FACET_REGISTRY=/path/to/checkout`.
 Installing environments is never touched.
 Lock: exclusive (`update` is the writer the other heavy verbs wait for).
 

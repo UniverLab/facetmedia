@@ -1,8 +1,9 @@
-"""A local stand-in for the two GitHub endpoints ``facet update`` calls.
+"""A local stand-in for the GitHub endpoints ``facet update`` calls.
 
-The tests never touch the network: ``FakeGitHub`` serves the commit lookup and
-the ``tar.gz`` archive from 127.0.0.1, and the caller points
-``FACET_GITHUB_API`` and ``FACET_GITHUB_CODELOAD`` at it.
+The tests never touch the network: ``FakeGitHub`` serves the git smart HTTP
+reference advertisement, the legacy commit lookup, and the ``tar.gz`` archive
+from 127.0.0.1, and the caller points ``FACET_GITHUB_GIT`` and
+``FACET_GITHUB_CODELOAD`` (or ``FACET_GITHUB_API`` as a trap) at it.
 
 The archive is built from ``tests/fixtures/registry`` at test time, so it
 always matches the registry checkouts the rest of the suite uses.
@@ -28,8 +29,38 @@ TOP: Final[str] = "facetmedia-registry-0123456"
 #: Port 1 on loopback has no listener, so a request is refused immediately.
 DEAD_BASE: Final[str] = "http://127.0.0.1:1"
 
+GIT_ROUTE: Final[str] = f"/{REPO}.git/info/refs"
 API_ROUTE: Final[str] = f"/repos/{REPO}/commits/"
 ARCHIVE_ROUTE: Final[str] = f"/{REPO}/tar.gz/"
+
+
+def _pkt(payload: bytes) -> bytes:
+    """Format one git pkt-line with its 4-hex length prefix."""
+    return f"{len(payload) + 4:04x}".encode("ascii") + payload
+
+
+def build_refs(commit: str, refs: dict[str, str] | None = None) -> bytes:
+    """A git smart HTTP ``git-upload-pack`` reference advertisement."""
+    entries = (
+        refs
+        if refs is not None
+        else {
+            "HEAD": commit,
+            "refs/heads/main": commit,
+            "refs/heads/feature/v0.1": commit,
+        }
+    )
+    parts = [_pkt(b"# service=git-upload-pack\n"), b"0000"]
+    first = True
+    for name, sha in entries.items():
+        if first:
+            line = f"{sha} {name}\x00multi_ack thin-pack side-band\n".encode()
+            first = False
+        else:
+            line = f"{sha} {name}\n".encode()
+        parts.append(_pkt(line))
+    parts.append(b"0000")
+    return b"".join(parts)
 
 
 def _add_file(tar: tarfile.TarFile, name: str, data: bytes) -> None:
@@ -114,19 +145,28 @@ def archive_with_file_top(top: str = TOP) -> bytes:
 
 
 def dead_urls(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Point both GitHub bases at a closed port: every fetch is refused."""
+    """Point all GitHub bases at a closed port: every fetch is refused."""
+    monkeypatch.setenv("FACET_GITHUB_GIT", DEAD_BASE)
     monkeypatch.setenv("FACET_GITHUB_API", DEAD_BASE)
     monkeypatch.setenv("FACET_GITHUB_CODELOAD", DEAD_BASE)
 
 
 class FakeGitHub:
-    """The commit endpoint and the archive endpoint, with request counters."""
+    """The git smart HTTP, legacy API, and archive endpoints, with counters."""
 
-    def __init__(self, commit: str = COMMIT, archive: bytes | None = None) -> None:
+    def __init__(
+        self,
+        commit: str = COMMIT,
+        archive: bytes | None = None,
+        refs: dict[str, str] | None = None,
+    ) -> None:
         self.commit = commit
         self.archive_commit = COMMIT
         self.archive = build_archive() if archive is None else archive
+        self.refs: dict[str, str] | None = refs
+        self.raw_git_body: bytes | None = None
         self.requests: list[tuple[str, dict[str, str]]] = []
+        self.git_hits = 0
         self.api_hits = 0
         self.archive_hits = 0
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -163,6 +203,20 @@ class FakeGitHub:
         path = handler.path
         headers = {name.lower(): value for name, value in handler.headers.items()}
         self.requests.append((path, headers))
+        if path == f"{GIT_ROUTE}?service=git-upload-pack":
+            self.git_hits += 1
+            body = (
+                self.raw_git_body
+                if self.raw_git_body is not None
+                else build_refs(self.commit, self.refs)
+            )
+            self._reply(
+                handler,
+                200,
+                body,
+                "application/x-git-upload-pack-advertisement",
+            )
+            return
         if path.startswith(API_ROUTE):
             self.api_hits += 1
             self._reply(handler, 200, self.commit.encode("ascii"), "text/plain")
