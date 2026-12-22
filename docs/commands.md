@@ -1077,7 +1077,7 @@ with its recorded `<metric> <measured> (threshold <T>)` reason and states
 `Delivered to <out_dir>.`, `details.assets` lists the failed asset paths,
 `hint` is `facet check <first failed asset>`), the run log records one
 warning line per failed asset with the same reason, text output appends the
-reason to the failed asset's line before `out <dir>`, and the exit code is
+reason to the failed asset's line when the record carries metrics before `out <dir>`, and the exit code is
 3; `facet example --run` inherits the same envelope. Lock:
 every run holds `state/lock` (shared, or exclusive with `--ephemeral`,
 whose cleanup on failure waits on `state/lock` and warns instead of
