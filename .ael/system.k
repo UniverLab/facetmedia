@@ -143,20 +143,19 @@ ael.Invariant("env_isolation") {
 
 impl.Bind(ref.component("cli")) {
     owns = [
-        impl.glob("src/facetmedia/cli.py")
-        impl.glob("src/facetmedia/cli_parser.py")
+        impl.glob("src/facetmedia/cli*.py")
         impl.glob("src/facetmedia/review*.py")
-        impl.glob("src/facetmedia/entry.py")
-        impl.glob("src/facetmedia/theme.py")
-        impl.glob("src/facetmedia/banner.py")
-        impl.glob("src/facetmedia/wizard.py")
-        impl.glob("scripts/make_banner.py")
+        impl.glob("src/facetmedia/entry*.py")
+        impl.glob("src/facetmedia/theme*.py")
+        impl.glob("src/facetmedia/banner*.py")
+        impl.glob("src/facetmedia/wizard*.py")
+        impl.glob("scripts/make_banner*.py")
     ]
 }
 
 impl.Bind(ref.component("contract")) {
     owns = [
-        impl.glob("src/facetmedia/contract.py")
+        impl.glob("src/facetmedia/contract*.py")
         impl.glob("src/facetmedia/__init__.py")
         impl.glob("src/facetmedia/__main__.py")
     ]
@@ -166,15 +165,13 @@ impl.Bind(ref.component("contract")) {
 impl.Bind(ref.component("registry")) {
     owns = [
         impl.glob("src/facetmedia/registry*.py")
-        impl.glob("src/facetmedia/installed.py")
-        impl.glob("src/facetmedia/lock.py")
+        impl.glob("src/facetmedia/installed*.py")
+        impl.glob("src/facetmedia/lock*.py")
         impl.glob("src/facetmedia/manifest/**")
-        impl.glob("src/facetmedia/update.py")
-        impl.glob("src/facetmedia/updates.py")
-        impl.glob("src/facetmedia/skill.py")
-        impl.glob("src/facetmedia/shared.py")
-        impl.glob("src/facetmedia/licenses.py")
-        impl.glob("src/facetmedia/license_accept.py")
+        impl.glob("src/facetmedia/update*.py")
+        impl.glob("src/facetmedia/skill*.py")
+        impl.glob("src/facetmedia/shared*.py")
+        impl.glob("src/facetmedia/license*.py")
     ]
 }
 
@@ -182,64 +179,62 @@ impl.Bind(ref.component("env_runners")) {
     owns = [
         impl.glob("src/facetmedia/env/**")
         impl.glob("src/facetmedia/runner.py")
-        impl.glob("src/facetmedia/runner_open.py")
-        impl.glob("src/facetmedia/runner_result.py")
-        impl.glob("src/facetmedia/runner_tool.py")
-        impl.glob("src/facetmedia/host_freecad_run.py")
+        impl.glob("src/facetmedia/runner_open*.py")
+        impl.glob("src/facetmedia/runner_result*.py")
+        impl.glob("src/facetmedia/runner_tool*.py")
+        impl.glob("src/facetmedia/host_freecad_run*.py")
     ]
 }
 
 impl.Bind(ref.component("runner_sdk")) {
-    owns = [impl.glob("src/facetmedia/runner_sdk.py")]
+    owns = [impl.glob("src/facetmedia/runner_sdk*.py")]
     code = [impl.symbol("secret", file = "src/facetmedia/runner_sdk.py")]
 }
 
 impl.Bind(ref.component("publish_auth")) {
     owns = [
-        impl.glob("src/facetmedia/post.py")
-        impl.glob("src/facetmedia/auth.py")
-        impl.glob("src/facetmedia/auth_wizard.py")
+        impl.glob("src/facetmedia/post*.py")
+        impl.glob("src/facetmedia/auth*.py")
     ]
 }
 
 impl.Bind(ref.component("doctor")) {
     owns = [
         impl.glob("src/facetmedia/doctor/**")
-        impl.glob("src/facetmedia/probes.py")
+        impl.glob("src/facetmedia/probes*.py")
     ]
 }
 
 impl.Bind(ref.component("secrets")) {
     owns = [
-        impl.glob("src/facetmedia/secrets.py")
-        impl.glob("src/facetmedia/secret_wizard.py")
-        impl.glob("src/facetmedia/masked_input.py")
-        impl.glob("src/facetmedia/renewals.py")
+        impl.glob("src/facetmedia/secret*.py")
+        impl.glob("src/facetmedia/masked_input*.py")
+        impl.glob("src/facetmedia/renewals*.py")
     ]
     code = [impl.symbol("set_value", file = "src/facetmedia/secrets.py")]
 }
 
 impl.Bind(ref.component("secret_store")) {
-    owns = [impl.glob("src/facetmedia/vault.py")]
+    owns = [impl.glob("src/facetmedia/vault*.py")]
     code = [impl.symbol("try_load", file = "src/facetmedia/vault.py")]
 }
 
 impl.Bind(ref.component("pipeline")) {
     owns = [
         impl.glob("src/facetmedia/run.py")
-        impl.glob("src/facetmedia/check.py")
-        impl.glob("src/facetmedia/record.py")
-        impl.glob("src/facetmedia/plan.py")
-        impl.glob("src/facetmedia/placement.py")
-        impl.glob("src/facetmedia/prune.py")
-        impl.glob("src/facetmedia/pull_summary.py")
+        impl.glob("src/facetmedia/check*.py")
+        impl.glob("src/facetmedia/record*.py")
+        impl.glob("src/facetmedia/plan*.py")
+        impl.glob("src/facetmedia/placement*.py")
+        impl.glob("src/facetmedia/prune*.py")
+        impl.glob("src/facetmedia/pull_summary*.py")
         impl.glob("src/facetmedia/preview*.py")
-        impl.glob("src/facetmedia/example.py")
-        impl.glob("src/facetmedia/introspect.py")
-        impl.glob("src/facetmedia/schema.py")
-        impl.glob("src/facetmedia/config.py")
-        impl.glob("src/facetmedia/home.py")
-        impl.glob("src/facetmedia/progress.py")
+        impl.glob("src/facetmedia/example*.py")
+        impl.glob("src/facetmedia/introspect*.py")
+        impl.glob("src/facetmedia/schema*.py")
+        impl.glob("src/facetmedia/config*.py")
+        impl.glob("src/facetmedia/home*.py")
+        impl.glob("src/facetmedia/progress*.py")
     ]
 }
 
