@@ -659,7 +659,7 @@ to the menu, and runs nothing and asks for no secret. After the
 chosen package's flow ends, the menu shows again with the states
 recomputed, until the person picks `done`, cancels, or nothing is offered.
 When every package declaring a secret is signed in, it prints
-`every package is signed in; sign out with facet auth logout <package>`
+`every package is signed in; sign out with facet auth logout <package>, or renew one with facet auth login <package>`
 and exits `0`. For the chosen package the wizard asks only for the typed
 secrets the `auth` verb does not produce that are not already stored: it
 prints the secret's description and where to get it, reads the value with
@@ -678,17 +678,25 @@ When only the installed package is out of date, it prints
 `<package>: signed in (package out of date)` and does not suggest
 logging out. When the check ends `failed` or `partly set`, the printed
 hint starts with
-`to start over: facet auth logout <package>`, followed by the check's
-detail and fix. The verdict reflects only that package's own readiness
+`to start over: facet auth logout <package>`, or, when every required
+secret is already stored, `to renew: facet auth login <package>` (renewal
+never removes secrets), followed by the check's detail and fix. The verdict reflects only that package's own readiness
 and doctor checks: an unrelated facet-wide failure (for example a state file
 that does not parse) still reports
 `<package>: signed in` with no start-over hint. When no installed package declares a secret, it says so,
 names `facet pull <package>` first, and exits `0`.
 
 With a package, at a terminal and without `--json`, the same per-package
-flow runs for that package alone — unless it is already signed in, which
-prints `<package> is already signed in; sign out first with facet auth
-logout <package>` and exits `0` without running anything. An outdated
+flow runs for that package alone. An already signed-in package is renewed:
+the `auth` verb runs again with the same guidance as a first sign-in, the
+typed secrets already stored are kept and never asked for again, and a
+stored secret the verb produces is replaced only when it returns a new
+value — a cancelled, failed or empty renewal keeps every stored value.
+Renewal never removes secrets; `facet auth logout <package>` does. A
+package with no `auth` verb whose secrets are all typed has nothing to
+renew: it prints `<package> has no sign-in step; its secrets are typed. To
+change one: facet secret set <package> <secret>` and exits `0` without
+changing anything. An outdated
 package exits `0` without running anything or asking for secrets — printing
 `<package> is outdated; run facet pull <package>, then try again` at a
 terminal or off a terminal, and returning `{"package": "<package>", "outdated": true}`

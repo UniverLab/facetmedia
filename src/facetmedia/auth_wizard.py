@@ -204,15 +204,23 @@ def _auth_phase(
             if choice == "skip":
                 return False
             return None
-        names = data.get("secrets")
-        if not isinstance(names, list):
-            print(f"{package.name}: stored ")
-            return True
-        for name in names:
-            if isinstance(name, str):
-                _track(stored, name)
-        print(f"{package.name}: stored {', '.join(sorted(names))}")
+        _report_auth(package, data, stored)
         return True
+
+
+def _report_auth(package: Package, data: dict[str, object], stored: list[str]) -> None:
+    """Print what the ``auth`` verb stored; an empty return keeps every value."""
+    names = data.get("secrets")
+    if not isinstance(names, list):
+        print(f"{package.name}: stored ")
+        return
+    if not names:
+        print(f"{package.name}: nothing renewed; stored values kept")
+        return
+    for name in names:
+        if isinstance(name, str):
+            _track(stored, name)
+    print(f"{package.name}: stored {', '.join(sorted(names))}")
 
 
 def _ask_auth_choice(package: Package) -> str:
@@ -272,10 +280,16 @@ def _package_fully_ok(readiness: dict[str, object], doctor_rows: list[object]) -
 
 
 def _print_start_over(package: Package) -> None:
-    """How to redo the sign-in from scratch after the check did not pass."""
-    theme.console().print(
-        f"[muted]to start over: facet auth logout {escape(package.name)}[/]", soft_wrap=True
-    )
+    """How to redo the sign-in after the check did not pass.
+
+    A package with secrets stored is renewed in place; removing them is the
+    logout, so the hint names the renewal rather than the removal.
+    """
+    if auth._package_state(Home.from_env(), package) == "set":
+        hint = f"to renew: facet auth login {escape(package.name)}"
+    else:
+        hint = f"to start over: facet auth logout {escape(package.name)}"
+    theme.console().print(f"[muted]{hint}[/]", soft_wrap=True)
 
 
 def _only_installed_outdated(readiness: dict[str, object], doctor_rows: list[object]) -> bool:

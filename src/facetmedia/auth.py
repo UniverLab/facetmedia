@@ -50,6 +50,7 @@ __all__ = [
     "handle",
     "logout",
     "pick",
+    "renewal_refusal",
     "resolve_wizard",
 ]
 
@@ -257,7 +258,10 @@ def _installed(registry: Registry, home: Home) -> list[Package]:
 
 
 #: Printed when every package declaring a secret is already fully signed in.
-ALL_SIGNED_IN: Final[str] = "every package is signed in; sign out with facet auth logout <package>"
+ALL_SIGNED_IN: Final[str] = (
+    "every package is signed in; sign out with facet auth logout <package>, "
+    "or renew one with facet auth login <package>"
+)
 
 
 def _package_state(home: Home, package: Package) -> str:
@@ -269,6 +273,20 @@ def _package_state(home: Home, package: Package) -> str:
     if not any(flags):
         return "not set"
     return "partly set"
+
+
+def renewal_refusal(package: Package, home: Home) -> str | None:
+    """Why a fully signed-in package cannot be renewed, or ``None`` when it can.
+
+    Only a package with no ``auth`` verb is refused: its secrets are all typed,
+    so the one way to change a value is ``facet secret set``.
+    """
+    if secrets.has_auth_verb(package) or _package_state(home, package) != "set":
+        return None
+    return (
+        f"{package.name} has no sign-in step; its secrets are typed. "
+        f"To change one: facet secret set {package.name} <secret>"
+    )
 
 
 def _outdated_suffix(name: str, outdated: bool) -> str:

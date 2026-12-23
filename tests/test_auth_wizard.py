@@ -484,29 +484,8 @@ def test_the_package_alias_and_the_login_verb_run_the_same_flow(
     assert "a: signed in" in capsys.readouterr().out
     assert main(["auth", "login", "a"]) == 0
     out = capsys.readouterr().out
-    assert "a is already signed in; sign out first with facet auth logout a" in out
-    assert "a: signed in" not in out
-
-
-def test_named_login_on_a_signed_in_package_refuses_without_running(
-    use_registry, monkeypatch, capsys
-) -> None:
-    root = _auth_registry(use_registry, "a", True)
-    home = Home.from_env()
-    make_installed(home, root, "a")
-    _logged_in(home, root, {"token": "t"})
-    monkeypatch.setattr(sys, "stdin", _TtyIn(""))
-    monkeypatch.setattr(sys, "stdout", _TtyProxy(sys.stdout))
-    monkeypatch.setattr("facetmedia.runner.call", lambda *a, **k: pytest.fail("the auth verb ran"))
-    monkeypatch.setattr("builtins.input", lambda _p="": pytest.fail("prompted when signed in"))
-    monkeypatch.setattr(getpass, "getpass", lambda _p="": pytest.fail("prompted when signed in"))
-    monkeypatch.setattr(
-        "facetmedia.masked_input.read_masked", lambda _p="": pytest.fail("prompted when signed in")
-    )
-    assert main(["auth", "login", "a"]) == 0
-    out = capsys.readouterr().out
-    assert "a is already signed in; sign out first with facet auth logout a" in out
-    assert secrets.env_for(home, load_registry(root).packages["a"]) == {"FACET_SECRET_TOKEN": "t"}
+    assert "already signed in" not in out
+    assert "a: signed in" in out
 
 
 def test_two_packages_without_a_verb_word_is_invalid_input(
@@ -819,8 +798,8 @@ def test_failed_prints_detail_and_fix(use_registry, monkeypatch, capsys) -> None
     assert main(["auth", "login", "a"]) == 0
     out = capsys.readouterr().out
     assert f"a: {wizard_module.FAILED}" in out
-    assert "to start over: facet auth logout a" in out
-    assert out.index("to start over: facet auth logout a") < out.index("missing: m1")
+    assert "to renew: facet auth login a" in out
+    assert out.index("to renew: facet auth login a") < out.index("missing: m1")
     assert "missing: m1" in out
     assert "facet pull a" in out
     assert wizard_module.SIGNED_IN not in out
@@ -1212,7 +1191,7 @@ def test_styled_wizard_marks_prompts_signed_in_and_hints(use_registry, monkeypat
     assert "a token:" in out
     assert "where to get it:" in out
     assert "the [provider] console" in out
-    assert "to start over: facet auth logout a" in out
+    assert "to renew: facet auth login a" in out
     assert "\x1b[1ma: failed\x1b[0m" in out
 
 
@@ -1325,7 +1304,7 @@ def test_outdated_plus_other_readiness_failure_stays_failed(
     assert main(["auth", "login", "a"]) == 0
     out = capsys.readouterr().out
     assert f"a: {wizard_module.FAILED}" in out
-    assert "to start over:" in out
+    assert "to renew: facet auth login a" in out
     assert "package out of date:" not in out
 
 
@@ -1347,7 +1326,7 @@ def test_outdated_plus_doctor_row_failure_stays_failed(use_registry, monkeypatch
     assert main(["auth", "login", "a"]) == 0
     out = capsys.readouterr().out
     assert f"a: {wizard_module.FAILED}" in out
-    assert "to start over:" in out
+    assert "to renew: facet auth login a" in out
     assert "package out of date:" not in out
 
 
@@ -1369,7 +1348,7 @@ def test_outdated_with_unset_secrets_stays_partly_set(use_registry, monkeypatch,
     assert main(["auth", "login", "a"]) == 0
     out = capsys.readouterr().out
     assert f"a: {wizard_module.PARTLY_SET}" in out
-    assert "to start over:" in out
+    assert "to renew: facet auth login a" in out
     assert "package out of date:" not in out
 
 
@@ -1405,7 +1384,7 @@ def test_login_missing_package_entry_stays_failed(use_registry, monkeypatch, cap
     assert main(["auth", "login", "a"]) == 0
     out = capsys.readouterr().out
     assert f"a: {wizard_module.PARTLY_SET}" in out
-    assert "to start over:" in out
+    assert "to renew: facet auth login a" in out
     assert wizard_module.SIGNED_IN not in out
 
 
@@ -1734,9 +1713,7 @@ def test_package_state_partly_set_and_all_optional(use_registry) -> None:
     assert auth_module._package_state(home, pkg_b) == "set"
 
 
-def test_optional_secret_unset_excluded_from_picker_and_named_login(
-    use_registry, monkeypatch, capsys
-) -> None:
+def test_optional_secret_unset_excluded_from_the_picker(use_registry, monkeypatch, capsys) -> None:
     root = _auth_registry(use_registry, "a", True)
     _append_secret(root, "a", "refresh", "the refresh token", required=False)
     home = Home.from_env()
@@ -1756,6 +1733,3 @@ def test_optional_secret_unset_excluded_from_picker_and_named_login(
     monkeypatch.setattr("facetmedia.runner.call", lambda *a, **k: pytest.fail("runner called"))
     assert main(["auth"]) == 0
     assert auth_module.ALL_SIGNED_IN in capsys.readouterr().out
-    assert main(["auth", "login", "a"]) == 0
-    out = capsys.readouterr().out
-    assert "a is already signed in; sign out first with facet auth logout a" in out

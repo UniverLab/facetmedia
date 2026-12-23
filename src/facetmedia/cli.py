@@ -268,17 +268,15 @@ def _handle_auth_login(args: argparse.Namespace, target: str | None) -> int:
 
 
 def _handle_named_login(args: argparse.Namespace, target: str, wait: bool, timeout_s: float) -> int:
-    """Guide the named package, refusing one that is already fully signed in."""
+    """Guide the named package; a fully signed-in one renews its sign-in."""
     package = auth.resolve_wizard(target)
     home = Home.from_env()
     if auth._is_outdated(package, home):
         print(f"{package.name} is outdated; run facet pull {package.name}, then try again")
         return 0
-    if auth._package_state(home, package) == "set":
-        print(
-            f"{package.name} is already signed in; "
-            f"sign out first with facet auth logout {package.name}"
-        )
+    refusal = auth.renewal_refusal(package, home)
+    if refusal is not None:
+        print(refusal)
         return 0
     auth_wizard.run_packages(
         [package.name],
