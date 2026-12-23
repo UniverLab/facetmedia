@@ -197,5 +197,5 @@ acceptance prints nothing — no news is the clean news.
 
 The acceptance state of one capability's models is also visible up front:
 `facet describe <capability>` reports per model its `spdx`,
-`commercial_use`, `requires_acceptance` and whether it is already
-`accepted` (see [commands.md](commands.md#facet-describe)).
+`commercial_use`, `commercial_cap`, `requires_acceptance` and whether it is
+already `accepted` (see [commands.md](commands.md#facet-describe)).
