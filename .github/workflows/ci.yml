@@ -18,4 +18,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: npx -y @0xff-ai/ael@0.2.0 check --strict
+        with:
+          fetch-depth: 0
+      - run: bash scripts/ael_check.sh

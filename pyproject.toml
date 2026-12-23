@@ -1,6 +1,6 @@
 [project]
 name = "facetmedia"
-version = "0.1.0b3"
+version = "0.1.0b4"
 description = "Creation tools for agents: isolated, verifiable, license-aware (internal preview)."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -74,6 +74,7 @@ strict = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+tmp_path_retention_policy = "failed"
 
 # fixture package runners are not facet's code.
 [tool.deptry]

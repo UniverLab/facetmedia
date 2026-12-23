@@ -134,6 +134,7 @@ class Model:
     requires_acceptance: bool
     bytes: int
     terms_url: str = ""
+    commercial_cap: str = ""
     url: str = ""
     sha256: str = ""
     path: str = ""
@@ -270,6 +271,8 @@ class Capability:
     thresholds: Mapping[str, float] = dc_field(default_factory=dict)
     viewer: str = "generic"
     models: tuple[str, ...] | None = None
+    flow_input: str | None = None
+    flow_models: Mapping[str, tuple[str, ...]] = dc_field(default_factory=dict)
     verify_uses_server: bool = False
     outward: bool = False
     i18n: Mapping[str, str] = dc_field(default_factory=dict)
@@ -331,6 +334,7 @@ class Package:
     binary: Binary | None = None
     tier_group: str = ""
     tier: str = ""
+    experimental: bool = False
 
     @property
     def dir(self) -> Path:
@@ -384,6 +388,23 @@ def capability_models(package: Package, capability: Capability) -> list[Model]:
     return [model for model in package.models if model.id in wanted]
 
 
+def flow_models_for(package: Package, capability: Capability, value: object) -> list[Model]:
+    """The manifest models one flow value of a capability uses.
+
+    A capability without a ``flow_models`` mapping keeps today's gate:
+    the package-wide listing, or its declared ``models``.  A value the
+    mapping does not name falls back to that same package-wide listing,
+    so an unknown flow stays fail-closed instead of requiring nothing.
+    """
+    if not capability.flow_models or capability.flow_input is None:
+        return capability_models(package, capability)
+    wanted = capability.flow_models.get(value) if isinstance(value, str) else None
+    if wanted is None:
+        return capability_models(package, capability)
+    by_id = {model.id: model for model in package.models}
+    return [by_id[mid] for mid in wanted if mid in by_id]
+
+
 def is_backend(model: Model) -> bool:
     """Whether ``model`` is backend-owned: declared without a source, never fetched."""
     return model.backend
@@ -422,6 +443,14 @@ class Registry:
     packages: Mapping[str, Package]
     facets: Mapping[str, FacetLabel] = dc_field(default_factory=dict)
     skipped: tuple[SkippedPackage, ...] = ()
+    index_experimental: Mapping[str, bool] = dc_field(default_factory=dict)
+
+    def is_experimental(self, name: str) -> bool:
+        """Whether ``name`` is experimental: the index entry wins over the manifest."""
+        if name in self.index_experimental:
+            return self.index_experimental[name]
+        package = self.packages.get(name)
+        return package.experimental if package is not None else False
 
     def package(self, name: str) -> Package | None:
         return self.packages.get(name)

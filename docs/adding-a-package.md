@@ -1,7 +1,7 @@
 ---
 title: Adding a package
 description: "How to write a registry package: its manifest, runner, skill and tests."
-order: 6
+order: 7
 ---
 
 # Adding a package
@@ -77,11 +77,15 @@ label = "Texto"
 
 [[packages]]
 name = "textured"
+experimental = true   # optional, default false
 ```
 
 `version` is `1`. Each entry names one directory under `packages/`; names
 are unique and match `[a-z][a-z0-9-]*`, and the directory's `package.toml`
-`name` must equal it.
+`name` must equal it. An entry may mark its package `experimental`; the flag
+defaults to `false` and must agree with the manifest's own `experimental`
+key — `facet registry validate` rejects a disagreement, naming the
+manifest's `experimental` key.
 
 Each facet in facet's own list (`voice`, `audio`, `image`, `video`, `cad`,
 `text`, `presentation`, `publish`) may carry a `[facets.<facet>]` table with the
@@ -157,16 +161,17 @@ gpu = false           # default false
 ram_gb = 2            # default 0
 vram_gb = 0           # default 0; needs gpu = true when above 0
 disk_gb = 1.2         # default 0
-exclusive = true      # default true: a run takes the facet lock exclusively
+exclusive = true      # default true: an exclusive run waits for other exclusive runs only
 platforms = ["linux"] # default ["linux"]
 host_libs = []        # shared libraries by soname, e.g. "libGL.so.1"
 host_hint = ""        # how a person installs them
 ```
 
 facet never installs host libraries; `host_hint` is what the readiness
-check prints, and `exclusive = false` is what lets several light runs
-overlap. `vram_gb` above 0 needs `gpu = true`; `doctor`, `pull` and `run`
-refuse a machine whose GPU reports less VRAM than the package needs.
+check prints, and `exclusive = false` is what lets a run start without
+waiting for an exclusive run and overlap with other light runs. `vram_gb`
+above 0 needs `gpu = true`; `doctor`, `pull` and `run` refuse a machine
+whose GPU reports less VRAM than the package needs.
 
 ### Tier groups
 
@@ -182,6 +187,24 @@ Both keys are given together or neither is, and `facet registry validate`
 rejects a duplicate `tier` in one group. `facet pull` includes exactly one
 member of each group: the one with the highest declared `vram_gb` that
 fits, and `--tier NAME` prefers that tier even when it does not fit.
+
+### `experimental`
+
+One optional top-level key marks a package experimental:
+
+```toml
+experimental = true   # optional boolean, default false
+```
+
+Any other type is a manifest error naming `experimental`, like other
+malformed fields. The flag is metadata only: it never changes whether a
+verb runs, and pulling or running an experimental package needs no extra
+confirmation. What it promises is the opposite of stability: no stability
+guarantee — the verbs and their output may change between versions. `facet
+pull` labels the package in its plan and summary, `facet list`, `facet
+describe` and `facet doctor` mark it, and the core and package skills say
+it is experimental, all taken from this flag so the surfaces cannot drift
+from it.
 
 ### `[[licenses]]`
 
@@ -205,6 +228,7 @@ spdx = "CC-BY-NC-4.0"
 commercial_use = false          # default false
 requires_acceptance = true      # true for NC models or models with terms
 terms_url = "https://example.com/terms"
+commercial_cap = ""             # optional: the commercial cap, e.g. a revenue limit
 url = "https://example.com/my-weights.safetensors"   # https:// or file://
 sha256 = "<64 lowercase hex characters>"
 bytes = 325505369               # required, positive
@@ -616,12 +640,13 @@ and the package only speaks to its network. It declares three verbs:
   ```python
   @runner.verb("verify")
   def verify(req: Request) -> dict:
-      # req.post names the receipt's network, account, state and posts.
+      # req.post names the receipt's network, account, state, posts, and optional target.
       return {"state": read_state(), "media": read_media()}
   ```
 
 The **receipt** facet writes is `<piece>.post.json`: `network`, `account`,
-`state`, `posts`, `sources`, `cost`, `sent_at` and `verified_at`. `sources`
+`state`, `posts`, optional `target` (for a repost, quote, or reshare — never
+replacing `posts[0].id`), `sources`, `cost`, `sent_at` and `verified_at`. `sources`
 carries each asset the post carried with its record `id` and `generated`,
 which facet derives from the source's own record — a non-empty
 `provenance.models` list means a model made it, and a source with no record
@@ -1161,6 +1186,30 @@ input never declares `models`: the piece selects its model, so the gate
 follows the piece instead. `facet describe` lists the same models the gate
 would ask for: the declared ones, or the package's when the capability has
 a `model` input or declares nothing.
+
+When one capability offers several flows through an enum input (a
+`workflow` input, for example) and only some flows need a licence, the
+capability maps each flow value to the models that flow uses:
+
+```toml
+[capabilities.comfy.inputs.workflow]
+type = "enum"
+values = ["z-image-turbo", "flux-pro"]
+default = "z-image-turbo"
+
+[capabilities.comfy.flow_models]
+z-image-turbo = []
+flux-pro = ["flux3-klein-vae"]
+```
+
+`flow_input` names the enum input (default `"workflow"`); each key must
+be one of its values and each id a `[[models]]` id from the same package,
+or `facet registry validate` rejects the manifest. The run gate then
+requires acceptance only for the models of the flow the piece chose — or
+of the input's default when the piece omits it — and `pull` reports one
+locked row per flow, omitting the flows whose models need no acceptance.
+A flow value the mapping does not name falls back to the package-wide
+gate, so an unknown flow stays fail-closed.
 
 ## The runner protocol
 

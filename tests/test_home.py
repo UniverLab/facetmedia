@@ -21,6 +21,7 @@ from facetmedia.home import (
     uv_env,
     validate_url,
 )
+from tests.conftest import link_python
 
 _ROOT_MODE = 0o700
 
@@ -60,8 +61,19 @@ def test_path_properties() -> None:
     assert home.licenses_file == root / "state" / "licenses.json"
     assert home.lock_file == root / "state" / "lock"
     assert home.lock_json == root / "state" / "lock.json"
+    assert home.run_lock_file == root / "state" / "run.lock"
+    assert home.run_lock_json == root / "state" / "run.lock.json"
     assert home.logs_dir == root / "logs"
     assert home.tmp_dir == root / "tmp"
+
+
+def test_run_lock_paths_live_under_state() -> None:
+    """The run lock and its holder file sit beside the environment lock."""
+    home = _home()
+    assert home.run_lock_file.parent == home.lock_file.parent
+    assert home.run_lock_json.parent == home.lock_json.parent
+    assert home.run_lock_file.name == "run.lock"
+    assert home.run_lock_json.name == "run.lock.json"
 
 
 def test_uv_env_has_every_variable(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -244,3 +256,32 @@ def test_open_checked_url_refuses_untrusted_url_before_urlopen(
     monkeypatch.setattr(urllib.request, "urlopen", _must_not_open)
     with pytest.raises(ValueError, match="unsupported URL scheme or host"):
         open_checked_url("http://example.com/secret")
+
+
+def test_linked_python_dir_passes_ensure_and_filesystem_check(
+    tmp_path: Path, shared_python: Path
+) -> None:
+    """A home whose ``python`` is a link to the shared install stays valid."""
+    home = Home(tmp_path / "linked-home")
+    link_python(home.root, shared_python)
+    assert (home.root / "python").is_symlink()
+
+    home.ensure()
+    same_filesystem_check(home)
+
+    assert (home.root / "python").is_dir()
+
+
+def test_ensure_links_a_fresh_home_to_the_shared_install(
+    tmp_path: Path, shared_python: Path
+) -> None:
+    """First ``ensure`` swaps the empty python dir for the shared install."""
+    first = Home(tmp_path / "first-home")
+    second = Home(tmp_path / "second-home")
+    first.ensure()
+    second.ensure()
+
+    for home in (first, second):
+        assert (home.root / "python").is_symlink()
+        assert (home.root / "python").resolve() == shared_python.resolve()
+    assert first.root != second.root

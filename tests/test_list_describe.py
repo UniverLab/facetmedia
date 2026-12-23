@@ -314,6 +314,7 @@ def test_describe_termsy_reports_models_licences_and_download(
                 "id": "termsy-weights",
                 "spdx": "CC-BY-NC-4.0",
                 "commercial_use": False,
+                "commercial_cap": "",
                 "requires_acceptance": True,
                 "accepted": False,
             }
@@ -731,3 +732,60 @@ def test_piece_example_unsolvable_scalar_array_pattern_comments_out() -> None:
         ),
     )
     assert introspect._piece_example(capability) == "[inputs]\n# set this: codes\n"
+
+
+def _experimental_registry(tmp_path: Path, *, index_only: bool) -> Path:
+    """The fixture registry with echo marked experimental in the index and manifest."""
+    root = tmp_path / "exp-registry"
+    shutil.copytree(FIXTURES, root)
+    if not index_only:
+        manifest = root / "packages" / "echo" / "package.toml"
+        manifest.write_text(
+            "experimental = true\n" + manifest.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    index = root / "index.toml"
+    index.write_text(
+        index.read_text(encoding="utf-8").replace(
+            'name = "echo"\n', 'name = "echo"\nexperimental = true\n'
+        ),
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_experimental_list_row_in_json(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_registry(tmp_path, index_only=False)))
+    assert main(["list", "--available", "--json"]) == 0
+    rows = {row["name"]: row for row in _data(capsys)["packages"]}
+    assert rows["echo"]["experimental"] is True
+    assert "experimental" not in rows["termsy"]
+    assert "experimental" not in rows["future"]
+
+
+def test_experimental_list_line_in_text(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_registry(tmp_path, index_only=False)))
+    assert main(["list", "--available"]) == 0
+    assert "  echo  light  0.1.0  experimental\n" in capsys.readouterr().out
+
+
+def test_experimental_index_entry_alone_marks_the_list_row(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_registry(tmp_path, index_only=True)))
+    assert main(["list", "--available", "--json"]) == 0
+    rows = {row["name"]: row for row in _data(capsys)["packages"]}
+    assert rows["echo"]["experimental"] is True
+
+
+def test_experimental_describe_in_json_and_text(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_registry(tmp_path, index_only=False)))
+    assert main(["describe", "echo.text", "--json"]) == 0
+    assert _data(capsys)["experimental"] is True
+    assert main(["describe", "echo.text"]) == 0
+    assert "experimental:" in capsys.readouterr().out

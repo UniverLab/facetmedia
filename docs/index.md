@@ -37,6 +37,7 @@ guide:
 - [The `--json` contract](contract.md) — the envelope, the error code table
   and the asset record.
 - [Previews](preview.md) — how facet shows an asset to a person or to an agent.
+- [Review marks](review.md) — record a person's corrections beside an asset and resolve them.
 - [Licences](licenses.md) — accepting model terms.
 - [Adding a package](adding-a-package.md) — joining the registry as a
   package author.
@@ -111,11 +112,14 @@ FACET_HOME=/data/facet`. The directory is created on first use:
 └── tmp/                 # scratch, same filesystem, for atomic renames
 ```
 
-Environments are persistent and safe to keep: heavy work takes a
-`state/lock` exclusively, so only one heavy job runs at a time — `update`,
-`pull`, `remove`, `clean`, `license accept` and a run under an exclusive manifest,
-while light runs overlap. A crashed job leaves no stuck lock; the kernel
-holds it. `facet remove` and `facet clean` are how disk comes back when you
+Environments are persistent and safe to keep: two locks share the work.
+`state/lock` guards environments — every run holds it (shared, or
+exclusive for `--ephemeral`), so `update`, `pull`, `remove` and `clean`
+wait while a run is using one. `state/run.lock` serializes heavy runs:
+only a non-dry run under an exclusive manifest takes it exclusively, so
+light runs and `--dry-run` previews start without waiting while one
+runs. A crashed job leaves no stuck lock; the kernel holds both.
+`facet remove` and `facet clean` are how disk comes back when you
 want it back, with one exception: a package's own data under
 `data/<package>/` — the state a package keeps between runs — survives both,
 and deleting that directory by hand is the only way to discard it. Every
@@ -172,8 +176,17 @@ facet update --ref <40-hex commit>  # pin one commit
   always pinned and never moves silently: `state/registry.json` records the
   commit, and every later command reads that snapshot offline until the
   next `facet update`.
-- The GitHub API resolve counts against the anonymous limit (60 requests an
-  hour per IP); `GITHUB_TOKEN` is sent when set and lifts the limit.
+- A branch or tag is resolved through git smart HTTP
+  (`info/refs?service=git-upload-pack`), never `api.github.com`, and a
+  40-hex commit skips resolution altogether; the archive is then fetched for
+  that exact commit. `GITHUB_TOKEN` is optional and used only when already
+  set in the environment to raise limits.
+- When a host rate-limits or the network is down during `facet update` (or a
+  first-use fetch by commands such as `facet list` or `facet pull`), facet
+  exits `8` and keeps any previously pinned snapshot in place. Rate-limit
+  errors include any reset time (`X-RateLimit-Reset` or `Retry-After`) in
+  UTC; keep working offline with the pinned snapshot or pass
+  `FACET_REGISTRY=/path/to/checkout`.
 
 For development and tests, `FACET_REGISTRY=/path/to/checkout` selects a
 local checkout instead — facet validates it, as `facet registry validate`

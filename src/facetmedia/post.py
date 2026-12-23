@@ -53,6 +53,7 @@ __all__ = [
     "processing_receipt",
     "receipt_name",
     "receipt_path",
+    "receipt_target",
     "refuse_existing",
     "run_asset",
     "salvage",
@@ -172,6 +173,12 @@ def _generated(path: Path) -> bool:
     return isinstance(models, list) and bool(models)
 
 
+def receipt_target(receipt: Mapping[str, object]) -> str | None:
+    """The receipt's ``target`` when present and non-empty, else ``None``."""
+    target = receipt.get("target")
+    return target if isinstance(target, str) and target else None
+
+
 def build_receipt(
     facts: Mapping[str, object],
     carried: Sequence[Mapping[str, object]],
@@ -180,7 +187,7 @@ def build_receipt(
     verified_at: str | None = None,
 ) -> dict[str, object]:
     """The receipt's JSON object: what left, where, its state and its sources."""
-    return {
+    receipt: dict[str, object] = {
         "receipt": RECEIPT_VERSION,
         "network": facts["network"],
         "account": facts["account"],
@@ -191,6 +198,10 @@ def build_receipt(
         "sent_at": sent_at,
         "verified_at": verified_at,
     }
+    target = receipt_target(facts)
+    if target is not None:
+        receipt["target"] = target
+    return receipt
 
 
 def processing_receipt(
@@ -240,17 +251,17 @@ def salvage(
     """
     raw = result.get("post")
     facts = raw if isinstance(raw, Mapping) else {}
-    return build_receipt(
-        {
-            "network": _text_or(facts.get("network"), network),
-            "account": _text_or(facts.get("account"), account),
-            "state": "unknown",
-            "posts": _salvage_posts(facts.get("posts")),
-            "cost": facts.get("cost") if isinstance(facts.get("cost"), Mapping) else None,
-        },
-        carried,
-        sent_at=sent_at,
-    )
+    salvaged: dict[str, object] = {
+        "network": _text_or(facts.get("network"), network),
+        "account": _text_or(facts.get("account"), account),
+        "state": "unknown",
+        "posts": _salvage_posts(facts.get("posts")),
+        "cost": facts.get("cost") if isinstance(facts.get("cost"), Mapping) else None,
+    }
+    target = receipt_target(facts)
+    if target is not None:
+        salvaged["target"] = target
+    return build_receipt(salvaged, carried, sent_at=sent_at)
 
 
 def _text_or(value: object, fallback: str) -> str:
@@ -268,9 +279,15 @@ def _salvage_posts(value: object) -> list[dict[str, str]]:
 
 def judge(receipt: Mapping[str, object], measured: Mapping[str, object]) -> bool:
     """Whether the read-back holds exactly what the receipt claims."""
-    return measured.get("state") == receipt.get("state") and _media_count(measured) == len(
-        _list(receipt.get("sources"))
-    )
+    if not (
+        measured.get("state") == receipt.get("state")
+        and _media_count(measured) == len(_list(receipt.get("sources")))
+    ):
+        return False
+    target = receipt_target(receipt)
+    if target is not None:
+        return measured.get("target") == target
+    return True
 
 
 def verdict(
@@ -279,10 +296,16 @@ def verdict(
     thresholds: Mapping[str, float],
 ) -> runner.VerifyResult:
     """The read-back as a verdict; a mismatch fails and never reports more."""
+    metrics: dict[str, object] = {
+        "state": measured.get("state"),
+        "media": _media_count(measured),
+    }
+    if receipt_target(receipt) is not None:
+        metrics["target"] = measured.get("target")
     return runner.VerifyResult(
         file=str(receipt.get("path", "")),
         passed=judge(receipt, measured),
-        metrics={"state": measured.get("state"), "media": _media_count(measured)},
+        metrics=metrics,
         thresholds=dict(thresholds),
         verifier="post-read-back",
     )
@@ -290,12 +313,16 @@ def verdict(
 
 def post_section(facts: Mapping[str, object]) -> dict[str, object]:
     """The post facts a read-back needs, without the receipt's own bookkeeping."""
-    return {
+    section: dict[str, object] = {
         "network": facts.get("network"),
         "account": facts.get("account"),
         "posts": [dict(item) for item in _list(facts.get("posts"))],
         "state": facts.get("state"),
     }
+    target = receipt_target(facts)
+    if target is not None:
+        section["target"] = target
+    return section
 
 
 def run_asset(
@@ -370,13 +397,20 @@ def parse_post(result: Mapping[str, object], temp_dir: Path) -> dict[str, object
     posts = post.get("posts")
     if not isinstance(posts, list) or not posts:
         raise _protocol(temp_dir, "the run result's post has no posts list")
-    return {
+    facts: dict[str, object] = {
         "network": _text(post.get("network"), temp_dir, "the post names no network"),
         "account": _text(post.get("account"), temp_dir, "the post names no account"),
         "state": state,
         "posts": [_post_ref(item, temp_dir) for item in posts],
         "cost": _cost(post.get("cost"), temp_dir),
     }
+    target = post.get("target")
+    if target is None:
+        return facts
+    if not isinstance(target, str) or not target:
+        raise _protocol(temp_dir, "the run result's post target must be a non-empty string")
+    facts["target"] = target
+    return facts
 
 
 def _post_ref(item: object, temp_dir: Path) -> dict[str, str]:
@@ -399,7 +433,14 @@ def parse_read_back(result: Mapping[str, object], temp_dir: Path) -> dict[str, o
     media = result.get("media")
     if not isinstance(media, list):
         raise _protocol(temp_dir, "the read-back has no media list")
-    return {"state": state, "media": media}
+    measured: dict[str, object] = {"state": state, "media": media}
+    target = result.get("target")
+    if target is None:
+        return measured
+    if not isinstance(target, str) or not target:
+        raise _protocol(temp_dir, "the read-back target must be a non-empty string")
+    measured["target"] = target
+    return measured
 
 
 def announce(preview: Mapping[str, object]) -> None:
@@ -516,18 +557,27 @@ def state_mismatch(
     """The read-back contradicts what was sent: the receipt says ``unknown``."""
     urls = [entry["url"] for entry in post_refs(facts)]
     hint = f"check the post at {urls[0]}" if urls else f"facet check {receipt}"
-    return FacetError(
-        "verification_failed",
+    message = (
         "the post went out, but the read-back does not match what was sent: "
         f"the network holds it as {verdict.metrics.get('state')} with "
-        f"{verdict.metrics.get('media')} media",
+        f"{verdict.metrics.get('media')} media"
+    )
+    details: dict[str, object] = {
+        "receipt": str(receipt),
+        "state": verdict.metrics.get("state"),
+        "media": verdict.metrics.get("media"),
+        "urls": urls,
+    }
+    if "target" in verdict.metrics:
+        actual = verdict.metrics["target"]
+        label = actual if isinstance(actual, str) and actual else "no target"
+        message += f" pointing at {label}"
+        details["target"] = actual
+    return FacetError(
+        "verification_failed",
+        message,
         hint=hint,
-        details={
-            "receipt": str(receipt),
-            "state": verdict.metrics.get("state"),
-            "media": verdict.metrics.get("media"),
-            "urls": urls,
-        },
+        details=details,
     )
 
 

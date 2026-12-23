@@ -6,11 +6,13 @@ here touches the network.
 
 from __future__ import annotations
 
+import base64
 import http.client
 import json
 import os
 import shutil
 import urllib.error
+from datetime import UTC, datetime
 from email.message import Message
 from pathlib import Path
 from typing import NoReturn
@@ -22,6 +24,7 @@ from facetmedia.cli import main
 from facetmedia.contract import FacetError
 from facetmedia.home import Home
 from facetmedia.registry import load_active_registry, registry_dir
+from tests.conftest import link_default_home
 from tests.registry_server import (
     COMMIT,
     FIXTURE_ROOT,
@@ -44,7 +47,14 @@ EXIT_DOWNLOAD_FAILED = 8
 #: X-RateLimit-Reset epoch 1766000000, formatted the way facet formats it.
 RESET_EPOCH = 1766000000
 RESET_ISO = "2025-12-17T19:33:20Z"
-NO_TOKEN_HINT = "set GITHUB_TOKEN to a GitHub token to lift the limit, or retry after the reset"
+HINT = (
+    "run facet update when online, or use the pinned snapshot or FACET_REGISTRY=/path/to/checkout"
+)
+TOKEN_HINT = "retry after the reset, or use the pinned snapshot or FACET_REGISTRY=/path/to/checkout"
+NO_TOKEN_HINT = f"{TOKEN_HINT}, or set GITHUB_TOKEN to raise the limit"
+REPEAT_COUNT = 65
+RETRY_AFTER_S = 120
+RETRY_TOLERANCE_S = 5
 
 
 def _home() -> Path:
@@ -146,7 +156,8 @@ def test_second_update_to_the_same_commit_only_switches(fake_github: FakeGitHub)
     data = update.update_registry(home, "feature/v0.1")
 
     assert fake_github.archive_hits == 1
-    assert fake_github.api_hits == GITHUB_CALLS
+    assert fake_github.git_hits == GITHUB_CALLS
+    assert fake_github.api_hits == 0
     assert data["commit"] == COMMIT
     assert data["previous_commit"] == COMMIT
     assert _changed(data) == {"echo": False, "future": False, "termsy": False}
@@ -263,6 +274,8 @@ def test_api_answer_that_is_not_a_commit_is_refused(fake_github: FakeGitHub) -> 
 
     assert exc.value.code == "download_failed"
     assert "no commit" in exc.value.message
+    assert fake_github.git_hits == 1
+    assert fake_github.api_hits == 0
     assert _registry_dirs() == []
 
 
@@ -381,7 +394,7 @@ def test_first_use_offline_fails_with_the_hint(
         registry_dir()
 
     assert exc.value.code == "download_failed"
-    assert exc.value.hint == "run facet update when online"
+    assert exc.value.hint == HINT
     assert "fetching the registry (first use)\n" in capsys.readouterr().err
 
 
@@ -392,6 +405,7 @@ def test_local_registry_override_wins(
 
     assert registry_dir() == FIXTURE_ROOT
     assert set(load_active_registry().packages) == set(FIXTURE_PACKAGES)
+    assert fake_github.git_hits == 0
     assert fake_github.api_hits == 0
     assert fake_github.archive_hits == 0
 
@@ -411,7 +425,8 @@ def test_cli_update_uses_the_ref_flag_quietly(
     assert main(["update", "--ref", "feature/v0.1", "--json"]) == 0
 
     assert _state()["ref"] == "feature/v0.1"
-    assert fake_github.api_hits == 1
+    assert fake_github.git_hits == 1
+    assert fake_github.api_hits == 0
 
 
 def test_cli_update_uses_the_environment_ref(
@@ -485,7 +500,7 @@ def test_cli_update_failure_is_download_failed(
     envelope = json.loads(capsys.readouterr().out)
     assert envelope["ok"] is False
     assert envelope["error"]["code"] == "download_failed"
-    assert envelope["error"]["hint"] == "run facet update when online"
+    assert envelope["error"]["hint"] == HINT
 
 
 def test_explicit_ref_failure_hint_names_the_ref_and_origin(
@@ -557,6 +572,7 @@ def test_requests_carry_the_user_agent(fake_github: FakeGitHub) -> None:
     update.update_registry(Home.from_env(), "main")
 
     assert len(fake_github.requests) == GITHUB_CALLS
+    assert fake_github.api_hits == 0
     for _path, headers in fake_github.requests:
         assert headers["user-agent"] == f"facetmedia/{__version__}"
         assert "authorization" not in headers
@@ -566,12 +582,16 @@ def test_requests_send_the_token_when_set(
     fake_github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
+    expected_basic = base64.b64encode(b"x-access-token:secret-token").decode("ascii")
 
     update.update_registry(Home.from_env(), "main")
 
     assert len(fake_github.requests) == GITHUB_CALLS
-    for _path, headers in fake_github.requests:
-        assert headers["authorization"] == "Bearer secret-token"
+    assert fake_github.git_hits == 1
+    assert fake_github.archive_hits == 1
+    assert fake_github.api_hits == 0
+    assert fake_github.requests[0][1]["authorization"] == f"Basic {expected_basic}"
+    assert fake_github.requests[1][1]["authorization"] == "Bearer secret-token"
 
 
 def test_api_answers_a_sha_and_the_archive_follows_that_commit(
@@ -579,9 +599,11 @@ def test_api_answers_a_sha_and_the_archive_follows_that_commit(
 ) -> None:
     assert update.resolve_ref("feature/v0.1") == COMMIT
     assert fake_github.requests[0][0] == (
-        "/repos/UniverLab/facetmedia-registry/commits/feature/v0.1"
+        "/UniverLab/facetmedia-registry.git/info/refs?service=git-upload-pack"
     )
-    assert fake_github.requests[0][1]["accept"] == "application/vnd.github.sha"
+    assert fake_github.requests[0][1]["accept"] == "application/x-git-upload-pack-advertisement"
+    assert "git-protocol" not in fake_github.requests[0][1]
+    assert fake_github.api_hits == 0
 
     home = Home.from_env()
     archive = update.download_archive(home, COMMIT)
@@ -612,14 +634,14 @@ def test_a_cut_connection_is_a_download_failure(
         update.download_archive(home, COMMIT)
 
     assert exc.value.code == "download_failed"
-    assert exc.value.hint == "run facet update when online"
+    assert exc.value.hint == HINT
     assert list(home.tmp_dir.iterdir()) == []
 
 
 def _http_error(status: int, headers: Message | None) -> urllib.error.HTTPError:
     """A GitHub answer with ``status`` and ``headers``, built without any network."""
     return urllib.error.HTTPError(
-        "https://api.github.com/repos/UniverLab/facetmedia-registry/commits/main",
+        "https://github.com/UniverLab/facetmedia-registry.git/info/refs?service=git-upload-pack",
         status,
         "Forbidden",
         headers,
@@ -672,7 +694,7 @@ def test_rate_limited_403_with_a_token_only_suggests_the_reset(
 
     assert exc.value.code == "download_failed"
     assert "GitHub rate limit reached" in exc.value.message
-    assert exc.value.hint == "retry after the reset"
+    assert exc.value.hint == TOKEN_HINT
     assert exc.value.details["rate_limited"] is True
     assert exc.value.details["reset"] == RESET_ISO
 
@@ -708,7 +730,7 @@ def test_plain_403_stays_the_plain_http_failure(
 
     assert exc.value.code == "download_failed"
     assert "HTTP 403" in exc.value.message
-    assert exc.value.hint == "run facet update when online"
+    assert exc.value.hint == HINT
     assert exc.value.details == {"url": error.url}
 
 
@@ -726,3 +748,176 @@ def test_an_unreadable_reset_header_is_a_null_reset(monkeypatch: pytest.MonkeyPa
     assert exc.value.hint == NO_TOKEN_HINT
     assert exc.value.details["rate_limited"] is True
     assert exc.value.details["reset"] is None
+
+
+def test_raw_git_body_that_is_not_pkt_line_is_refused(fake_github: FakeGitHub) -> None:
+    fake_github.raw_git_body = b"not a pkt-line"
+
+    with pytest.raises(FacetError) as exc:
+        update.update_registry(Home.from_env(), "main")
+
+    assert exc.value.code == "download_failed"
+    assert "no commit" in exc.value.message
+    assert exc.value.hint == HINT
+    assert _registry_dirs() == []
+
+
+def test_resolve_ref_skips_network_for_full_commit(fake_github: FakeGitHub) -> None:
+    assert update.resolve_ref(COMMIT.upper()) == COMMIT
+    assert fake_github.git_hits == 0
+    assert fake_github.api_hits == 0
+    assert fake_github.requests == []
+
+
+def test_resolve_ref_handles_head_peeled_tag_lightweight_tag_and_missing(
+    fake_github: FakeGitHub,
+) -> None:
+    head_sha = "1" * 40
+    main_sha = "2" * 40
+    tag_obj_sha = "3" * 40
+    peeled_sha = "4" * 40
+    light_sha = "5" * 40
+    fake_github.refs = {
+        "HEAD": head_sha,
+        "refs/heads/main": main_sha,
+        "refs/tags/v1.0": tag_obj_sha,
+        "refs/tags/v1.0^{}": peeled_sha,
+        "refs/tags/v0.1": light_sha,
+    }
+
+    assert update.resolve_ref("HEAD") == head_sha
+    assert update.resolve_ref("v1.0") == peeled_sha
+    assert update.resolve_ref("v0.1") == light_sha
+    assert update.resolve_ref("refs/heads/main") == main_sha
+    with pytest.raises(FacetError) as exc:
+        update.resolve_ref("missing")
+    assert exc.value.code == "download_failed"
+    assert "ref not found in registry" in exc.value.message
+    assert exc.value.hint == HINT
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"00",
+        b"zzzz",
+        b"0003",
+        b"+004",
+        b"0010short",
+        b"0000trailing",
+        b"001e# service=git-upload-pack\n00000000",
+    ],
+    ids=[
+        "empty",
+        "truncated-length",
+        "non-hex-length",
+        "length-under-4",
+        "signed-hex",
+        "truncated-payload",
+        "trailing-after-flush",
+        "no-refs",
+    ],
+)
+def test_bad_pkt_line_body_is_refused(fake_github: FakeGitHub, body: bytes) -> None:
+    fake_github.raw_git_body = body
+
+    with pytest.raises(FacetError) as exc:
+        update.resolve_ref("main")
+
+    assert exc.value.code == "download_failed"
+    assert "no commit" in exc.value.message
+    assert exc.value.hint == HINT
+
+
+def test_retry_after_seconds_sets_reset_timestamp(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    headers = Message()
+    headers["Retry-After"] = str(RETRY_AFTER_S)
+    _raise_instead(monkeypatch, _http_error(429, headers))
+    before = datetime.now(UTC)
+
+    with pytest.raises(FacetError) as exc:
+        update.resolve_ref("main")
+
+    reset = exc.value.details["reset"]
+    assert isinstance(reset, str)
+    parsed = datetime.strptime(reset, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    delta = (parsed - before).total_seconds()
+    assert RETRY_AFTER_S - RETRY_TOLERANCE_S <= delta <= RETRY_AFTER_S + RETRY_TOLERANCE_S
+    assert reset in exc.value.message
+    assert exc.value.hint == NO_TOKEN_HINT
+
+
+def test_retry_after_http_date_sets_reset_timestamp(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    headers = Message()
+    headers["X-RateLimit-Reset"] = "bad"
+    headers["Retry-After"] = "Wed, 17 Dec 2025 19:33:20 GMT"
+    _raise_instead(monkeypatch, _http_error(429, headers))
+
+    with pytest.raises(FacetError) as exc:
+        update.resolve_ref("main")
+
+    assert exc.value.details["reset"] == RESET_ISO
+    assert RESET_ISO in exc.value.message
+    assert exc.value.hint == NO_TOKEN_HINT
+
+
+def test_invalid_retry_after_yields_null_reset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    headers = Message()
+    headers["Retry-After"] = "not-a-date"
+    _raise_instead(monkeypatch, _http_error(429, headers))
+
+    with pytest.raises(FacetError) as exc:
+        update.resolve_ref("main")
+
+    assert exc.value.details["reset"] is None
+
+
+def test_repeated_commands_without_token_never_hit_api(
+    fake_github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    shared_python: Path,
+) -> None:
+    link_default_home(shared_python)
+    trap = FakeGitHub().start()
+    try:
+        monkeypatch.setenv("FACET_GITHUB_API", trap.base)
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        for _ in range(REPEAT_COUNT):
+            assert main(["list", "--json"]) == 0
+            assert main(["update", "--json"]) == 0
+            assert main(["pull", "--plan", "echo", "--json"]) == 0
+        capsys.readouterr()
+
+        assert trap.requests == []
+        assert trap.api_hits == 0
+        assert fake_github.api_hits == 0
+        assert fake_github.git_hits == REPEAT_COUNT + 1
+        assert fake_github.archive_hits == 1
+        for _path, headers in fake_github.requests:
+            assert "authorization" not in headers
+
+        fresh_server = FakeGitHub().start()
+        try:
+            monkeypatch.setenv("FACET_HOME", str(tmp_path / "fresh-home"))
+            monkeypatch.setenv("FACET_GITHUB_GIT", fresh_server.base)
+            monkeypatch.setenv("FACET_GITHUB_CODELOAD", fresh_server.base)
+            assert main(["pull", "--plan", "echo", "--json"]) == 0
+            capsys.readouterr()
+
+            assert trap.requests == []
+            assert trap.api_hits == 0
+            assert fresh_server.api_hits == 0
+            assert fresh_server.git_hits == 1
+            assert fresh_server.archive_hits == 1
+            for _path, headers in fresh_server.requests:
+                assert "authorization" not in headers
+        finally:
+            fresh_server.stop()
+    finally:
+        trap.stop()

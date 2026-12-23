@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import shutil
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from facetmedia import runner as runner_module
 from facetmedia.home import Home
 from facetmedia.registry import load_registry, validate_registry
 from facetmedia.registry_types import Package, Source
+from tests.conftest import link_python
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 REPO_URL = "https://example.invalid/tool.git"
@@ -197,19 +199,26 @@ class World:
 
 
 @pytest.fixture(scope="module")
-def world(tmp_path_factory: pytest.TempPathFactory) -> World:
+def world(
+    tmp_path_factory: pytest.TempPathFactory,
+    shared_python: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[World]:
     root = tmp_path_factory.mktemp("source-world")
+    link_python(root / "facet-home", shared_python)
     remote = root / "remote"
     rev = _make_remote(remote)
     registry = root / "registry"
     shutil.copytree(FIXTURES, registry)
-    return World(
+    yield World(
         registry=registry,
         remote=remote,
         rev=rev,
         home=root / "facet-home",
         git_env=_git_env(remote),
     )
+    if request.session.testsfailed == 0:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def _source_package(world: World, name: str = "echo") -> Package:

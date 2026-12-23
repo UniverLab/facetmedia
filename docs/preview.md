@@ -80,14 +80,27 @@ asking the package for what pages matter, not facet for the whole book:
 The viewer is the capability's `preview.viewer` (default `generic`) from
 the registry snapshot in use, at `viewers/<viewer>/`; the shared kit lives
 at `viewers/_kit/`. Facet serves them on 127.0.0.1 — a free port, or
-`--port` — read-only and only three paths: `/viewer/...` from the viewer's
-directory, `/kit/...` from the kit, and `/asset/<name>` for the asset, its
-record, its preview file and its images. `<name>` is a path relative to
+`--port` — read-only except for the guarded review write below: `/viewer/...`
+from the viewer's directory, `/kit/...` from the kit, `/asset/<name>` for
+the asset, its record, its preview file and its images, plus
+`GET /review.json` and `POST /review/add` (see [Review marks](#review-marks)).
+`<name>` is a path relative to
 the asset's directory, so a deck's `preview/page-01.png` is fetched at
 `/asset/preview/page-01.png`; nothing else under that directory is served,
 there is no directory listing, and any other path is 404, as is any path
 with `..`. A failure while serving answers 500 with a short plain-text body
 and is logged to the run log; nothing is printed to the terminal.
+
+Every file response carries `Accept-Ranges: bytes`, and one `Range`
+answers 206 with exactly those bytes — `bytes=<first>-<last>` (an end
+past the file is clamped to it), `bytes=<first>-` to the end of the
+file, or `bytes=-<count>` for the file's last `<count>` bytes — so
+audio and video seek, on a phone browser too. `HEAD` answers the same
+headers with no body; a range starting at or past the file's size
+answers 416 with `Content-Range: bytes */<size>`; a malformed range, a
+unit other than `bytes`, or several ranges in one header is answered
+with the whole file as usual. The gallery's `/asset/<name>` answers
+ranges the same way.
 
 The viewer opens at `http://127.0.0.1:<port>/viewer/index.html?asset=<name>`,
 which is always the first line facet prints to stdout; it then opens that
@@ -107,6 +120,29 @@ prints the preview JSON and exits 0. The core carries no HTML of its own —
 the viewers live in the registry's
 [`viewers/`](https://github.com/UniverLab/facetmedia-registry/blob/main/viewers/README.md),
 one directory per kind with a `_kit/` shared between them.
+
+### Review marks
+
+A viewer can read the asset's correction marks and leave one. `GET
+/review.json?asset=<name>` answers the same data as
+`facet review <asset> --json`, and `POST /review/add` takes
+`{"asset", "text", "at"}` — `at` is the review module's locator — and
+answers the stored mark. A stored mark always carries `"author": "person"`,
+whatever the posted body says.
+
+Writing is guarded. The server mints one session token per run and hands it
+to the viewer inside a document the viewer already loads: the preview
+document carries it for one asset, `/gallery.json` carries it (as
+`tool_token`) for a gallery — never in a URL. A mark is stored only when
+the request presents the token as `X-Facet-Token`, compared in constant
+time; an `Origin` header, when present, must be this server's own origin;
+and `Host` must name this server (`127.0.0.1:<port>`), so a request that
+reaches the server through a forwarded port from another origin is refused.
+Anything else is `403` and writes nothing. A body past 8 KiB is `413`; a
+locator or text the review module refuses is `400` with its message. Only
+the review file beside an asset the server serves is ever written: an asset
+outside the served roots, or one without a record, is `404`, and every
+other `POST` is `404` too — the server still refuses every other write.
 
 ### Documents
 
@@ -180,7 +216,8 @@ reports them as null.
 ### The gallery
 
 A person gets one server on 127.0.0.1, serving exactly these routes. It
-writes nothing but the preview a card builds on `/open/<n>`:
+writes nothing but the preview a card builds on `/open/<n>` and the review
+marks on `POST /review/add`:
 
 | route | what it serves |
 | --- | --- |
@@ -193,6 +230,8 @@ writes nothing but the preview a card builds on `/open/<n>`:
 | `POST /tool/<n>/<package>` | starts the named package's `serve` verb for the card's asset and answers `{"url"}` (see below); anything else 404 |
 | `/viewer/…` | the current asset's viewer, as for one asset |
 | `/asset/<name>` | the current asset's own files, as for one asset |
+| `GET /review.json?asset=<name>` | a card's marks, as `facet review <card>` lists them; 404 off the folder or without a record |
+| `POST /review/add` | store one correction mark for a card, guarded by the gallery's `tool_token` as above; 404 off the folder |
 
 A failure while serving — any route, any cause — answers 500 with a short
 plain-text body and is logged to the run log; nothing is printed to the

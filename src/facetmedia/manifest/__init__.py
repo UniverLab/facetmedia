@@ -114,6 +114,60 @@ def _read_capability_models(
     return tuple(raw)
 
 
+def _read_flow_models(
+    loader: RegistryLoader,
+    item: Mapping[str, Any],
+    inputs: tuple[Field, ...],
+    file: str,
+    prefix: str,
+) -> tuple[str | None, Mapping[str, tuple[str, ...]]]:
+    """A capability's per-flow model mapping, or ``(None, {})`` when unmapped.
+
+    ``[capabilities.<name>.flow_models]`` maps one value of an enum input
+    to the ``[[models]]`` ids that flow uses; ``flow_input`` names that
+    input and defaults to ``"workflow"``.  Every key must be a value of
+    the enum, and every id must be a model of this same file, exactly as
+    ``models`` entries are checked.  An unmapped capability keeps today's
+    package-wide gate.
+    """
+    raw = item.get("flow_models")
+    raw_input = item.get("flow_input")
+    if raw is None:
+        if raw_input is None:
+            return None, {}
+        if not isinstance(raw_input, str) or not raw_input:
+            loader.add(file, f"{prefix}flow_input", "value")
+            return None, {}
+        return raw_input, {}
+    if not isinstance(raw, dict):
+        loader.add(file, f"{prefix}flow_models", "type")
+        return None, {}
+    if raw_input is None:
+        name = "workflow"
+    elif not isinstance(raw_input, str) or not raw_input:
+        loader.add(file, f"{prefix}flow_input", "value")
+        return None, {}
+    else:
+        name = raw_input
+    field = next((entry for entry in inputs if entry.name == name), None)
+    if field is None:
+        loader.add(file, f"{prefix}flow_input", f"unknown input {name}")
+    elif field.type != "enum":
+        loader.add(file, f"{prefix}flow_input", "value")
+    mapping: dict[str, tuple[str, ...]] = {}
+    for key, ids in raw.items():
+        if field is not None and key not in field.values:
+            loader.add(file, f"{prefix}flow_models.{key}", "value")
+        if not isinstance(ids, list) or not all(isinstance(mid, str) for mid in ids):
+            loader.add(file, f"{prefix}flow_models", "type")
+            continue
+        for mid in ids:
+            if loader.model_ids.get(mid) != file:
+                loader.add(file, f"{prefix}flow_models", f"unknown model {mid}")
+        mapping[key] = tuple(ids)
+    return name, mapping
+
+
 def _missing_requirements(module: Path, dependencies: frozenset[str] | None) -> str | None:
     """The first distribution a module's ``Requires:`` line names but the package lacks."""
 
@@ -157,6 +211,7 @@ _PACKAGE_KEYS: Final[frozenset[str]] = frozenset(
         "ffmpeg",
         "tier_group",
         "tier",
+        "experimental",
     }
 )
 _BROWSER_KEYS: Final[frozenset[str]] = frozenset({"channel", "revision", "version", "sha256"})
@@ -188,6 +243,8 @@ _CAPABILITY_KEYS: Final[frozenset[str]] = frozenset(
         "preview",
         "preview_tool",
         "models",
+        "flow_input",
+        "flow_models",
         "verify_uses_server",
         "outward",
         "i18n",
@@ -207,6 +264,7 @@ class RegistryLoader:
         self.model_ids: dict[str, str] = {}
         self.acceptance_repo_owners: dict[str, str] = {}
         self.skipped: list[SkippedPackage] = []
+        self.index_experimental: dict[str, bool] = {}
 
     def add(self, file: str, key: str, problem: str) -> None:
         found = Problem(file, key, problem)
@@ -321,10 +379,21 @@ class RegistryLoader:
             if data is None or leaves_out(self, name, file, data):
                 continue
             package = self.package(name, file, data)
-            if package is not None:
-                packages[name] = package
+            if package is None:
+                continue
+            if self.strict and package.experimental != self.index_experimental.get(name, False):
+                self.add(file, "experimental", "value: disagrees with index.toml")
+                continue
+            packages[name] = package
         self.duplicate_tiers(packages)
-        return Registry(self.root, version, packages, facets, tuple(sorted(self.skipped)))
+        return Registry(
+            self.root,
+            version,
+            packages,
+            facets,
+            tuple(sorted(self.skipped)),
+            dict(self.index_experimental),
+        )
 
     def duplicate_tiers(self, packages: Mapping[str, Package]) -> None:
         """Every ``tier`` is unique within its ``tier_group``."""
@@ -360,22 +429,32 @@ class RegistryLoader:
             return ()
         names: list[str] = []
         for position, item in enumerate(raw):
-            prefix = f"packages[{position}]."
-            if not isinstance(item, dict):
-                self.add("index.toml", f"{prefix}name", "type")
-                continue
-            self.unknown(item, frozenset({"name"}), "index.toml", prefix)
-            name = self.string(item, "name", "index.toml", prefix, required=True)
-            if name is None:
-                continue
-            if not _NAME_RE.fullmatch(name):
-                self.add("index.toml", f"{prefix}name", "value")
-                continue
-            if name in names:
-                self.add("index.toml", f"{prefix}name", "duplicate")
-                continue
-            names.append(name)
+            name = self._index_entry(item, position, names)
+            if name is not None:
+                names.append(name)
         return tuple(names)
+
+    def _index_entry(self, item: object, position: int, names: list[str]) -> str | None:
+        """One index entry's name, recording its experimental flag; ``None`` when broken."""
+        prefix = f"packages[{position}]."
+        if not isinstance(item, dict):
+            self.add("index.toml", f"{prefix}name", "type")
+            return None
+        self.unknown(item, frozenset({"name", "experimental"}), "index.toml", prefix)
+        name = self.string(item, "name", "index.toml", prefix, required=True)
+        if name is None:
+            return None
+        if not _NAME_RE.fullmatch(name):
+            self.add("index.toml", f"{prefix}name", "value")
+            return None
+        if name in names:
+            self.add("index.toml", f"{prefix}name", "duplicate")
+            return None
+        if "experimental" in item:
+            self.index_experimental[name] = self.boolean(
+                item, "experimental", "index.toml", prefix, default=False
+            )
+        return name
 
     def package(self, name: str, file: str, data: dict[str, Any]) -> Package | None:
         before = len(self.problems)
@@ -404,6 +483,7 @@ class RegistryLoader:
         browser = self.browser(data, file)
         ffmpeg = read_ffmpeg(self, data, file)
         tier_group, tier = self.tier(data, file)
+        experimental = self.boolean(data, "experimental", file, "", default=False)
         if len(self.problems) != before:
             return None
         if (
@@ -446,6 +526,7 @@ class RegistryLoader:
             binary=binary,
             tier_group=tier_group,
             tier=tier,
+            experimental=experimental,
         )
 
     def tier(self, data: dict[str, Any], file: str) -> tuple[str, str]:
@@ -675,6 +756,7 @@ class RegistryLoader:
         thresholds = self.verify(item.get("verify"), file, prefix)
         viewer = self.preview(item.get("preview"), file, prefix)
         models = _read_capability_models(self, item, file, prefix)
+        flow_input, flow_models = _read_flow_models(self, item, inputs, file, prefix)
         verify_uses_server = self.boolean(item, "verify_uses_server", file, prefix, default=False)
         outward = self.boolean(item, "outward", file, prefix, default=False)
         if outward and kind != "post":
@@ -704,6 +786,8 @@ class RegistryLoader:
             thresholds=thresholds,
             viewer=viewer,
             models=models,
+            flow_input=flow_input,
+            flow_models=dict(flow_models),
             verify_uses_server=verify_uses_server,
             outward=outward,
             i18n=i18n,

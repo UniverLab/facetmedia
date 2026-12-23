@@ -6,6 +6,7 @@ Everything here builds its own tiny registry and patches the probes and
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from facetmedia import plan
+from facetmedia import plan, theme
 from facetmedia.cli import main
 from facetmedia.contract import EXIT_CODES, FacetError
 from facetmedia.env.package_marker import package_fingerprint
@@ -31,6 +32,7 @@ ONE_PULL_BYTES = 10
 DISK_NEEDED_GB = 8
 DISK_FREE_GB = 1
 COMFY_DISK_GB = 40.0
+ROOMY_FREE_BYTES = 200 * GB
 SHA256 = "0" * 64
 
 
@@ -48,6 +50,7 @@ class Spec:
     tier: str = ""
     host_app: bool = False
     models: tuple[tuple[str, int], ...] = ()
+    experimental: bool = False
 
 
 def write_package(root: Path, name: str, spec: Spec | None = None) -> None:
@@ -72,6 +75,8 @@ def write_package(root: Path, name: str, spec: Spec | None = None) -> None:
     ]
     if spec.tier_group:
         lines += [f'tier_group = "{spec.tier_group}"', f'tier = "{spec.tier}"']
+    if spec.experimental:
+        lines += ["experimental = true"]
     if spec.host_app:
         lines += ["", "[engine]", 'type = "host-app"']
     else:
@@ -149,6 +154,12 @@ def use_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def set_machine(monkeypatch: pytest.MonkeyPatch, gpu_mib: int | None, ram_gb: float | None) -> None:
     monkeypatch.setattr(plan.probes, "gpu_total_mib", lambda: gpu_mib)
     monkeypatch.setattr(plan.probes, "mem_total_gb", lambda: ram_gb)
+
+
+def pin_roomy_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        plan.shutil, "disk_usage", lambda path: SimpleNamespace(free=ROOMY_FREE_BYTES)
+    )
 
 
 def fake_pull(monkeypatch: pytest.MonkeyPatch, calls: list[str], fail: str = "") -> None:
@@ -569,6 +580,7 @@ def test_plan_row_shows_disk_and_the_models_to_download(use_registry, monkeypatc
     models = (("present-model", GB // 2), ("missing-model", 3 * GB // 2))
     use_registry(["comfy"], Spec(disk_gb=COMFY_DISK_GB, models=models))
     set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
     _make_models_present(monkeypatch, {"present-model"})
     _code, _envelope, entries = plan_of(capsys, "pull", IMAGE, "--plan")
     entry = entries[0]
@@ -582,6 +594,7 @@ def test_plan_text_row_prints_both_sizes(use_registry, monkeypatch, capsys) -> N
     models = (("present-model", GB // 2), ("missing-model", 3 * GB // 2))
     use_registry(["comfy"], Spec(disk_gb=COMFY_DISK_GB, models=models))
     set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
     _make_models_present(monkeypatch, {"present-model"})
     calls: list[str] = []
     fake_pull(monkeypatch, calls)
@@ -597,6 +610,7 @@ def test_plan_text_row_prints_no_models_when_all_are_present(
     models = (("present-model", GB // 2),)
     use_registry(["comfy"], Spec(disk_gb=COMFY_DISK_GB, models=models))
     set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
     _make_models_present(monkeypatch, {"present-model"})
     _code, _envelope, entries = plan_of(capsys, "pull", IMAGE, "--plan")
     assert entries[0]["model_download_bytes"] == 0
@@ -605,7 +619,17 @@ def test_plan_text_row_prints_no_models_when_all_are_present(
     assert "  disk 40.0 GB  models 0 GB  install: fits this machine\n" in out
 
 
-ENTRY_KEYS = {"name", "version", "disk_gb", "model_download_bytes", "install", "forced", "reason"}
+ENTRY_KEYS = {
+    "name",
+    "version",
+    "disk_gb",
+    "model_download_bytes",
+    "install",
+    "forced",
+    "reason",
+    "locked_flows",
+    "commercial_caps",
+}
 
 
 def test_plan_json_row_carries_exactly_the_new_keys(use_registry, monkeypatch, capsys) -> None:
@@ -621,6 +645,7 @@ def test_confirmation_required_details_carry_the_two_sizes(
     root = use_registry(["a", "b"], Spec(disk_gb=COMFY_DISK_GB))
     write_package(root, "b", Spec(disk_gb=COMFY_DISK_GB, models=(("b-model", GB),)))
     set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
     _make_models_present(monkeypatch, set())
     code = main(["pull", IMAGE, "--json"])
     envelope = json.loads(capsys.readouterr().out)
@@ -813,3 +838,149 @@ def test_pull_with_nothing_fitting_is_machine_cannot(use_registry, monkeypatch, 
     assert code == EXIT_MACHINE_CANNOT
     assert error["code"] == "machine_cannot"
     assert error["details"]["skipped"] == [{"name": "gpuonly", "reason": "needs an NVIDIA GPU"}]
+
+
+def test_experimental_plan_row_carries_the_key_in_json(use_registry, monkeypatch, capsys) -> None:
+    use_registry(["lab"], Spec(experimental=True))
+    set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    _code, _envelope, entries = plan_of(capsys, "pull", IMAGE, "--plan")
+    assert entries[0]["experimental"] is True
+
+
+def test_experimental_plan_row_is_labelled_in_text(use_registry, monkeypatch, capsys) -> None:
+    use_registry(["lab"], Spec(experimental=True))
+    set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    assert main(["pull", IMAGE, "--plan"]) == 0
+    out = capsys.readouterr().out
+    assert "install: fits this machine  experimental\n" in out
+
+
+def test_stable_plan_row_omits_the_experimental_key(use_registry, monkeypatch, capsys) -> None:
+    use_registry(["lab"])
+    set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    _code, _envelope, entries = plan_of(capsys, "pull", IMAGE, "--plan")
+    assert set(entries[0]) == ENTRY_KEYS
+    assert main(["pull", IMAGE, "--plan"]) == 0
+    assert "experimental" not in capsys.readouterr().out
+
+
+def test_experimental_plan_table_marks_only_the_experimental_package(
+    use_registry, monkeypatch
+) -> None:
+    root = use_registry(["stable"])
+    write_package(root, "exp", Spec(experimental=True))
+    index = root / "index.toml"
+    index.write_text(
+        index.read_text(encoding="utf-8") + '\n[[packages]]\nname = "exp"\nexperimental = true\n',
+        encoding="utf-8",
+    )
+    set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    registry = load_registry(root)
+    entries = plan.build_plan(
+        [registry.packages["stable"], registry.packages["exp"]],
+        Home.from_env(),
+        cpu=False,
+        tier=None,
+    )
+    buffer = io.StringIO()
+    theme.console(buffer).print(plan._plan_table(entries))
+    lines = buffer.getvalue().splitlines()
+    stable_line = next(line for line in lines if "stable" in line)
+    exp_line = next(line for line in lines if "exp" in line)
+    assert "(experimental)" not in stable_line
+    assert "exp (experimental)" in exp_line
+
+
+def test_experimental_summary_marks_only_the_experimental_package(
+    use_registry, monkeypatch, capsys
+) -> None:
+    root = use_registry(["a"])
+    write_package(root, "b", Spec(experimental=True))
+    index = root / "index.toml"
+    index.write_text(
+        index.read_text(encoding="utf-8") + '\n[[packages]]\nname = "b"\nexperimental = true\n',
+        encoding="utf-8",
+    )
+    calls: list[str] = []
+    fake_pull(monkeypatch, calls)
+    set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
+    _make_models_present(monkeypatch, set())
+    assert main(["pull", IMAGE, "--yes"]) == 0
+    err = capsys.readouterr().err
+    assert "✓ a 0.1.0   0 MB   0.0s\n" in err
+    assert "✓ b 0.1.0   0 MB   0.0s   experimental\n" in err
+    assert calls == ["a", "b"]
+    assert main(["pull", IMAGE, "--yes", "--verbose"]) == 0
+    out = capsys.readouterr().out
+    assert "installed a 0.1.0\n" in out
+    assert "installed b 0.1.0  experimental\n" in out
+
+
+def test_experimental_installed_rows_in_json(use_registry, monkeypatch, capsys) -> None:
+    root = use_registry(["a"])
+    write_package(root, "b", Spec(experimental=True))
+    index = root / "index.toml"
+    index.write_text(
+        index.read_text(encoding="utf-8") + '\n[[packages]]\nname = "b"\nexperimental = true\n',
+        encoding="utf-8",
+    )
+    calls: list[str] = []
+    fake_pull(monkeypatch, calls)
+    set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
+    _make_models_present(monkeypatch, set())
+    assert main(["pull", IMAGE, "--yes", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["plan"][0].get("experimental") is None
+    assert data["plan"][1]["experimental"] is True
+    assert data["installed"][0] == {"name": "a", "version": "0.1.0"}
+    assert data["installed"][1] == {"name": "b", "version": "0.1.0", "experimental": True}
+
+
+def test_experimental_skipped_package_keeps_the_reason_and_the_key(
+    use_registry, monkeypatch, capsys
+) -> None:
+    use_registry(["lab"], Spec(platforms=("win32",), experimental=True))
+    set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    code = main(["pull", IMAGE, "--json"])
+    details = json.loads(capsys.readouterr().out)["error"]["details"]
+    assert code == EXIT_MACHINE_CANNOT
+    assert details["plan"][0]["experimental"] is True
+    assert details["skipped"][0]["experimental"] is True
+    assert "does not support this platform" in details["skipped"][0]["reason"]
+    code = main(["pull", IMAGE])
+    out = capsys.readouterr().out
+    assert code == EXIT_MACHINE_CANNOT
+    assert "  experimental\n" in out
+
+
+def test_experimental_legacy_pull_reports_the_flag_and_the_notice(
+    use_registry, monkeypatch, capsys
+) -> None:
+    use_registry(["solo"], Spec(facet="text", experimental=True))
+    calls: list[str] = []
+    fake_pull(monkeypatch, calls)
+    set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    assert main(["pull", "solo", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert data["experimental"] is True
+    assert main(["pull", "solo"]) == 0
+    err = capsys.readouterr().err
+    assert "✓ solo 0.1.0   0 MB   0.0s   experimental\n" in err
+    assert main(["pull", "solo", "--verbose"]) == 0
+    out = capsys.readouterr().out
+    assert "is experimental" in out
+
+
+def test_experimental_needs_no_extra_confirmation_by_itself(
+    use_registry, monkeypatch, capsys
+) -> None:
+    use_registry(["solo"], Spec(facet="text", experimental=True))
+    calls: list[str] = []
+    fake_pull(monkeypatch, calls)
+    set_machine(monkeypatch, gpu_mib=None, ram_gb=8.0)
+    pin_roomy_disk(monkeypatch)
+    _make_models_present(monkeypatch, set())
+    assert main(["pull", "text"]) == 0
+    assert calls == ["solo"]

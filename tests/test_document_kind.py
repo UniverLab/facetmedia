@@ -23,6 +23,7 @@ import pytest
 from facetmedia import preview as preview_module
 from facetmedia.cli import main
 from facetmedia.env import browser as env_browser
+from tests.conftest import link_python
 from tests.test_pull import BROWSER_REVISION, BROWSER_VERSION, FIXTURES, FakeBrowser
 
 PAGE_COUNT = 11
@@ -44,9 +45,14 @@ class Paged:
 
 
 @pytest.fixture(scope="module")
-def paged_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Paged]:
+def paged_home(
+    tmp_path_factory: pytest.TempPathFactory,
+    shared_python: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[Paged]:
     """One home with paged installed against a tmp registry; one fake CDN."""
     home_root = tmp_path_factory.mktemp("facet-home-paged")
+    link_python(home_root, shared_python)
     registry_root = tmp_path_factory.mktemp("paged-registry") / "registry"
     server = FakeBrowser().start()
     patcher = pytest.MonkeyPatch()
@@ -58,6 +64,9 @@ def paged_home(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Paged]:
         patcher.setattr(env_browser, "PLAYWRIGHT_CDN", server.base)
         assert main(["pull", "paged", "--json"]) == 0
         yield Paged(home=home_root, registry=registry_root, browser=server)
+        if request.session.testsfailed == 0:
+            shutil.rmtree(home_root, ignore_errors=True)
+            shutil.rmtree(registry_root.parent, ignore_errors=True)
     finally:
         patcher.undo()
         server.stop()

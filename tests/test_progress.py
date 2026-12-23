@@ -21,9 +21,9 @@ from facetmedia.contract import FacetError
 from facetmedia.home import Home, log_file
 from facetmedia.progress import Progress, announce_failure, set_verbose
 from facetmedia.registry import load_registry
+from tests.conftest import link_default_home
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
-EXIT_LICENSE_NOT_ACCEPTED = 4
 EXIT_DOWNLOAD_FAILED = 8
 
 
@@ -289,40 +289,51 @@ def test_announce_failure_repeats_the_last_twenty_lines_and_the_path(
 
 
 def test_pull_failure_prints_the_log_tail_even_without_verbose(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     _registry(monkeypatch)
+    monkeypatch.setattr(env_module.uv, "find_uv_bin", lambda: "/bin/false")
 
-    code = main(["pull", "termsy"])
+    code = main(["pull", "echo"])
 
     captured = capsys.readouterr()
-    assert code == EXIT_LICENSE_NOT_ACCEPTED
+    assert code == EXIT_DOWNLOAD_FAILED
     lines = captured.err.splitlines()
     log_index = next(index for index, line in enumerate(lines) if line.startswith("log: "))
     assert log_index <= progress.TAIL_LINES
     path = Path(lines[log_index].removeprefix("log: "))
     assert path.is_file()
-    assert "license_not_accepted" in captured.err or "accept" in captured.err
+    assert "uv sync failed with exit code 1" in captured.err
 
 
 def test_pull_json_keeps_its_envelope_and_draws_no_progress_line(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     _registry(monkeypatch)
+    monkeypatch.setattr(env_module.uv, "find_uv_bin", lambda: "/bin/false")
 
-    code = main(["pull", "termsy", "--json"])
+    code = main(["pull", "echo", "--json"])
 
     captured = capsys.readouterr()
-    assert code == EXIT_LICENSE_NOT_ACCEPTED
+    assert code == EXIT_DOWNLOAD_FAILED
     envelope = json.loads(captured.out)
-    assert envelope["error"]["code"] == "license_not_accepted"
+    assert envelope["error"]["code"] == "download_failed"
     assert "start " not in captured.err
     assert "end " not in captured.err
 
 
 def test_pull_verbose_echoes_the_plan_instead_of_a_bar(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     _registry(monkeypatch)
     # The failing uv stops the pull after the plan, so no environment is built.
     monkeypatch.setattr(env_module.uv, "find_uv_bin", lambda: "/bin/false")
@@ -343,7 +354,10 @@ def test_verbose_flags_parse() -> None:
     assert parser.parse_args(["pull", "x"]).verbose is False
 
 
-def test_main_restores_the_default_verbosity(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_main_restores_the_default_verbosity(
+    monkeypatch: pytest.MonkeyPatch, shared_python: Path
+) -> None:
+    link_default_home(shared_python)
     _registry(monkeypatch)
 
     main(["pull", "termsy"])

@@ -17,6 +17,7 @@ from facetmedia import (
     auth,
     auth_wizard,
     check,
+    check_errors,
     config,
     contract,
     doctor,
@@ -33,6 +34,7 @@ from facetmedia import (
     prune,
     record,
     registry,
+    review_cli,
     run,
     secret_wizard,
     secrets,
@@ -408,7 +410,13 @@ def _announce_run(data: dict[str, object]) -> None:
         status = (
             verification.get("status", "unknown") if isinstance(verification, dict) else "unknown"
         )
-        _result_line(f"{entry.get('path')} {entry.get('name')}", status)
+        what = f"{entry.get('path')} {entry.get('name')}"
+        label = status
+        if status == "failed":
+            reason = check_errors.failure_reason(entry)
+            if reason != "verification failed":
+                label = f"failed ({reason})"
+        _result_line(what, label)
         props = entry.get("properties")
         if isinstance(props, dict) and props.get("state") == "processing":
             processing = True
@@ -511,6 +519,8 @@ def _announce_doctor(data: dict[str, object], depth: str) -> None:
         if not isinstance(section, dict):
             continue
         mark = "installed" if section.get("installed") is True else "not installed"
+        if section.get("experimental") is True:
+            mark += ", experimental"
         print(f"{name} ({mark}):")
         readiness = section.get("readiness")
         if isinstance(readiness, dict):
@@ -629,6 +639,8 @@ def _announce_describe(data: dict[str, object]) -> None:
     if isinstance(tool, dict):
         print(f"tool: {tool.get('label')} ({_tool_accepts(tool)})")
     print(f"installed: {'yes' if data.get('installed') is True else 'no'}")
+    if data.get("experimental") is True:
+        print("experimental: no stability guarantee; verbs and output may change between versions")
 
 
 def _tool_accepts(tool: dict[str, object]) -> str:
@@ -672,6 +684,7 @@ def _handle_skill(args: argparse.Namespace) -> int:
 _HANDLERS: dict[str, Handler] = {
     "auth": _handle_auth,
     "check": _handle_check,
+    "review": review_cli.handle_review,
     "describe": _handle_describe,
     "doctor": _handle_doctor,
     "clean": _handle_gc,
@@ -723,6 +736,11 @@ _EXAMPLES: dict[tuple[str, ...], tuple[str, ...]] = {
         "facet run kokoro.speak talk.toml --json",
     ),
     ("check",): ("facet check out/asset.png", "facet check out/asset.png --json"),
+    ("review",): (
+        "facet review out/voice.wav",
+        "facet review add out/voice.wav --text off-key --at 12.4",
+        "facet review resolve out/voice.wav m1 --in out/voice-fixed.wav",
+    ),
     ("preview",): (
         "facet preview out/asset.png",
         "facet preview out",

@@ -148,8 +148,11 @@ def _fingerprints(port: int) -> dict[str, object]:
     return {str(card["asset"]): card["fingerprint"] for card in _cards(port)}
 
 
-def test_fingerprint_changes_when_asset_bytes_change(gallery: Path) -> None:
+def test_fingerprint_changes_when_asset_bytes_change(
+    gallery: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """New bytes in the asset change its card's fingerprint, and no other."""
+    monkeypatch.setenv("FACET_REGISTRY", str(FIXTURES))
     with _running(_site(gallery)) as port:
         before = _fingerprints(port)
         (gallery / "e/fresh.txt").write_bytes(b"x" * 10 + b"more")
@@ -158,8 +161,11 @@ def test_fingerprint_changes_when_asset_bytes_change(gallery: Path) -> None:
     assert all(after[asset] == before[asset] for asset in before if asset != "e/fresh.txt")
 
 
-def test_fingerprint_changes_when_record_bytes_change(gallery: Path) -> None:
+def test_fingerprint_changes_when_record_bytes_change(
+    gallery: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """New bytes in the record change its card's fingerprint, and no other."""
+    monkeypatch.setenv("FACET_REGISTRY", str(FIXTURES))
     record_path = gallery / "e/fresh.txt.facet.json"
     with _running(_site(gallery)) as port:
         before = _fingerprints(port)

@@ -178,3 +178,83 @@ def test_a_silent_reporter_draws_no_line_at_all() -> None:
 
 def test_without_a_reporter_nothing_is_drawn() -> None:
     assert pull_summary.PullSummary().enabled is False
+
+
+def test_experimental_lines_carry_the_label() -> None:
+    assert (
+        plain(
+            pull_summary.collapse_line(
+                pull_summary.Widths(),
+                SHORT_NAME,
+                SHORT_VERSION,
+                "812 MB",
+                27.6,
+                experimental=True,
+            )
+        )
+        == "✓ kokoro 0.1.2   812 MB   27.6s   experimental"
+    )
+    assert (
+        plain(
+            pull_summary.noop_line(
+                pull_summary.Widths(), SHORT_NAME, SHORT_VERSION, experimental=True
+            )
+        )
+        == "· kokoro 0.1.2   already installed   experimental"
+    )
+    assert (
+        plain(
+            pull_summary.failed_line(
+                pull_summary.Widths(),
+                SHORT_NAME,
+                SHORT_VERSION,
+                12.3,
+                "boom",
+                experimental=True,
+            )
+        )
+        == "✗ kokoro 0.1.2   failed in 12.3s: boom   experimental"
+    )
+
+
+def test_stable_lines_omit_the_label() -> None:
+    assert "experimental" not in plain(
+        pull_summary.collapse_line(pull_summary.Widths(), SHORT_NAME, SHORT_VERSION, "812 MB", 27.6)
+    )
+    assert "experimental" not in plain(
+        pull_summary.noop_line(pull_summary.Widths(), SHORT_NAME, SHORT_VERSION)
+    )
+    assert "experimental" not in plain(
+        pull_summary.failed_line(pull_summary.Widths(), SHORT_NAME, SHORT_VERSION, 12.3, "boom")
+    )
+
+
+@dataclass(frozen=True)
+class ExperimentalEntry:
+    """A plan entry reduced to what the columns read, with the experimental flag."""
+
+    name: str
+    version: str
+    model_download_bytes: int = 0
+    experimental: bool = False
+
+
+def test_summary_plan_tracks_experimental_without_the_attribute() -> None:
+    stream = io.StringIO()
+    summary = pull_summary.PullSummary(Progress("plain", stream))
+    summary.plan([Entry(SHORT_NAME, SHORT_VERSION, 812 * MIB)])
+    summary.collapse(SHORT_NAME, SHORT_VERSION, 812 * MIB, 27.6)
+    assert "experimental" not in stream.getvalue()
+
+
+def test_summary_marks_an_experimental_package() -> None:
+    stream = io.StringIO()
+    summary = pull_summary.PullSummary(Progress("plain", stream))
+    summary.plan([ExperimentalEntry(SHORT_NAME, SHORT_VERSION, 812 * MIB, experimental=True)])
+    summary.collapse(SHORT_NAME, SHORT_VERSION, 812 * MIB, 27.6)
+    summary.noop(SHORT_NAME, SHORT_VERSION)
+    summary.failed(SHORT_NAME, SHORT_VERSION, 1.0, "boom")
+    lines = stream.getvalue().splitlines()
+    assert lines[0] == "✓ kokoro 0.1.2   812 MB   27.6s   experimental"
+    assert lines[1] == "· kokoro 0.1.2   already installed   experimental"
+    assert lines[2] == "✗ kokoro 0.1.2   failed in 1.0s: boom   experimental"

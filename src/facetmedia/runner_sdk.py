@@ -67,7 +67,8 @@ class Request:
     ``generated`` it — and, for a read-back, ``post``: what the receipt
     says the network holds.  ``renewals_file`` is where the runner records a
     secret it refreshed so facet can keep the new value (see
-    :func:`renew_secret`).
+    :func:`renew_secret`).  ``missing_secrets`` names the declared secrets
+    with no stored value (see :meth:`missing_secrets`); only a dry run fills it.
     """
 
     def __init__(self, data: dict[str, Any]) -> None:
@@ -102,6 +103,14 @@ class Request:
         except KeyError:
             known = ", ".join(sorted(self._models)) or "none"
             raise KeyError(f"unknown model: {model_id} (this piece has: {known})") from None
+
+    def missing_secrets(self) -> tuple[str, ...]:
+        """The declared secrets with no stored value (empty when none miss).
+
+        A dry run carries what is stored and names the rest here, so the
+        runner can say what is absent in its preview instead of failing.
+        """
+        return tuple(str(item) for item in _list(self._data.get("missing_secrets")))
 
 
 class Runner:

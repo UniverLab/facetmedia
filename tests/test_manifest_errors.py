@@ -693,7 +693,7 @@ FACET_INDEX_CASES = [
     pytest.param(
         '[facets.song]\nlabel = "Song"\n',
         "facets.song",
-        "unknown to facet 0.1.0b3",
+        "unknown to facet 0.1.0b4",
         id="facet-name",
     ),
     pytest.param("[facets.text]\n", "facets.text.label", "required", id="facet-label-missing"),
@@ -1114,3 +1114,96 @@ items = { type = "number" }
     assert bounds["window"].max_items == WINDOW_LEN
     assert bounds["window"].item is not None
     assert bounds["window"].item.type == "number"
+
+
+def _write_index_with_experimental(root: Path, name: str, line: str) -> None:
+    (root / "index.toml").write_text(
+        f'version = 1\n[[packages]]\nname = "{name}"\n{line}\n', encoding="utf-8"
+    )
+
+
+def test_experimental_true_parses(tmp_path: Path) -> None:
+    _write_index(tmp_path, "pkg")
+    _write_package(_with_top("experimental = true"), tmp_path)
+    registry = load_registry(tmp_path)
+    package = registry.package("pkg")
+    assert package is not None
+    assert package.experimental is True
+    assert registry.is_experimental("pkg") is True
+
+
+def test_experimental_false_parses(tmp_path: Path) -> None:
+    _write_index(tmp_path, "pkg")
+    _write_package(_with_top("experimental = false"), tmp_path)
+    registry = load_registry(tmp_path)
+    package = registry.package("pkg")
+    assert package is not None
+    assert package.experimental is False
+    assert registry.is_experimental("pkg") is False
+
+
+def test_experimental_absent_defaults_to_false(tmp_path: Path) -> None:
+    _write_index(tmp_path, "pkg")
+    _write_package(BASE, tmp_path)
+    registry = load_registry(tmp_path)
+    package = registry.package("pkg")
+    assert package is not None
+    assert package.experimental is False
+    assert registry.index_experimental == {}
+    assert registry.is_experimental("pkg") is False
+
+
+def test_experimental_wrong_type_is_a_manifest_error(tmp_path: Path) -> None:
+    assert ("packages/pkg/package.toml", "experimental", "type") in _problems(
+        _with_top('experimental = "yes"'), tmp_path
+    )
+
+
+def test_experimental_index_flag_without_manifest_flag_wins(tmp_path: Path) -> None:
+    _write_index_with_experimental(tmp_path, "pkg", "experimental = true")
+    _write_package(BASE, tmp_path)
+    registry = load_registry(tmp_path)
+    package = registry.package("pkg")
+    assert package is not None
+    assert package.experimental is False
+    assert registry.is_experimental("pkg") is True
+
+
+def test_experimental_index_and_manifest_agreeing_loads(tmp_path: Path) -> None:
+    _write_index_with_experimental(tmp_path, "pkg", "experimental = true")
+    _write_package(_with_top("experimental = true"), tmp_path)
+    assert load_registry(tmp_path).is_experimental("pkg") is True
+
+
+def test_experimental_index_mismatch_is_rejected(tmp_path: Path) -> None:
+    _write_index_with_experimental(tmp_path, "pkg", "experimental = true")
+    _write_package(_with_top("experimental = false"), tmp_path)
+    problems = {
+        (problem["file"], problem["key"], problem["problem"])
+        for problem in validate_registry(tmp_path)
+    }
+    assert ("packages/pkg/package.toml", "experimental", "value: disagrees with index.toml") in (
+        problems
+    )
+
+
+def test_experimental_manifest_true_without_index_flag_is_rejected(tmp_path: Path) -> None:
+    _write_index(tmp_path, "pkg")
+    _write_package(_with_top("experimental = true"), tmp_path)
+    problems = {
+        (problem["file"], problem["key"], problem["problem"])
+        for problem in validate_registry(tmp_path)
+    }
+    assert ("packages/pkg/package.toml", "experimental", "value: disagrees with index.toml") in (
+        problems
+    )
+
+
+def test_experimental_index_wrong_type_is_an_index_error(tmp_path: Path) -> None:
+    _write_index_with_experimental(tmp_path, "pkg", 'experimental = "yes"')
+    _write_package(BASE, tmp_path)
+    problems = {
+        (problem["file"], problem["key"], problem["problem"])
+        for problem in validate_registry(tmp_path)
+    }
+    assert ("index.toml", "packages[0].experimental", "type") in problems

@@ -194,6 +194,14 @@ class Home:
         return self._root / "state" / "lock.json"
 
     @property
+    def run_lock_file(self) -> Path:
+        return self._root / "state" / "run.lock"
+
+    @property
+    def run_lock_json(self) -> Path:
+        return self._root / "state" / "run.lock.json"
+
+    @property
     def logs_dir(self) -> Path:
         return self._root / "logs"
 

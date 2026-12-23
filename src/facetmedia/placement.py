@@ -169,6 +169,7 @@ def _model_license(model: Model) -> dict[str, object]:
         "id": model.id,
         "spdx": model.spdx,
         "commercial_use": model.commercial_use,
+        "commercial_cap": model.commercial_cap,
         "requires_acceptance": model.requires_acceptance,
         "terms_url": model.terms_url,
     }

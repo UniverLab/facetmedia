@@ -35,6 +35,7 @@ The two verbs that look similar answer two different questions:
 | `facet run` | turn a piece into verified assets with records | per manifest |
 | `facet example` | copy a capability's bundled example into a folder | none, per manifest with `--run` |
 | `facet preview` | show an asset to a person or to an agent | none |
+| `facet review` | list, record, review and resolve a person's correction marks beside an asset | none |
 | `facet license` | accept and list model licences | `accept` exclusive; `list` none |
 | `facet remove` | remove an installed tool | exclusive |
 | `facet clean` | remove unused environments, server checkouts and caches | exclusive |
@@ -44,9 +45,17 @@ Verbs that lock accept `--no-wait` (fail at once with `lock_busy`, exit 6)
 and `--wait-timeout SECONDS` (default 3600); while waiting, facet prints
 one line to stderr naming the holder — except `pull` and `update`, which
 keep that line for their run log and print it with `-v`/`--verbose`.
-`run` and `check` follow the package manifest's
-`requirements.exclusive` (the default): exclusive when set,
-shared otherwise, so several light runs overlap. The asset form of `check`
+Two locks share the work: `state/lock` guards environments and
+`state/run.lock` serializes exclusive runs. Every `facet run` holds
+`state/lock` (shared, or exclusive with `--ephemeral`), so `update`,
+`pull`, `remove` and `clean` wait while any run is using an environment.
+Only a non-dry `facet run` of a package with `requirements.exclusive`
+(the default) also takes `state/run.lock` exclusively, so light runs
+and every `--dry-run` start while an exclusive run is in progress;
+`--no-wait` and `--wait-timeout` bound the wait across both locks, and
+the waiting message and `lock_busy` error still name the holder.
+`facet check` still holds `state/lock` per the package manifest
+(exclusive when `requirements.exclusive` is set, shared otherwise) and
 always waits with the defaults.
 
 ## Help
@@ -117,8 +126,18 @@ registry 3decd7089bfbc7196d08851df7221c4ccf76d635 (ref feature/v0.1)
 Each package line names whether its version differs from the previous
 snapshot **or** its files changed under the same version, meaning its next
 `pull` or `run` rebuilds the environment: a registry fix that keeps the
-version and the lock still reaches an installed package. The GitHub
-resolve counts against the anonymous API limit; `GITHUB_TOKEN` lifts it.
+version and the lock still reaches an installed package. A branch or tag is
+resolved via git smart HTTP (`info/refs?service=git-upload-pack`), never
+`api.github.com` (checking `HEAD` when requested, then branches, peeled
+tags, lightweight tags, and the literal ref name; an unknown ref fails with
+`<ref>: ref not found in registry`), and a 40-hex commit is used as given
+with no lookup; the archive is then fetched for that exact commit.
+`GITHUB_TOKEN` is optional and sent only when set (Basic auth for git HTTP,
+Bearer for archive downloads). When a host rate-limits the fetch, the error
+reports any reset time (`X-RateLimit-Reset` or `Retry-After`) in UTC and,
+without a token, suggests setting `GITHUB_TOKEN`. On any network outage or
+rate limit, the error exits `8` and points to the pinned snapshot or
+`FACET_REGISTRY=/path/to/checkout`.
 Installing environments is never touched.
 Lock: exclusive (`update` is the writer the other heavy verbs wait for).
 
@@ -152,7 +171,10 @@ install 2 packages? [default: no] y
 Each package gets one line with its include or skip reason, decided in this
 order: the platform, `--cpu` against a GPU package, a missing NVIDIA GPU,
 declared VRAM and RAM, a missing host application (with the exact `facet
-config set <key> <path>` fix), and finally its tier group. When no package
+config set <key> <path>` fix), and finally its tier group. A package whose
+models need acceptance still installs: its reason reads `fits this
+machine, N flow(s) locked` (singular for one) and the locked flows print
+below the plan with their unlock commands. When no package
 of the request fits, `pull` installs nothing and fails with `machine_cannot`
 (exit 5), its details carrying the plan and every skip reason. Packages sharing
 a `tier_group` are alternatives of one tool; `--tier NAME` prefers that
@@ -175,11 +197,16 @@ A plan that installs more than one package is shown and asks once at a
 terminal, defaulting to no; anything but yes installs nothing and exits 0. `--yes`
 skips the question. Without a terminal, or with `--json`, such a plan
 fails with `confirmation_required` (exit 11) unless `--yes` or `--plan` is
-given. A single package installs as before, with no question: naming it
-positionally or with `--package` keeps today's output and the same `--json`
-keys (`package`, `version`, `env`, `python`, `already_installed`,
-`downloaded_bytes`, `seconds`, `models`), and `--yes` changes nothing
-there.
+given. An experimental package never needs an extra confirmation by itself:
+its plan row reads `(experimental)` in muted text after the name in the
+terminal table (`  experimental` at the end of the plain-text row). A single
+package installs as before, with no question: naming it positionally or with
+`--package` keeps today's output and the same `--json` keys (`package`,
+`version`, `env`, `python`, `already_installed`, `downloaded_bytes`,
+`seconds`, `models`, `locked_flows`), plus `experimental: true` when the package is
+experimental (omitted otherwise) and the notice `<name> <version> is
+experimental: no stability guarantee; verbs and output may change` in text;
+`--yes` changes nothing there, and never accepts a licence.
 
 With no facet and no `--package` at a terminal, `facet pull` opens a
 wizard instead of failing. It walks through numbered steps: the banner
@@ -228,10 +255,13 @@ downloaded nothing says `already present` instead. Sizes read in MB under
 `10.5 GB`), and the columns line up across packages. A package that was
 already installed shows `· kokoro 0.1.2   already installed`; a failure
 shows `✗ kokoro 0.1.2   failed in 12.3s: <one-line error>` and stops the
-pull there. After the last package comes the total line,
-`16 packages · 14.2 GB · 12m 41s`, counting every package of the plan,
-followed by the `skipped <name>: <reason>` lines. A host-application
-package draws no phase line.
+pull there. An experimental package appends `experimental` in muted text to
+its finished, already-installed and failed summary lines, and
+`  experimental` to its plain-text `installed` and `skipped` lines. After
+the last package comes the total line, `16 packages · 14.2 GB · 12m 41s`,
+counting every package of the plan, followed by the
+`skipped <name>: <reason>` lines. A host-application package draws no phase
+line.
 
 Without a terminal — a pipe or a CI log — stderr keeps one plain
 `start phase` / `end ✓ phase (X.Xs)` line per phase and no carriage-return
@@ -252,7 +282,22 @@ and details naming the needed and free GB and each package's size. The
 the summary lists what was installed before the failure. Each `data.plan`
 row carries the same two sizes as its text line — `disk_gb` and
 `model_download_bytes` — plus `install`, `forced` (true only for a tier the
-machine does not fit) and `reason`.
+machine does not fit), `reason` and `locked_flows`, and `experimental: true` when the
+package is experimental (omitted otherwise); `data.installed` and
+`data.skipped` entries carry `experimental: true` the same way. A
+`locked_flows` entry names the locked `capability` (plus `flow` for a
+capability with a per-flow model mapping: one row per locked flow) and,
+per locking model, its `id`, `spdx`, `terms_url`, `commercial_cap` and the
+exact `facet license accept <model>` `command` that unlocks it; a flow
+whose models are all accepted, or need none, is not listed.
+
+Each `data.plan` row also carries `commercial_caps`: one entry per model of the
+package that declares a `commercial_cap`, with its `id`, its `commercial_cap`
+text and its `state` (`locked` until accepted, `accepted`, or `free` when no
+acceptance is needed), so a cap is named whether or not the model is accepted.
+The text output prints one `commercial cap <model> (<state>): <cap>` line per
+such model. `facet run --dry-run` names the caps of the models it gates the same
+way, in `data.commercial_caps`.
 
 Each package installs into `~/.facet/envs/<package>/<version>/`: a
 uv-managed Python, the exact dependency set of the package's `uv.lock`,
@@ -322,8 +367,9 @@ bit set on the declared `bin`.
 Nothing is written or downloaded before the doctor's readiness checks
 (compatibility, platform, RAM, disk, GPU, host libraries — plus the
 package's own `doctor` verb at quick depth when it is already installed)
-and the licence check pass; a model needing acceptance fails with the
-exact `facet license accept <model>` command instead. A `doctor` row that
+pass. Acceptance never blocks a pull: a model needing it is skipped, its
+pull record reads `locked` with the exact `facet license accept <model>`
+command, and the locked flows print with their unlock commands. A `doctor` row that
 names one of the package's declared `[[secrets]]` credentials never fails
 the pull: after the installed line the pull prints
 `sign in with facet auth login <package>` while one of its required
@@ -339,18 +385,21 @@ Lock: exclusive.
 Exit codes: `0` (`already installed` is also `0`, and a declined
 confirmation installs nothing with `0`); `2` a name neither a facet nor a
 package carries, mixing positional names with `--package`, or naming
-nothing; `4` a model's terms are not accepted; `5` a readiness check
+nothing; `5` a readiness check
 fails, or the packages to install need more disk than is free under the
 facet home; `8` the environment build, a model download or its hash
 failed; `11` a multi-package plan without a terminal to confirm it and no
-`--yes` or `--plan`.
+`--yes` or `--plan`. Acceptance never fails a pull; it fails a run of a
+locked flow with `4` until the owner accepts.
 
 ## `facet list`
 
 Packages grouped by facet. Each package line carries its name, its weight
 (`light`, `cpu-heavy`, `gpu`) and its version in the current snapshot; an
-installed package adds `installed <version>` and, when the snapshot's
-version is newer, `update: <installed> → <snapshot>`.
+experimental package adds `  experimental` (taken from `index.toml` when
+present, otherwise its manifest), an installed package adds `installed
+<version>` and, when the snapshot's version is newer, `update: <installed>
+→ <snapshot>`.
 
 Flags: `--available` (also list packages not installed), `--facet NAME` (one
 facet's packages). A package requiring a newer facet is omitted; human output
@@ -384,6 +433,7 @@ of printing nothing: ``no packages installed; `facet list --available`
 shows the registry's``. `--json` adds the machine data: per package
 `name`, `version`, `facet`, `weight`, `vram_gb`, `compatible`, `installed`,
 `installed_version` (string or null), `update_available`,
+`experimental: true` (omitted when false),
 sizes and its capabilities; an `available` summary of the registry's package,
 capability and facet counts; and the registry it read. With `--available`, a
 `facets` map carries the `label` and `i18n` of every facet `index.toml`
@@ -418,7 +468,7 @@ instead, and `example_path` is then `null`; when there is one it is the
 example's path relative to the package directory
 (`examples/demo.toml`). `i18n` carries the capability's localized
 summaries by language tag (`{"es": {"summary": "…"}}`), `{}` when the
-manifest declares none; `summary` stays the English default. `secrets` carries one `{name, description, required, set, obtain, produced_by}` row per credential the capability's package declares — never a value (`obtain` says where to get it; `produced_by: "auth"` means the package's `auth` verb mints it). Lock: none.
+manifest declares none; `summary` stays the English default. `secrets` carries one `{name, description, required, set, obtain, produced_by}` row per credential the capability's package declares — never a value (`obtain` says where to get it; `produced_by: "auth"` means the package's `auth` verb mints it). An experimental package prints `experimental: no stability guarantee; verbs and output may change between versions` after `installed:` and carries `experimental: true` in `--json` (omitted when false). Lock: none.
 
 Exit codes: `0`; `2` an unknown capability id, listing the known ids in
 `details.known`; a package name lists its capability ids in
@@ -454,7 +504,13 @@ Both capabilities write the `text` kind and are checked by `verify`.
 ```
 
 Skills are never installed into any agent directory; they live in the
-registry snapshot and change with `facet update`. Lock: none.
+registry snapshot and change with `facet update`. An experimental package is
+marked `(experimental)` in the core skill's package list (with
+`experimental: true` on its facet entry in `state.facets`, omitted when
+false), and its package skill adds `- status: experimental — no stability
+guarantee; verbs and output may change between versions.` under
+`## On this machine` (with `experimental: true` in `state`, omitted when
+false). Lock: none.
 
 When no registry can be loaded, `facet skill` still prints the core skill
 plus a `## Packages in this registry` section with one line of advice, and
@@ -463,9 +519,10 @@ exits `0`:
 - A snapshot that fails validation prints a diagnosis naming the commit and
   the problem, states that re-running update with the same ref fails
   identically, and points at a different `--ref` or `$FACET_REGISTRY_REF`.
-- Any other load error (a download failure, an empty home on first use, a
-  corrupt state) prints `Run \`facet update\` (will try ref '<ref>'), then
-  \`facet skill\` again.`, naming the default ref it will try.
+- Any other load error (a download failure that is not a validation
+  failure, an empty home on first use, a corrupt state) prints `Run
+  \`facet update\` (will try ref '<ref>'), then \`facet skill\` again.`,
+  naming the default ref it will try.
 
 Exit codes: `0`; `2` an unknown package, capability or reference.
 
@@ -810,6 +867,10 @@ ffmpeg (installed):
   ✓ imports: numpy 2.5.4, pyloudnorm 0.2.0, soundfile 0.13.1
 ```
 
+An experimental package's heading reads `<name> (installed, experimental):`
+or `<name> (not installed, experimental):`, and its `--json` section
+carries `experimental: true` (omitted when false).
+
 Every failing line carries `→ fix: <command>`. Exit codes, in order of the
 first failing class: `0` healthy; `5` `machine_cannot` (a facet check, a
 readiness check, or a package doctor check); `4` `license_not_accepted`;
@@ -829,7 +890,11 @@ that does not count toward the exit code. The text output prints one
 
 With `--json`, `facet doctor` exits nonzero if and only if its envelope reports
 `ok:false`; an unhealthy envelope keeps `data` (with `data.healthy:false`)
-and carries no `error`. Lock: shared.
+and carries no `error`. The `lock` check inspects both `state/lock` and
+`state/run.lock`: a held lock passes and names its live holder (falling
+back to `state/run.lock.json` when an exclusive run holds `state/lock`
+shared), while a free lock with a leftover or stale `state/lock.json` or
+`state/run.lock.json` fails with `remove <path>` as its fix. Lock: shared.
 
 ## `facet check`
 
@@ -962,8 +1027,11 @@ that a request left but a later step failed, the receipt is kept with
 check.
 
 A package that talks to a network declares its credentials (see
-[adding-a-package.md](adding-a-package.md#secrets)); the run refuses one
-whose required secret is not stored before the runner starts.
+[adding-a-package.md](adding-a-package.md#secrets)). A dry run needs none:
+it sends nothing and previews without an account, warning for each required
+secret that is not stored. A real run requires them: it refuses one whose
+required secret is not stored before the runner starts — set them with
+`facet secret set` or `facet auth`.
 
 An install this run does itself follows the `facet pull` rules: the live
 phase line at a terminal and the one line naming the package, its version,
@@ -987,8 +1055,8 @@ carries `FACET_SOURCE_DIR` with the path of its pinned checkout; the runner
 puts it on `sys.path` itself.
 
 A package that declares a required secret (`[[secrets]]` with
-`required = true`) refuses a run whose value is not stored, before any pull
-and before the runner starts: `machine_cannot` (exit 5) naming the missing
+`required = true`) refuses a real run whose value is not stored, before any
+pull and before the runner starts: `machine_cannot` (exit 5) naming the missing
 secret and the exact `facet secret set <package> <name>` — or
 `facet auth <package>` when the package provides that verb. The runner
 receives its own set secrets as `FACET_SECRET_<NAME>` variables and never
@@ -1032,10 +1100,19 @@ With `--json` on success, `data` carries `capability`, `out_dir`,
 `pulled`, `downloaded_bytes` and one full record per asset. Failed assets
 and their records are kept so an agent can inspect them. When an asset
 fails verification the envelope is `ok:false` with both that `data` and an
-`error` of code `verification_failed` (`details.assets` lists the failed
-asset paths, `hint` is `facet check <first failed asset>`), and the exit
-code is 3; `facet example --run` inherits the same envelope. Lock:
-exclusive or shared per the manifest.
+`error` of code `verification_failed` (`message` lists each failed asset
+with its recorded `<metric> <measured> (threshold <T>)` reason and states
+`Delivered to <out_dir>.`, `details.assets` lists the failed asset paths,
+`hint` is `facet check <first failed asset>`), the run log records one
+warning line per failed asset with the same reason, text output appends the
+reason to the failed asset's line when the record carries metrics before `out <dir>`, and the exit code is
+3; `facet example --run` inherits the same envelope. Lock:
+every run holds `state/lock` (shared, or exclusive with `--ephemeral`,
+whose cleanup on failure waits on `state/lock` and warns instead of
+failing if it stays busy) so `update`, `pull`, `remove` and `clean`
+wait while it runs; a non-dry run of an `exclusive` package also
+takes `state/run.lock` exclusively to serialize against other exclusive
+runs, while light runs and every `--dry-run` start without waiting.
 
 Exit codes: `0` every asset passed; `3` an asset was made but failed its
 check; `2` bad arguments, an invalid piece, an unknown capability, a runner
@@ -1165,6 +1242,72 @@ Exit codes: `0` (data, or the server started and stopped cleanly again);
 capability is unknown; `7` the package is not installed and the preview
 must be rebuilt; `9` its `preview` verb broke the protocol.
 
+## `facet review`
+
+Lists, records, reviews and resolves a person's correction marks beside an asset:
+"at 12.4 s, «muellemente» sounds bad". The marks live in
+`<asset>.review.json`, a `{"review": 1, "marks": [...]}` document beside
+the asset like its preview file. The file is not part of the asset: it
+changes neither the asset's id nor its record, and `facet check`,
+`facet prune`, `facet clean` and `facet doctor` ignore it.
+
+Each mark carries an id (`m1`, `m2`, … — the next integer of that file,
+never reused), the `asset_id` it was made on, the locator, the `text`
+(1 to 2000 characters), an `author` (`person` unless `--author` says
+otherwise, 1 to 200 characters), a `status` (`pending`, `observed` or
+`approved`, and `resolved` once closed), the UTC `created` time,
+`updated` once the review records what it found, a `note` while the
+mark is `observed`, and once resolved, a `resolved` entry with the time,
+an optional note, and the corrected asset's id. A mark starts as
+`pending`; `observed` needs a `--note` saying what is wrong.
+
+The locator depends on the asset's kind. Audio and video take
+`--at SECONDS` with optional `--to SECONDS` (later than `--at`),
+seconds from the start of the asset. Images take `--point X,Y` or
+`--box X,Y,W,H` in the image's own pixels from the top left. A locator
+outside the recorded duration or size is refused, and any other kind is
+refused naming the supported kinds — both `invalid_input`. `add`
+requires exactly one locator form.
+
+```console
+$ facet review add out/voice.wav --text "muellemente sounds bad" --at 12.4
+m1 pending {"t_s": 12.4}: muellemente sounds bad
+$ facet review out/voice.wav
+m1 pending {"t_s": 12.4}: muellemente sounds bad
+$ facet review status out/voice.wav m1 observed --note "muellemente sounds bad"
+m1 observed {"t_s": 12.4}: muellemente sounds bad (muellemente sounds bad)
+$ facet review resolve out/voice.wav m1 --in out/voice-fixed.wav --note retry
+m1 resolved {"t_s": 12.4}: muellemente sounds bad -> <fixed-asset-id> (retry)
+```
+
+An asset with no marks yet prints `no marks`.
+
+- `facet review <asset>` (or `facet review list <asset>`) lists the
+  marks in id order; `--open` keeps only the unresolved ones
+  (`pending`, `observed`, `approved`), `--pending` keeps only the ones
+  still waiting for review.
+- `facet review add <asset> --text TEXT [--author NAME]` records the
+  correction as a pending mark.
+- `facet review status <asset> <id> {approved, observed, pending}
+  [--note TEXT] [--author NAME]` records what the review found;
+  `observed` needs a non-empty note, the other states keep no note, and
+  a resolved mark is refused.
+- `facet review resolve <asset> <id> --in <corrected-asset>
+  [--note TEXT]` closes an unresolved mark; the corrected asset needs a
+  record and an id of its own.
+
+Every verb takes `--json`: the list answers
+`{"asset", "asset_id", "marks"}` with each mark as stored, plus
+`stale: true` on an unresolved mark whose `asset_id` is no longer the asset's
+current id; `add`, `status` and `resolve` answer the mark. Nothing is sent
+anywhere. Lock: none.
+
+Exit codes: `0`; `2` a bad locator, an empty or over-long text, a bad
+author, a bad status, `observed` without a note, an unknown mark id, a
+mark on an asset without a record, changing or resolving a resolved
+mark, or a corrected asset without a record or with the same id as the
+mark's.
+
 ## `facet license`
 
 See [licenses.md](licenses.md) for the whole picture.
@@ -1265,8 +1408,11 @@ A clean registry prints nothing and exits 0 — no news is the clean news.
 Problems print to stderr as `file: key: problem`, and with `--json` the
 same list is in `details.errors`. Unlike the user commands, which skip what
 they cannot load, validate stays strict: a package needing a newer facet is
-reported as `package.toml: requires_facet: needs facet ...`, and an unknown
-facet label table as `index.toml: facets.<name>: unknown to facet ...`.
+reported as `package.toml: requires_facet: needs facet ...`, an unknown
+facet label table as `index.toml: facets.<name>: unknown to facet ...`, and
+an `experimental` flag that disagrees with `index.toml` (where an omitted
+index entry counts as `false`) as `package.toml: experimental: value:
+disagrees with index.toml`.
 Lock: none.
 
 Exit codes: `0` clean; `2` problems found.

@@ -27,6 +27,31 @@ or `null` when it declares none), and `facet list
 `index.toml` declares them. Both are additive, so no consumer written
 against this version needs to change.
 
+A pull whose package ships a model with terms reports the flows that stay
+locked until the owner accepts: `data.locked_flows` on a single-package
+pull, and `locked_flows` on every `data.plan` row of a planned pull. Each
+entry names the locked `capability` (plus `flow` when the capability maps
+flows to models: one row per locked flow, free flows omitted) and, per
+locking model, its `id`, `spdx`, `terms_url`, `commercial_cap` (the
+manifest's commercial cap, `""` when the manifest declares none) and the
+exact `facet license accept <model>` `command` that unlocks it. A pulled
+model that stays locked carries `"status": "locked"` with the same
+`command` in its `models` record; `downloaded` and `present` keep their
+meaning. Every `data.plan` row carries `commercial_caps`: `{id, commercial_cap,
+state}` for each model that declares a cap, `state` one of `locked`,
+`accepted` or `free`. A `facet run --dry-run` carries the same list for the
+models it gates, in `data.commercial_caps`. The error envelope keeps its shape: a refused run still fails with
+`license_not_accepted` (exit 4), the model, its terms URL and the accept
+command, and each model in its details also carries `commercial_cap`.
+
+An experimental package carries `"experimental": true` on its row: the
+`facet pull` plan, installed and skipped entries (and single-package pull
+`data`), `facet list` rows, `facet describe`, the skill state (core facet
+rows and package state), and `facet doctor` package sections. The key is
+omitted when the package is not experimental, so existing consumers keep
+parsing. It promises no stability guarantee: the package's verbs and output
+may change between versions.
+
 ## Credentials
 
 Credentials live in one encrypted vault, `<home>/secrets/vault.enc`. The
@@ -146,10 +171,14 @@ without `--json` and `--verbose`; stdout stays a single JSON document.
 A `facet run` whose asset fails verification is `ok:false` **with** both
 `data` (the records, `assets` and `out_dir`) and an `error` of code
 `verification_failed`: `message` is `<k> of <n> assets failed verification:
-<names>`, `details.assets` lists the failed asset paths, `hint` is
-`facet check <first failed asset>`, and the exit code is 3. `facet example
---run` inherits the same envelope. So a reader of only `ok`, or only the exit
-code, sees the failure.
+<path> (<reason>); ... Delivered to <out_dir>.` (each reason lists the
+verifier when present and every recorded metric as `<metric> <measured>
+(threshold <T>)`, or `<metric>=<measured>` without a threshold, falling back
+to `verification failed` when no metrics are present), `details.assets` lists
+the failed asset paths, `hint` is `facet check <first failed asset>`, and the
+exit code is 3. The run log records one warning line per failed asset with the
+same `<path> (<reason>)` detail. `facet example --run` inherits the same
+envelope. So a reader of only `ok`, or only the exit code, sees the failure.
 
 An unhealthy `facet doctor` is the one envelope that reports `ok:false`
 **with** `data` and no `error`: `data.healthy` is `false`, and the exit
@@ -195,6 +224,7 @@ real run and absent for a dry run:
   "account": "lab.test",              // the account that sent it
   "state": "published",               // published | draft | private | scheduled | processing | unknown
   "posts": [{"id": "at://…", "url": "https://…"}],
+  "target": "at://…",                  // optional: the post this post points at (a repost, quote, or reshare); omitted when the post points at nothing. posts[0].id stays the id of the sent post itself, never the target
   "sources": [                        // the assets the post carried
     {"path": "card.png", "id": "sha256:…", "generated": false}
   ],
@@ -210,8 +240,8 @@ read from stdin uses the capability's short name). `sources[].generated` is
 derived from the source's own record: a non-empty `provenance.models` list
 means a model generated it, and a source without a record is not generated.
 `cost` is passed through without interpretation. The receipt is recorded like
-any asset, with `verification.metrics` carrying the read-back's `state` and
-`media` count.
+any asset, with `verification.metrics` carrying the read-back's `state`,
+`media` count, and `target` when the receipt carries one.
 
 A real outward run is never retried by facet. Once the runner reports that a
 request left, facet keeps the receipt even if a later step fails: the receipt
@@ -225,10 +255,14 @@ dry run named, because the runner said nothing facet could read.
 Verification of a `post` asset reads the post back from the network. It
 passes only when the state read back equals the receipt's state and the media
 count matches, so facet never reports `published` for a post the network
-holds as a draft or private. `unknown` is also a valid read-back state when
-the network forbids read-back: it passes when the receipt's `run` state was
-`unknown` too, and fails verification otherwise. `--no-verify` is refused
-for an outward capability with `invalid_input` (exit 2).
+holds as a draft or private. When the receipt carries a `target`, the
+read-back must point at the same target, so a later `facet check` fails a
+repost, quote, or reshare that no longer points where it was sent. A receipt
+without a `target` reads back exactly as before. `unknown` is also a valid
+read-back state when the network forbids read-back: it passes when the
+receipt's `run` state was `unknown` too, and fails verification otherwise.
+`--no-verify` is refused for an outward capability with `invalid_input`
+(exit 2).
 
 When either `run` or the read-back right after a send answers `processing`,
 the upload was accepted and the network is still handling it: facet writes
@@ -240,9 +274,9 @@ the receipt with `state: "processing"`, `posts` and `sources` kept, and
 this order:
 
 1. Read-back is `published`, `draft`, `private` or `scheduled` with matching
-   media count: passes (`0`, `settled: true`) at any age, rewrites the
-   receipt with that state and `verified_at` in ISO 8601 UTC (updating its
-   record).
+   media count (and matching `target` when the receipt carries one): passes
+   (`0`, `settled: true`) at any age, rewrites the receipt with that state and
+   `verified_at` in ISO 8601 UTC (updating its record).
 2. Read-back is `processing` within 24 hours of `sent_at` (UTC): passes (`0`,
    `settled: false`), leaves the receipt in `processing`, adds `"still
    processing"` to `data.warnings` and prints `warning: still processing`.

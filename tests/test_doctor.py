@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import fcntl
 import json
 import os
 import shutil
@@ -30,6 +31,7 @@ from facetmedia.env import browser as env_browser
 from facetmedia.env import ffmpeg as env_ffmpeg
 from facetmedia.home import Home
 from facetmedia.registry import load_registry
+from tests.conftest import link_default_home, link_python
 from tests.registry_server import COMMIT, OTHER_COMMIT
 from tests.test_pull import (
     BROWSER_REVISION,
@@ -242,9 +244,14 @@ def _data(envelope: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def seed_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def seed_home(
+    tmp_path_factory: pytest.TempPathFactory,
+    shared_python: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[Path]:
     """One home with echo installed; shared by every test in this module."""
     root = tmp_path_factory.mktemp("facet-home-seed")
+    link_python(root, shared_python)
     previous = {name: os.environ.get(name) for name in ("FACET_HOME", "FACET_REGISTRY")}
     os.environ["FACET_HOME"] = str(root)
     os.environ["FACET_REGISTRY"] = str(FIXTURES)
@@ -256,7 +263,9 @@ def seed_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    return root
+    yield root
+    if request.session.testsfailed == 0:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture
@@ -280,8 +289,9 @@ def swap_echo_runner(facet_home: Path) -> Any:
     target.write_text(original, encoding="utf-8")
 
 
-def _fresh_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+def _fresh_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shared_python: Path) -> Path:
     home = tmp_path / "fresh-home"
+    link_python(home, shared_python)
     monkeypatch.setenv("FACET_HOME", str(home))
     _registry(monkeypatch)
     return home
@@ -311,9 +321,12 @@ def _spy_hold(calls: list[tuple[str, str, bool, float]]) -> Any:
 
 
 def test_doctor_capability_target_json_shape(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    home = _fresh_home(monkeypatch, tmp_path)
+    home = _fresh_home(monkeypatch, tmp_path, shared_python)
 
     code = main(["doctor", "echo.text", "--json"])
     data = _data(_envelope(capsys))
@@ -440,9 +453,12 @@ def test_doctor_without_a_target_lists_only_installed_packages(
 
 
 def test_doctor_unknown_target_is_invalid_input(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
 
     code = main(["doctor", "nope.thing", "--json"])
     assert code == EXIT_INVALID_INPUT
@@ -470,10 +486,13 @@ def test_doctor_package_name_target_covers_the_package_without_capability_keys(
 
 
 def test_doctor_takes_the_lock_shared_and_honours_the_wait_flags(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
     """Doctor holds the facet lock shared and passes --no-wait through."""
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
     calls: list[tuple[str, str, bool, float]] = []
     monkeypatch.setattr(doctor_module.lock, "hold", _spy_hold(calls))
 
@@ -506,9 +525,12 @@ def test_doctor_low_ram_fails_with_exit_5_and_a_fix(
 
 
 def test_doctor_omits_package_for_a_newer_facet(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
     registry = tmp_path / "registry"
     shutil.copytree(FIXTURES, registry)
     manifest = registry / "packages" / "future" / "package.toml"
@@ -528,9 +550,12 @@ def test_doctor_omits_package_for_a_newer_facet(
 
 
 def test_doctor_unsupported_platform_fails_with_exit_5(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
     monkeypatch.setattr(doctor_module.sys, "platform", "darwin")
 
     code = main(["doctor", "echo.text", "--json"])
@@ -541,9 +566,12 @@ def test_doctor_unsupported_platform_fails_with_exit_5(
 
 
 def test_doctor_insufficient_disk_fails_with_exit_5(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
     monkeypatch.setattr(doctor_module.shutil, "disk_usage", lambda _path: SimpleNamespace(free=0))
 
     code = main(["doctor", "echo.text", "--json"])
@@ -555,9 +583,12 @@ def test_doctor_insufficient_disk_fails_with_exit_5(
 
 
 def test_doctor_unreadable_meminfo_fails_with_exit_5(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
     monkeypatch.setattr(doctor_module, "mem_total_gb", lambda: None)
 
     code = main(["doctor", "echo.text", "--json"])
@@ -569,9 +600,12 @@ def test_doctor_unreadable_meminfo_fails_with_exit_5(
 
 
 def test_doctor_license_gate_maps_to_exit_4_with_the_accept_fix(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
 
     code = main(["doctor", "termsy.make", "--json"])
     data = _data(_envelope(capsys))
@@ -583,9 +617,12 @@ def test_doctor_license_gate_maps_to_exit_4_with_the_accept_fix(
 
 
 def test_doctor_missing_model_reports_needs_pull_with_the_pull_fix(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
     assert main(["license", "accept", "termsy-weights", "--yes", "--json"]) == 0
     _envelope(capsys)
 
@@ -617,9 +654,11 @@ def test_machine_checks_report_every_check_in_order(facet_home: Path) -> None:
 
 
 def test_installed_check_carries_the_pull_fix(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
     package = load_registry(FIXTURES).packages["echo"]
     checks, _failures = doctor_module.machine_checks(package, Home.from_env())
     assert checks["installed"]["ok"] is False
@@ -710,9 +749,12 @@ def test_check_gpu_with_unreadable_total_fails(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_doctor_corrupt_state_file_fails_with_exit_5(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    home = _fresh_home(monkeypatch, tmp_path)
+    home = _fresh_home(monkeypatch, tmp_path, shared_python)
     (home / "state").mkdir(parents=True, exist_ok=True)
     (home / "state" / "licenses.json").write_text("{not json", encoding="utf-8")
 
@@ -727,9 +769,12 @@ def test_doctor_corrupt_state_file_fails_with_exit_5(
 
 
 def test_doctor_reports_a_stale_lock_and_leaves_it_alone(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    home = _fresh_home(monkeypatch, tmp_path)
+    home = _fresh_home(monkeypatch, tmp_path, shared_python)
     (home / "state").mkdir(parents=True, exist_ok=True)
     lock_json = home / "state" / "lock.json"
     lock_json.write_text(
@@ -749,9 +794,12 @@ def test_doctor_reports_a_stale_lock_and_leaves_it_alone(
 
 
 def test_doctor_reports_orphaned_environments_with_the_gc_fix(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    home = _fresh_home(monkeypatch, tmp_path)
+    home = _fresh_home(monkeypatch, tmp_path, shared_python)
     monkeypatch.delenv("FACET_REGISTRY", raising=False)
     pinned = Home.from_env()
     snapshot = pinned.registry_dir("a" * 40)
@@ -775,10 +823,22 @@ def test_doctor_reports_orphaned_environments_with_the_gc_fix(
     assert (home / "envs" / "ghost" / "1.0.0").is_dir()
 
 
-def _own_home(facet_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Home:
+def _own_home(
+    facet_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shared_python: Path,
+) -> Home:
     """A copy of the seeded home with its registry pinned, so orphans are listed."""
     home = tmp_path / "own-home"
-    shutil.copytree(facet_home, home)
+
+    def _ignore_seed_python(directory: str, names: list[str]) -> set[str]:
+        if directory == str(facet_home) and "python" in names:
+            return {"python"}
+        return set()
+
+    shutil.copytree(facet_home, home, ignore=_ignore_seed_python, copy_function=os.link)
+    link_python(home, shared_python)
     monkeypatch.setenv("FACET_HOME", str(home))
     monkeypatch.delenv("FACET_REGISTRY", raising=False)
     pinned = Home.from_env()
@@ -809,8 +869,9 @@ def test_orphan_warns_and_never_changes_the_exit_code(
     facet_home: Path,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    home = _own_home(facet_home, tmp_path, monkeypatch)
+    home = _own_home(facet_home, tmp_path, monkeypatch, shared_python)
     _plant_orphan(kind, home)
 
     assert main(["doctor", "echo"]) == 0
@@ -1007,10 +1068,12 @@ def test_run_gate_runs_with_a_slow_doctor_warning(
 
 
 def test_gate_skips_the_doctor_before_the_env_exists(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
     """A gate that runs before a pull has nothing to call: readiness only."""
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
     package = load_registry(FIXTURES).packages["echo"]
 
     errors, warnings = doctor_module.requirement_errors(package, Home.from_env(), "test-run")
@@ -1032,9 +1095,12 @@ def test_requirement_errors_include_the_quick_doctor(
 
 
 def test_human_output_marks_each_check_and_indents_the_fix(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
 
     code = main(["doctor", "termsy.make"])
     out = capsys.readouterr().out
@@ -1087,9 +1153,11 @@ def test_shared_modules_check_is_absent_from_can_run_checks() -> None:
 
 
 def test_shared_modules_check_without_uses_or_environment(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _fresh_home(monkeypatch, tmp_path)
+    _fresh_home(monkeypatch, tmp_path, shared_python)
     home = Home.from_env()
     registry = load_registry(FIXTURES)
 
@@ -1108,8 +1176,12 @@ def test_shared_modules_check_without_uses_or_environment(
 
 
 def test_doctor_flags_a_package_changed_since_install(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     registry_copy = tmp_path / "registry"
     shutil.copytree(FIXTURES, registry_copy)
     monkeypatch.setenv("FACET_REGISTRY", str(registry_copy))
@@ -1130,8 +1202,12 @@ def test_doctor_flags_a_package_changed_since_install(
 
 
 def test_doctor_detects_stale_shared_modules_in_override_mode(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     registry_copy = tmp_path / "registry"
     shutil.copytree(FIXTURES, registry_copy)
     monkeypatch.setenv("FACET_REGISTRY", str(registry_copy))
@@ -1245,7 +1321,9 @@ def test_browser_check_fails_before_pull_and_passes_after(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     fake_browser: FakeBrowser,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     _registry_with_browser(monkeypatch, tmp_path, fake_browser.sha256)
     monkeypatch.setenv("FACET_HOME", str(tmp_path / "facet-home"))
 
@@ -1271,7 +1349,9 @@ def test_browser_check_fails_when_the_executable_is_missing(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     fake_browser: FakeBrowser,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     registry_copy = _registry_with_browser(monkeypatch, tmp_path, fake_browser.sha256)
     monkeypatch.setenv("FACET_HOME", str(tmp_path / "facet-home"))
 
@@ -1348,7 +1428,9 @@ def test_ffmpeg_check_fails_before_pull_and_passes_after(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     fake_ffmpeg: FakeFfmpeg,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     _registry_with_ffmpeg(monkeypatch, tmp_path, fake_ffmpeg.sha256)
     monkeypatch.setenv("FACET_HOME", str(tmp_path / "facet-home"))
 
@@ -1374,7 +1456,9 @@ def test_ffmpeg_check_fails_when_a_binary_is_missing(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     fake_ffmpeg: FakeFfmpeg,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     registry_copy = _registry_with_ffmpeg(monkeypatch, tmp_path, fake_ffmpeg.sha256)
     monkeypatch.setenv("FACET_HOME", str(tmp_path / "facet-home"))
 
@@ -1602,3 +1686,110 @@ def test_handle_doctor_enables_progress_only_on_a_terminal_without_json(
     run_case(tty=True, as_json=False)
     assert seen == [False, False, True]
     capsys.readouterr()
+
+
+def _experimental_fixture_registry(tmp_path: Path) -> Path:
+    """The fixture registry with echo marked experimental in its index and manifest."""
+    root = tmp_path / "exp-registry"
+    shutil.copytree(FIXTURES, root)
+    manifest = root / "packages" / "echo" / "package.toml"
+    manifest.write_text(
+        "experimental = true\n" + manifest.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    index = root / "index.toml"
+    index.write_text(
+        index.read_text(encoding="utf-8").replace(
+            'name = "echo"\n', 'name = "echo"\nexperimental = true\n'
+        ),
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_doctor_package_section_reports_experimental_in_json(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FACET_HOME", str(tmp_path / "fresh-home"))
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_fixture_registry(tmp_path)))
+    code = main(["doctor", "echo.text", "--json"])
+    data = _data(_envelope(capsys))
+    assert code == EXIT_NOT_INSTALLED
+    assert data["packages"]["echo"]["experimental"] is True
+
+
+def test_doctor_package_section_marks_experimental_in_text(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FACET_HOME", str(tmp_path / "fresh-home"))
+    monkeypatch.setenv("FACET_REGISTRY", str(_experimental_fixture_registry(tmp_path)))
+    main(["doctor", "echo.text"])
+    assert "echo (not installed, experimental):" in capsys.readouterr().out
+
+
+def test_doctor_package_section_omits_experimental_when_stable() -> None:
+    section = doctor_module.PackageSection(
+        installed=True,
+        readiness={},
+        doctor=[],
+        failures=[],
+        doctor_failure=None,
+        needs_pull=False,
+        warnings=[],
+    )
+    assert "experimental" not in section.as_data()
+    experimental = dataclasses.replace(section, experimental=True)
+    assert experimental.as_data()["experimental"] is True
+
+
+def test_doctor_reports_a_stale_run_lock_and_leaves_it_alone(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
+) -> None:
+    """A dead run's ``run.lock.json`` is stale: reported, with its own fix, never removed."""
+    home = _fresh_home(monkeypatch, tmp_path, shared_python)
+    (home / "state").mkdir(parents=True, exist_ok=True)
+    run_lock_json = home / "state" / "run.lock.json"
+    run_lock_json.write_text(
+        json.dumps({"mode": "exclusive", "pid": _dead_pid(), "purpose": "long gone"}),
+        encoding="utf-8",
+    )
+
+    code = main(["doctor", "--json"])
+    data = _data(_envelope(capsys))
+    assert code == EXIT_MACHINE_CANNOT
+    lock_check = data["facet"]["lock"]
+    assert lock_check["ok"] is False
+    assert "stale info" in lock_check["detail"]
+    assert lock_check["fix"].endswith("state/run.lock.json")
+    # Reported, never removed: doctor repairs nothing.
+    assert run_lock_json.is_file()
+
+
+def test_doctor_sees_a_live_run_lock_held_by_another_run(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
+) -> None:
+    """A live ``run.lock`` holder is healthy detail, naming the run; ``state/lock`` stays free."""
+    home = _fresh_home(monkeypatch, tmp_path, shared_python)
+    (home / "state").mkdir(parents=True, exist_ok=True)
+    (home / "state" / "run.lock.json").write_text(
+        json.dumps({"mode": "exclusive", "pid": os.getpid(), "purpose": "cloning voice"}),
+        encoding="utf-8",
+    )
+    fd = os.open(home / "state" / "run.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code = main(["doctor", "--json"])
+        data = _data(_envelope(capsys))
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    assert code == 0
+    lock_check = data["facet"]["lock"]
+    assert lock_check["ok"] is True
+    assert "held by" in lock_check["detail"]
+    assert "cloning voice" in lock_check["detail"]

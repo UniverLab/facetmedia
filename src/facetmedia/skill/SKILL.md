@@ -28,8 +28,7 @@ facet check <asset>                     # re-judge one asset after a fix
 
 ## Discover
 
-Start with `facet list --available`: packages grouped by facet with their
-weight. Filter with `facet list --available --facet voice`. With `--json`
+Start with `facet list --available`: packages grouped by facet with their weight. Filter with `facet list --available --facet voice`. With `--json`
 each package row adds `facet` and `weight`. `facet describe <capability>
 --json` adds `facet` beside `kind`, `weight`, and `skill` (the command that
 prints that package's how-to), plus `secrets`: one `{name, description,
@@ -42,8 +41,7 @@ At a terminal with no package it offers one package at a time — a single choic
 It asks only for typed secrets not already stored (the `auth` verb mints the rest), strips surrounding whitespace from typed values, keeps stored values silently with no keep-or-replace question, and ends `signed in`/`partly set`/`failed`/`skipped`; on `failed`/`partly set` the hint starts `to start over: facet auth logout <package>`. Naming an already-signed-in package at a terminal prints `<package> is already signed in; sign out first with facet auth logout <package>` and exits `0`; with `--json` or off a terminal it just runs the `auth` verb once. Store a secret directly with `facet secret set <package> <name>`.
 `facet auth logout [<package>]` removes every stored secret of that package at once, with no per-secret question — even an all-typed package like `x` — then prints `<package>: removed a, b, c`, the local-only notice and a `facet auth login <package>` hint; with no package it offers only packages holding a stored secret, and nothing stored is a no-op (`removed: []`). Nothing is revoked server-side.
 
-`summary` and a facet's name are English by default. When the registry
-declares localized texts, `facet describe --json` carries them under `i18n`,
+`summary` and a facet's name are English by default. When the registry declares localized texts, `facet describe --json` carries them under `i18n`,
 keyed by language tag (`{"es": {"summary": "…"}}`, `{}` when none), and
 `facet list --available --json` carries each facet's `label` and `i18n`
 under `data.facets` (`{"text": {"label": "Text", "i18n": {"es": {"label":
@@ -51,11 +49,8 @@ under `data.facets` (`{"text": {"label": "Text", "i18n": {"es": {"label":
 
 ## Run
 
-`facet describe` prints `piece_example`: the capability's bundled example
-piece, or a minimal valid one when it ships none — the starting point for a
-piece file. `facet run` pulls the package when needed, runs it
-isolated, and writes the asset plus its record. Read the record, not only
-the asset.
+`facet describe` prints `piece_example`: the capability's bundled example piece, or a minimal valid one when it ships none — the starting point for a piece file. `facet run` pulls the package when needed, runs it isolated, and writes the asset plus its record.
+Read the record, not only the asset.
 
 Every verb with `--json` prints one envelope on stdout:
 
@@ -64,9 +59,7 @@ Every verb with `--json` prints one envelope on stdout:
 {"contract": 1, "ok": false, "facet": "0.1.0b3", "error": {"code": "invalid_input", "message": "...", "details": {}, "hint": null}}
 ```
 
-A `facet run` whose asset fails verification prints `ok:false` **with** both
-`data` and `error` (`code: "verification_failed"`, `details.assets` the failed
-paths, a `facet check <first>` hint) and exits 3; `facet example --run`
+A `facet run` whose asset fails verification prints `ok:false` **with** both `data` and `error` (`code: "verification_failed"`, `message` listing each failed asset's `<metric> <measured> (threshold <T>)` reason and `Delivered to <out_dir>.`, `details.assets` the failed paths, a `facet check <first>` hint), logs the same failure per asset, and exits 3; `facet example --run`
 inherits it, so a reader of only `ok`, or only the exit code, sees the failure.
 
 An unhealthy `facet doctor` is the exception: it prints `ok:false` **with**
@@ -112,6 +105,8 @@ and the network may keep it as a draft or private. Follow these rules:
   receipt already exists with `invalid_input` (exit 2): tell the person both
   ways to send it again on purpose — remove the receipt, or use `--out` for
   another output folder.
+- **A repost names its target.** A repost, quote, or reshare carries `target`
+  (the post it points at) from the run result onto the receipt and into `verify`.
 - **Report the state as it is.** The receipt's `state` is what the network
   really holds. Read it (`published`, `draft`, `private`, `scheduled`,
   `processing`, `unknown`) and report exactly that; never call a draft,
@@ -133,9 +128,17 @@ and the network may keep it as a draft or private. Follow these rules:
 
 When `verify` fails, run `facet preview --json`: it names the field that broke and the viewer that shows it. Fix the piece, run again, then `facet check <asset>` to re-judge. `facet check` never makes anything; it only re-verifies.
 
+## Corrections
+
+Read `facet review <asset> --open --json` before correcting an asset.
+A mark names a second or a place and the version it was made on.
+Correct with `facet run` under a new or the same name, then `facet review resolve <asset> <id> --in <new-asset>`.
+Check a stale mark against the current asset before trusting it.
+When the person gives a correction in chat with a second or a place, record it with `facet review add` before acting, so the correction survives the conversation.
+
 ## Share
 
-Heavy packages wait for each other: only one exclusive package runs at a time. `facet run` waits for the lock; pass `--no-wait` to fail at once with `lock_busy` instead. Light verbs (`list`, `describe`, `skill`, `preview`) never take the lock and work offline from the registry snapshot in use.
+Heavy packages wait for each other: only one exclusive package runs at a time, while light runs and every `--dry-run` start without waiting. `facet run` waits for the lock it needs; pass `--no-wait` to fail at once with `lock_busy` instead. Light verbs (`list`, `describe`, `skill`, `preview`) never take the lock and work offline from the registry snapshot in use.
 
 ## Each package's how-to
 

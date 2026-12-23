@@ -15,13 +15,13 @@ import shutil
 import sys
 import time
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import questionary
 from rich.markup import escape
 from rich.table import Table
 
-from facetmedia import config, env, lock, probes, secrets, theme
+from facetmedia import config, env, lock, locked, probes, secrets, theme
 from facetmedia.contract import FacetError, emit, ok
 from facetmedia.home import Home
 from facetmedia.introspect import announce_skipped
@@ -58,6 +58,8 @@ class PlanEntry:
     noop: bool = False
     model_download_bytes: int = 0
     forced: bool = False
+    locked_flows: tuple[dict[str, Any], ...] = ()
+    commercial_caps: tuple[dict[str, str], ...] = ()
 
     @property
     def name(self) -> str:
@@ -71,8 +73,12 @@ class PlanEntry:
     def disk_gb(self) -> float:
         return self.package.requirements.disk_gb
 
+    @property
+    def experimental(self) -> bool:
+        return self.package.experimental
+
     def as_dict(self) -> dict[str, object]:
-        return {
+        data: dict[str, object] = {
             "name": self.name,
             "version": self.version,
             "disk_gb": self.disk_gb,
@@ -80,7 +86,15 @@ class PlanEntry:
             "install": self.install,
             "forced": self.forced,
             "reason": self.reason,
+            "locked_flows": [
+                {**flow, "models": [dict(model) for model in flow["models"]]}
+                for flow in self.locked_flows
+            ],
+            "commercial_caps": [dict(cap) for cap in self.commercial_caps],
         }
+        if self.experimental:
+            data["experimental"] = True
+        return data
 
 
 def _skipped_error(registry: Registry, name: str) -> FacetError:
@@ -177,11 +191,18 @@ def build_plan(packages: list[Package], home: Home, cpu: bool, tier: str | None)
 
 def decide(package: Package, home: Home, machine: Machine) -> PlanEntry:
     """One package against the machine: skip reason first, then installed state."""
+    flows = locked.locked_flows(package)
+    noun = "flow" if len(flows) == 1 else "flows"
+    reason = FITS if not flows else f"{FITS}, {len(flows)} {noun} locked"
     entry = PlanEntry(
         package,
         install=True,
-        reason=FITS,
+        reason=reason,
         model_download_bytes=_missing_model_bytes(package, home),
+        locked_flows=tuple(flows),
+        commercial_caps=tuple(
+            locked.commercial_caps(package.models, locked.accepted_map(package.models))
+        ),
     )
     reason = requirement_reason(package, machine, home)
     if reason:
@@ -194,9 +215,16 @@ def decide(package: Package, home: Home, machine: Machine) -> PlanEntry:
 def _missing_model_bytes(package: Package, home: Home) -> int:
     """The declared ``bytes`` of the models not yet present; never fetched to size.
 
-    A backend-owned model is always present, so its declared bytes never count.
+    A backend-owned model is always present, so its declared bytes never
+    count; a model whose licence is not accepted stays locked, so neither do
+    its — the pull reports it instead of downloading it.
     """
-    return sum(model.bytes for model in package.models if not env.model_present(model, home, False))
+    skipped = locked.unaccepted_ids(package.models)
+    return sum(
+        model.bytes
+        for model in package.models
+        if model.id not in skipped and not env.model_present(model, home, False)
+    )
 
 
 def requirement_reason(package: Package, machine: Machine, home: Home) -> str:
@@ -383,6 +411,8 @@ def _legacy_pull(
         announce_failure(getattr(args, "run_id", ""))
         raise
     elapsed = time.monotonic() - began
+    if package.experimental:
+        report["experimental"] = True
     emit(ok(report), args.json)
     if args.json:
         return 0
@@ -392,6 +422,7 @@ def _legacy_pull(
         summary.collapse(package.name, package.version, _bytes(report), elapsed)
     if not summary.enabled:
         _announce_pull(report, bool(package.models))
+    _announce_flows(report)
     _announce_signin(package, home)
     return 0
 
@@ -407,14 +438,24 @@ def _announce_pull(report: dict[str, object], has_models: bool) -> None:
     name = f"{report['package']} {report['version']}"
     if report["already_installed"] is True:
         print(f"{name} already installed at {report['env']}")
-        return
-    if not has_models:
+    elif not has_models:
         print(f"{name} installed at {report['env']} (no model downloads in {report['seconds']} s)")
+    else:
+        print(
+            f"{name} installed at {report['env']} "
+            f"({report['downloaded_bytes']} bytes downloaded in {report['seconds']} s)"
+        )
+    if report.get("experimental") is True:
+        print(f"{name} is experimental: no stability guarantee; verbs and output may change")
+
+
+def _announce_flows(report: dict[str, object]) -> None:
+    """The locked flows of one pull report, each with its unlock command."""
+    flows = report.get("locked_flows")
+    if not isinstance(flows, list):
         return
-    print(
-        f"{name} installed at {report['env']} "
-        f"({report['downloaded_bytes']} bytes downloaded in {report['seconds']} s)"
-    )
+    for line in locked.human_lines(flows):
+        print(line)
 
 
 def _planned_pull(
@@ -486,14 +527,29 @@ def confirm_prompt(count: int) -> str:
 def _print_plan(entries: list[PlanEntry]) -> None:
     if theme.styled():
         theme.console().print(_plan_table(entries))
+        _print_locked(entries)
         return
     for entry in entries:
         state = _state_text(entry)
+        experimental = "  experimental" if entry.experimental else ""
         print(
             f"{entry.name} {entry.version}  disk {entry.disk_gb:.1f} GB  "
             f"models {_models_text(entry.model_download_bytes)}  "
-            f"{state}: {entry.reason}"
+            f"{state}: {entry.reason}{experimental}"
         )
+    _print_locked(entries)
+
+
+def _print_locked(entries: list[PlanEntry]) -> None:
+    """One line per capped model, then one per locked flow of an installing entry."""
+    for entry in entries:
+        for line in locked.cap_lines(entry.commercial_caps):
+            print(line)
+    for entry in entries:
+        if not entry.install:
+            continue
+        for line in locked.human_lines(entry.locked_flows):
+            print(line)
 
 
 def _plan_table(entries: list[PlanEntry]) -> Table:
@@ -505,8 +561,11 @@ def _plan_table(entries: list[PlanEntry]) -> Table:
     table.add_column("models")
     table.add_column("decision")
     for entry in entries:
+        name = f"[accent]{escape(entry.name)}[/]"
+        if entry.experimental:
+            name += " [muted](experimental)[/]"
         table.add_row(
-            f"[accent]{escape(entry.name)}[/]",
+            name,
             f"[muted]{escape(entry.version)}[/]",
             f"[muted]{entry.disk_gb:.1f} GB[/]",
             f"[muted]{_models_text(entry.model_download_bytes)}[/]",
@@ -567,7 +626,7 @@ def _install_all(
             continue
         if entry.noop:
             summary.noop(entry.name, entry.version)
-            installed.append({"name": entry.name, "version": entry.version})
+            installed.append(_installed_row(entry))
             if not args.json:
                 _announce_signin(entry.package, home)
             continue
@@ -585,7 +644,7 @@ def _install_all(
                     time.monotonic() - started,
                 )
             raise _with_partial(error, entries, installed, skipped, downloaded) from error
-        installed.append({"name": entry.name, "version": entry.version})
+        installed.append(_installed_row(entry))
     data = {
         "plan": [entry.as_dict() for entry in entries],
         "installed": installed,
@@ -597,6 +656,7 @@ def _install_all(
         _announce_summary(
             installed, skipped, downloaded, summary, len(entries), time.monotonic() - started
         )
+        _print_locked(entries)
     return 0
 
 
@@ -627,8 +687,24 @@ def _pull_entry(
     return _bytes(report)
 
 
+def _installed_row(entry: PlanEntry) -> dict[str, object]:
+    """One installed row: the name and version, plus ``experimental`` when set."""
+    row: dict[str, object] = {"name": entry.name, "version": entry.version}
+    if entry.experimental:
+        row["experimental"] = True
+    return row
+
+
 def _skipped(entries: list[PlanEntry]) -> list[dict[str, object]]:
-    return [{"name": entry.name, "reason": entry.reason} for entry in entries if not entry.install]
+    rows: list[dict[str, object]] = []
+    for entry in entries:
+        if entry.install:
+            continue
+        row: dict[str, object] = {"name": entry.name, "reason": entry.reason}
+        if entry.experimental:
+            row["experimental"] = True
+        rows.append(row)
+    return rows
 
 
 def _bytes(report: dict[str, object]) -> int:
@@ -665,11 +741,17 @@ def _announce_summary(
         _print_skipped(skipped)
         return
     for item in installed:
-        print(f"installed {item['name']} {item['version']}")
+        line = f"installed {item['name']} {item['version']}"
+        if item.get("experimental") is True:
+            line += "  experimental"
+        print(line)
     _print_skipped(skipped)
     print(f"{downloaded} bytes downloaded")
 
 
 def _print_skipped(skipped: list[dict[str, object]]) -> None:
     for item in skipped:
-        print(f"skipped {item['name']}: {item['reason']}")
+        line = f"skipped {item['name']}: {item['reason']}"
+        if item.get("experimental") is True:
+            line += "  experimental"
+        print(line)

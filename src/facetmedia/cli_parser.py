@@ -17,7 +17,7 @@ from rich.panel import Panel
 from rich.text import Text
 from rich_argparse import RawDescriptionRichHelpFormatter
 
-from facetmedia import __version__, contract, example, preview, theme
+from facetmedia import __version__, contract, example, preview, review_cli, theme
 from facetmedia.contract import FacetError
 from facetmedia.registry_types import FACETS
 
@@ -37,6 +37,7 @@ _VERB_HELP: dict[str, str] = {
     "example": "copy a capability's bundled example into a folder",
     "run": "run a tool through the --json contract",
     "check": "re-verify an asset against its record",
+    "review": "list, record and resolve correction marks beside an asset",
     "preview": "render a tool's output for a person",
     "doctor": "report facet, this machine's readiness and each package's doctor",
     "remove": "remove an installed tool",
@@ -53,7 +54,7 @@ _GROUP_HELP: dict[str, str] = {
 
 _VERB_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("start", ("update", "pull", "list", "describe", "example")),
-    ("make and check", ("run", "check", "preview")),
+    ("make and check", ("run", "check", "preview", "review")),
     ("maintain", ("doctor", "license", "config", "secret", "auth", "remove", "clean", "skill")),
 )
 
@@ -93,6 +94,10 @@ class FacetParser(argparse.ArgumentParser):
     _facet_argv: list[str] | None = None
 
     def parse_known_args(self, *args: Any, **kwargs: Any) -> Any:
+        if args:
+            args = (review_cli.review_argv(args[0]), *args[1:])
+        elif "args" in kwargs:
+            kwargs = {**kwargs, "args": review_cli.review_argv(kwargs["args"])}
         raw = args[0] if args else kwargs.get("args")
         if raw is None:
             self._facet_argv = sys.argv[1:]
@@ -528,6 +533,147 @@ def _add_check_flags(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_review_flags(parser: argparse.ArgumentParser) -> None:
+    nested = parser.add_subparsers(
+        dest="review_command", metavar="VERB", required=False, prog=parser.prog
+    )
+    parser.set_defaults(review_command="list")
+    _add_review_list_flags(nested)
+    _add_review_add_flags(nested)
+    _add_review_resolve_flags(nested)
+    review_cli.add_review_status_flags(nested)
+
+
+def _review_asset_help() -> str:
+    return "an asset or its record, as `facet run` wrote them"
+
+
+def _add_review_list_flags(
+    nested: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """The default sub-verb: list the marks beside an asset."""
+    listing = nested.add_parser(
+        "list",
+        help="list the correction marks beside an asset",
+        description=_with_examples(
+            "list the correction marks beside an asset, in the order of their ids",
+            (
+                "facet review out/voice.wav",
+                "facet review list out/voice.wav --open --json",
+            ),
+        ),
+        formatter_class=_formatter_class(),
+    )
+    _add_json(listing)
+    listing.add_argument("asset", metavar="<asset>", help=_review_asset_help())
+    listing.add_argument(
+        "--open",
+        action="store_true",
+        help="list only the marks that are still open",
+    )
+    listing.add_argument(
+        "--pending",
+        action="store_true",
+        help="list only the marks still waiting for review",
+    )
+
+
+def _add_review_add_flags(
+    nested: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Record a correction the person gave as an open mark."""
+    adding = nested.add_parser(
+        "add",
+        help="record a correction the person gave as an open mark",
+        description=_with_examples(
+            "record a correction the person gave as an open mark",
+            (
+                'facet review add out/voice.wav --text "muellemente sounds bad" --at 12.4',
+                "facet review add out/photo.png --text smudge --box 10,20,30,40 --json",
+            ),
+        ),
+        formatter_class=_formatter_class(),
+    )
+    _add_json(adding)
+    adding.add_argument("asset", metavar="<asset>", help=_review_asset_help())
+    adding.add_argument(
+        "--text",
+        required=True,
+        metavar="TEXT",
+        help="the person's correction, 1 to 2000 characters",
+    )
+    adding.add_argument(
+        "--at",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="audio/video: seconds from the start of the asset",
+    )
+    adding.add_argument(
+        "--to",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="audio/video: seconds where the passage ends, later than --at",
+    )
+    adding.add_argument(
+        "--point",
+        default=None,
+        metavar="X,Y",
+        help="image: the pixel the correction points at, from the top left",
+    )
+    adding.add_argument(
+        "--box",
+        default=None,
+        metavar="X,Y,W,H",
+        help="image: the pixel box the correction covers, from the top left",
+    )
+    adding.add_argument(
+        "--author",
+        default="person",
+        metavar="NAME",
+        help="who the correction is attributed to, 1 to 200 characters",
+    )
+
+
+def _add_review_resolve_flags(
+    nested: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Close a mark once a corrected version of the asset exists."""
+    resolving = nested.add_parser(
+        "resolve",
+        help="close a mark once a corrected version of the asset exists",
+        description=_with_examples(
+            "close a mark once a corrected version of the asset exists",
+            (
+                "facet review resolve out/voice.wav m1 --in out/voice-fixed.wav",
+                "facet review resolve out/voice.wav m1 --in out/fixed.wav --note retry",
+            ),
+        ),
+        formatter_class=_formatter_class(),
+    )
+    _add_json(resolving)
+    resolving.add_argument("asset", metavar="<asset>", help=_review_asset_help())
+    resolving.add_argument(
+        "mark_id",
+        metavar="<id>",
+        help="a mark id such as m1 from `facet review list`",
+    )
+    resolving.add_argument(
+        "--in",
+        dest="corrected",
+        required=True,
+        metavar="ASSET",
+        help="the corrected asset or its record, with an id of its own",
+    )
+    resolving.add_argument(
+        "--note",
+        default=None,
+        metavar="TEXT",
+        help="an optional note recorded with the resolution",
+    )
+
+
 def _add_doctor_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "target",
@@ -671,6 +817,7 @@ _FLAG_BUILDERS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "example": example.add_flags,
     "run": _add_run_flags,
     "check": _add_check_flags,
+    "review": _add_review_flags,
     "preview": _add_preview_flags,
     "doctor": _add_doctor_flags,
     "remove": _add_rm_flags,

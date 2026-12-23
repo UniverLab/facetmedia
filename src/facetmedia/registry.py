@@ -305,7 +305,7 @@ def _first_use(home: Home) -> str:
         raise FacetError(
             "download_failed",
             "no registry snapshot is available",
-            hint="run facet update when online",
+            hint=update.HINT,
         )
     return commit
 

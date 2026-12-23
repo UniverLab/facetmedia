@@ -31,6 +31,7 @@ from facetmedia import (
     doctor,
     env,
     licenses,
+    locked,
     placement,
     post,
     prune,
@@ -40,13 +41,16 @@ from facetmedia import (
     secrets,
     theme,
 )
+from facetmedia.check_errors import failed_ref as _failed_ref
+from facetmedia.check_errors import failure_reason as _failure_reason
+from facetmedia.check_errors import verification_error
 from facetmedia.contract import FacetError
 from facetmedia.home import Home, log_file
-from facetmedia.lock import LockMode, hold
+from facetmedia.lock import hold, hold_run
 from facetmedia.progress import Progress, one_line
 from facetmedia.pull_summary import PullSummary
 from facetmedia.registry import Capability, Field, Package, load_active_registry
-from facetmedia.registry_types import Model, capability_models
+from facetmedia.registry_types import Model, capability_models, flow_models_for
 from facetmedia.runner import Invocation, Outcome, RunAsset, VerifyResult
 
 __all__ = ["execute", "verification_error"]
@@ -77,6 +81,7 @@ class RunJob:
     receipt_name: str = ""
     dry_run: bool = False
     yes: bool = False
+    gated: tuple[Model, ...] = ()
 
     @property
     def env_dir(self) -> Path:
@@ -96,16 +101,22 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
     # pull or anything else that would run a package.
     if capability.outward and not bool(getattr(args, "dry_run", False)):
         post.refuse_existing(out_dir, receipt_name)
-    gate_warnings = _require_machine(package, run_id)
+    dry_run = bool(getattr(args, "dry_run", False))
+    gate_warnings = _require_machine(package, run_id, dry_run=dry_run)
     home = Home.from_env()
     # A capability that needs a required secret fails here, before any pull and
     # before the runner starts; ``facet auth`` is never gated, it makes them.
-    secrets.require_ready(home, package)
+    # A dry run sends nothing and previews without an account, so it skips
+    # the gate and warns instead (see ``_dry_preview``).
+    if not bool(getattr(args, "dry_run", False)):
+        secrets.require_ready(home, package)
     ephemeral = _ephemeral(args, package, home)
     pulled, downloaded = _ensure_installed(args, package, run_id)
     try:
         inputs = _piece_inputs(capability, piece, piece_dir)
-        accepted = tuple(licenses.require(_required_models(package, capability, inputs)))
+        required = _required_models(package, capability, inputs)
+        accepted = tuple(licenses.require(required))
+        downloaded += _ensure_required_models(args, package, home, required)
         paths = _input_paths(capability, inputs)
         input_entries = {
             str(Path(os.path.abspath(path))): record.input_entry(path, out_dir) for path in paths
@@ -127,14 +138,21 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
             receipt_name=receipt_name,
             dry_run=bool(getattr(args, "dry_run", False)),
             yes=bool(getattr(args, "yes", False)),
+            gated=tuple(required),
         )
         records, exit_code, data = _run_locked(args, job, ephemeral)
     except BaseException:
-        # The install happened but the run never took the lock (a bad piece,
-        # a lock that never came free): that environment is nobody's either.
-        # When the lock was taken, ``_run_locked`` already removed it and this
-        # second call is a no-op.
-        _drop_ephemeral(home, package, ephemeral)
+        # The install happened but the run never finished (a bad piece, a
+        # lock that never came free, a failure under the lock): that
+        # environment is nobody's either, and its removal waits for whoever
+        # holds the lock instead of deleting under a live run. When the lock
+        # was taken, ``_run_locked`` already removed it under that lock and
+        # this second call is a no-op.
+        if ephemeral:
+            wait, wait_timeout = _lock_params(args)
+            prune.rm_env_locked(home, package.name, package.version, wait, wait_timeout)
+        else:
+            _drop_ephemeral(home, package, ephemeral)
         raise
     data.update(
         {
@@ -181,48 +199,6 @@ def _receipt_name(capability: Capability, piece_path: Path | None) -> str:
     return post.receipt_name(piece_path, capability.id)
 
 
-def verification_error(data: Mapping[str, object]) -> FacetError | None:
-    """The error a run's data implies when an asset failed verification.
-
-    The caller keeps the data and reports this error, so the envelope and the
-    exit code agree. A record stores the bare file name relative to the run's
-    ``out_dir``; it is joined back so ``facet check`` resolves it.
-    """
-    assets = data.get("assets")
-    entries = (
-        [entry for entry in assets if isinstance(entry, dict)] if isinstance(assets, list) else []
-    )
-    failed: list[str] = []
-    for entry in entries:
-        ref = _failed_ref(entry, data)
-        if ref is not None:
-            failed.append(ref)
-    if not failed:
-        return None
-    return FacetError(
-        "verification_failed",
-        f"{len(failed)} of {len(entries)} assets failed verification: {', '.join(failed)}",
-        hint=f"facet check {failed[0]}",
-        details={"assets": failed},
-    )
-
-
-def _failed_ref(entry: Mapping[str, object], data: Mapping[str, object]) -> str | None:
-    """The failed asset's path, as ``facet check`` resolves it, or ``None``."""
-    verification = entry.get("verification")
-    if not isinstance(verification, Mapping) or verification.get("status") != "failed":
-        return None
-    path = entry.get("path")
-    if not isinstance(path, str):
-        return None
-    if Path(path).is_absolute():
-        return path
-    out_dir = data.get("out_dir")
-    if isinstance(out_dir, str) and out_dir:
-        return str(Path(out_dir) / path)
-    return path
-
-
 def _ephemeral(args: argparse.Namespace, package: Package, home: Home) -> bool:
     """Whether ``--ephemeral`` applies: only to a package this run installs.
 
@@ -248,10 +224,9 @@ def _run_locked(
     The removal shares the lock with the run so no other job can start against
     an environment that is about to disappear.
     """
-    exclusive = job.package.requirements.exclusive or ephemeral
-    mode: LockMode = "exclusive" if exclusive else "shared"
+    need_run = job.package.requirements.exclusive and not job.dry_run
     wait, wait_timeout = _lock_params(args)
-    with hold(mode, "facet run", wait, wait_timeout):
+    with hold_run("facet run", need_run, ephemeral, wait, wait_timeout):
         try:
             if job.capability.outward:
                 return _produce_outward(args, job)
@@ -314,18 +289,24 @@ def _resolve_capability(capability_id: str) -> tuple[Capability, Package]:
     return capability, package
 
 
-def _require_machine(package: Package, run_id: str) -> list[str]:
+def _require_machine(package: Package, run_id: str, *, dry_run: bool = False) -> list[str]:
     """The readiness gate plus the quick doctor, before anything is planned.
 
     A quick doctor that merely timed out does not block the run: each such
     warning goes to stderr and the run log, and the run carries on with it.
     Licence acceptance is not a machine-readiness question: the run gates it
     per piece after the inputs are read (see ``_required_models``), so the
-    package-wide licence error is left out here.
+    package-wide licence error is left out here. A locked vault never stops a
+    dry run: its failure is reported by ``_dry_preview`` instead.
     """
-    errors, warnings = doctor.requirement_errors(
-        package, Home.from_env(), run_id, timeout_warns=True
-    )
+    try:
+        errors, warnings = doctor.requirement_errors(
+            package, Home.from_env(), run_id, timeout_warns=True
+        )
+    except FacetError as exc:
+        if not dry_run or "secrets vault" not in exc.message:
+            raise
+        return []
     errors = [error for error in errors if error.code != "license_not_accepted"]
     for warning in warnings:
         _warn(warning)
@@ -371,6 +352,17 @@ def _ensure_installed(args: argparse.Namespace, package: Package, run_id: str) -
     return True, size
 
 
+def _ensure_required_models(
+    args: argparse.Namespace, package: Package, home: Home, required: Sequence[Model]
+) -> int:
+    """Fetch any required model the pull left locked, under the exclusive lock."""
+    if all(env.model_present(model, home, False) for model in required):
+        return 0
+    wait, wait_timeout = _lock_params(args)
+    with hold("exclusive", "facet run models", wait, wait_timeout):
+        return env.ensure_models(package, home, required)
+
+
 def _reporter(args: argparse.Namespace) -> Progress | None:
     """The progress line the CLI configured, or ``None`` for a direct call."""
     reporter = getattr(args, "progress", None)
@@ -413,15 +405,22 @@ def _required_models(
     """The gated models this piece requires acceptance for.
 
     A capability with a ``model`` input gates the model the piece selects by
-    exact id equality; a capability declaring ``models`` gates exactly those,
-    so an empty declaration requires nothing; otherwise the package-wide
-    gate applies.  A ``model`` value naming no manifest model requires
-    nothing.
+    exact id equality; a capability with a ``flow_models`` mapping gates
+    only the models of the flow the piece chose (or of the input's default
+    when the piece omits it), falling back to the package-wide listing for
+    a value the mapping does not name; a capability declaring ``models``
+    gates exactly those, so an empty declaration requires nothing;
+    otherwise the package-wide gate applies.  A ``model`` value naming no
+    manifest model requires nothing.
     """
     if capability.input("model") is not None:
         value = inputs.get("model")
         model = next((item for item in package.models if item.id == value), None)
         return [model] if model is not None else []
+    if capability.flow_models and capability.flow_input is not None:
+        field = capability.input(capability.flow_input)
+        default = field.default if field is not None else None
+        return flow_models_for(package, capability, inputs.get(capability.flow_input, default))
     return capability_models(package, capability)
 
 
@@ -512,7 +511,11 @@ def _outward_step(
     """The dry run and the confirmation, then the one send."""
     preview, warnings = _dry_preview(job, temp_dir)
     if job.dry_run:
-        data: dict[str, object] = {"dry_run": True, "preview": preview}
+        data: dict[str, object] = {
+            "dry_run": True,
+            "preview": preview,
+            "commercial_caps": locked.commercial_caps(job.gated, locked.accepted_map(job.gated)),
+        }
         if warnings:
             data["renewal_warnings"] = warnings
         return None, 0, data
@@ -543,18 +546,32 @@ def _dry_preview(job: RunJob, temp_dir: Path) -> tuple[dict[str, object], list[s
 
     ``out_dir`` is the home's temporary directory, never the output folder:
     a dry run writes nothing into the output folder, and the receipt-exists
-    rule's answer rides along as a warning instead of a failure.
+    rule's answer rides along as a warning instead of a failure. The runner
+    gets only the secrets that are stored, the names of the ones that are
+    not, and every absent required secret rides along as a warning too.
     """
-    inv = Invocation(job.package, job.home, job.env_dir, temp_dir, job.run_id, job.timeout_s)
+    stored, missing, vault_warn = secrets.dry_run_view(job.home, job.package)
+    inv = Invocation(
+        job.package,
+        job.home,
+        job.env_dir,
+        temp_dir,
+        job.run_id,
+        job.timeout_s,
+        env_override=stored,
+    )
     models = runner.model_paths(job.package, job.home)
     request = runner.with_sources(
-        runner.make_request(
-            post.DRY_RUN_VERB,
-            job.capability.id,
-            job.inputs,
-            temp_dir,
-            job.piece_dir,
-            models,
+        runner.with_missing_secrets(
+            runner.make_request(
+                post.DRY_RUN_VERB,
+                job.capability.id,
+                job.inputs,
+                temp_dir,
+                job.piece_dir,
+                models,
+            ),
+            [secret.name for secret in missing],
         ),
         post.sources(job.input_paths, job.input_entries),
     )
@@ -563,15 +580,23 @@ def _dry_preview(job: RunJob, temp_dir: Path) -> tuple[dict[str, object], list[s
         preview = post.parse_dry_run(outcome.result, temp_dir)
     except FacetError as exc:
         raise _enriched(exc, outcome, inv) from None
+    pending: list[str] = []
     if post.exists(job.out_dir, job.receipt_name):
+        pending.append(
+            f"a receipt already exists at {job.out_dir / job.receipt_name}; a real run "
+            "would refuse it until that receipt is removed"
+        )
+    if vault_warn is not None:
+        pending.append(vault_warn)
+    pending.extend(
+        f"{job.package.name} {secret.name} not set; {secrets.auth_hint(job.package, secret.name)}"
+        for secret in missing
+    )
+    if pending:
         warnings = preview.get("warnings")
         existing = list(warnings) if isinstance(warnings, list) else []
-        preview["warnings"] = [
-            *existing,
-            f"a receipt already exists at {job.out_dir / job.receipt_name}; a real run "
-            "would refuse it until that receipt is removed",
-        ]
-    return preview, list(outcome.warnings)
+        preview["warnings"] = [*existing, *pending]
+    return preview, [*outcome.warnings, *pending]
 
 
 def _confirmed(args: argparse.Namespace, job: RunJob, preview: Mapping[str, object]) -> bool:
@@ -837,12 +862,17 @@ def _attempt(job: RunJob, temp_dir: Path) -> tuple[list[dict[str, object]], bool
         if warnings:
             details["warnings"] = _merged_warnings(warnings, details.get("warnings"))
         raise FacetError(exc.code, exc.message, exc.hint, details) from exc
-    failed = any(
-        isinstance(entry["verification"], Mapping)
-        and entry["verification"].get("status") == "failed"
+    out_data: dict[str, object] = {"out_dir": str(job.out_dir)}
+    failed_entries = [
+        entry
         for entry in records
-    )
-    return records, failed, warnings
+        if isinstance(entry["verification"], Mapping)
+        and entry["verification"].get("status") == "failed"
+    ]
+    for entry in failed_entries:
+        ref = _failed_ref(entry, out_data) or entry.get("path")
+        logger.warning("verification failed: %s (%s)", ref, _failure_reason(entry))
+    return records, bool(failed_entries), warnings
 
 
 def _parse_run(outcome: Outcome, inv: Invocation) -> tuple[dict[str, str], list[RunAsset]]:

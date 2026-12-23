@@ -31,6 +31,8 @@ import pytest
 from facetmedia import __version__, update
 from facetmedia import doctor as doctor_module
 from facetmedia import env as env_module
+from facetmedia import licenses as licenses_module
+from facetmedia import plan as plan_module
 from facetmedia import runner as runner_module
 from facetmedia import shared as shared_module
 from facetmedia.cli import main
@@ -41,6 +43,7 @@ from facetmedia.env import ffmpeg as env_ffmpeg
 from facetmedia.home import Home
 from facetmedia.registry import load_registry
 from facetmedia.registry_types import Binary, HostApp, Server
+from tests.conftest import link_default_home
 from tests.registry_server import COMMIT, OTHER_COMMIT, FakeGitHub
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
@@ -262,9 +265,12 @@ def test_pull_does_not_gate_a_backend_owned_model_it_never_downloads(
     )
 
     env_module._preflight(backend_only, home, "")
+    # Acceptance no longer blocks a pull either: the environment installs
+    # while the restricted model stays locked for the run to gate per piece.
+    env_module._preflight(termsy, home, "")
 
     with pytest.raises(FacetError) as refused:
-        env_module._preflight(termsy, home, "")
+        licenses_module.require(termsy.models)
     assert refused.value.code == "license_not_accepted"
 
 
@@ -275,21 +281,324 @@ def test_termsy_without_acceptance_downloads_nothing(
     home = Home.from_env()
 
     code, envelope = _pull(capsys, "pull", "termsy")
+    assert code == 0
+    data = _data(envelope)
+    assert data["already_installed"] is False
+    assert data["downloaded_bytes"] == 0
+    assert data["models"] == [
+        {
+            "id": "termsy-weights",
+            "path": "termsy-weights/termsy.bin",
+            "bytes": TERMSY_BYTES,
+            "status": "locked",
+            "command": "facet license accept termsy-weights",
+        }
+    ]
+    assert data["locked_flows"] == [
+        {
+            "capability": "termsy.make",
+            "models": [
+                {
+                    "id": "termsy-weights",
+                    "spdx": "CC-BY-NC-4.0",
+                    "terms_url": "https://example.invalid/termsy",
+                    "commercial_cap": "",
+                    "command": "facet license accept termsy-weights",
+                }
+            ],
+        }
+    ]
+    assert home.env_dir("termsy", "0.1.0").is_dir()
+    assert not (home.models_dir / "direct" / "termsy-weights" / "termsy.bin").exists()
+    assert list(home.tmp_dir.iterdir()) == []
+
+    code, envelope = _pull(capsys, "pull", "termsy")
+    assert code == 0
+    assert _data(envelope)["already_installed"] is True
+    assert _data(envelope)["downloaded_bytes"] == 0
+
+
+def _termsy_with_free_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shared_python: Path
+) -> Home:
+    """A registry copy whose termsy gains an acceptance-free model and flow."""
+    registry_copy = tmp_path / "registry"
+    shutil.copytree(FIXTURES, registry_copy)
+    manifest = registry_copy / "packages" / "termsy" / "package.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            '[capabilities.make]\nsummary = "Make one termsy asset."\nkind = "text"\n',
+            '[capabilities.make]\nsummary = "Make one termsy asset."\nkind = "text"\n'
+            'models = ["termsy-weights"]\n'
+            '\n[capabilities.free]\nsummary = "Make a free termsy asset."\nkind = "text"\n'
+            'models = ["termsy-free"]\n'
+            '\n[capabilities.free.preview]\nviewer = "generic"\n',
+        )
+        + f"""
+[[models]]
+id = "termsy-free"
+spdx = "Apache-2.0"
+commercial_use = true
+requires_acceptance = false
+url = "file://tests/fixtures/models/termsy.bin"
+sha256 = "{REAL_SHA}"
+bytes = {TERMSY_BYTES}
+path = "termsy-free/termsy.bin"
+""",
+        encoding="utf-8",
+    )
+    skill = registry_copy / "packages" / "termsy" / "skill" / "SKILL.md"
+    skill.write_text(
+        skill.read_text(encoding="utf-8") + "\nThe free flow is termsy.free.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FACET_REGISTRY", str(registry_copy))
+    link_default_home(shared_python)
+    return Home.from_env()
+
+
+def _locked_termsy_entry() -> dict[str, object]:
+    return {
+        "capability": "termsy.make",
+        "models": [
+            {
+                "id": "termsy-weights",
+                "spdx": "CC-BY-NC-4.0",
+                "terms_url": "https://example.invalid/termsy",
+                "commercial_cap": "",
+                "command": "facet license accept termsy-weights",
+            }
+        ],
+    }
+
+
+def test_pull_partial_acceptance_installs_free_and_locks_restricted(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
+) -> None:
+    home = _termsy_with_free_model(monkeypatch, tmp_path, shared_python)
+
+    code, plan_envelope = _pull(capsys, "pull", "--package", "termsy", "--plan")
+    assert code == 0
+    plan_data = _data(plan_envelope)
+    assert isinstance(plan_data, dict)
+    entries = plan_data["plan"]
+    assert isinstance(entries, list)
+    assert entries[0]["locked_flows"] == [_locked_termsy_entry()]
+    assert entries[0]["reason"] == "fits this machine, 1 flow locked"
+    assert entries[0]["model_download_bytes"] == TERMSY_BYTES
+
+    assert main(["pull", "--package", "termsy", "--plan"]) == 0
+    out = capsys.readouterr().out
+    assert "fits this machine, 1 flow locked" in out
+    assert "facet license accept termsy-weights" in out
+
+    code, envelope = _pull(capsys, "pull", "termsy")
+    assert code == 0
+    data = _data(envelope)
+    assert data["already_installed"] is False
+    assert data["downloaded_bytes"] == TERMSY_BYTES
+    assert data["models"] == [
+        {
+            "id": "termsy-weights",
+            "path": "termsy-weights/termsy.bin",
+            "bytes": TERMSY_BYTES,
+            "status": "locked",
+            "command": "facet license accept termsy-weights",
+        },
+        {
+            "id": "termsy-free",
+            "path": "termsy-free/termsy.bin",
+            "bytes": TERMSY_BYTES,
+            "status": "downloaded",
+        },
+    ]
+    assert data["locked_flows"] == [_locked_termsy_entry()]
+    free_target = home.models_dir / "direct" / "termsy-free" / "termsy.bin"
+    assert free_target.stat().st_size == TERMSY_BYTES
+    assert not (home.models_dir / "direct" / "termsy-weights" / "termsy.bin").exists()
+
+
+def _empty_piece(tmp_path: Path, name: str) -> Path:
+    piece = tmp_path / name
+    piece.write_text("[inputs]\n", encoding="utf-8")
+    return piece
+
+
+def test_pull_partial_acceptance_free_flow_runs(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
+) -> None:
+    _termsy_with_free_model(monkeypatch, tmp_path, shared_python)
+    assert _pull(capsys, "pull", "termsy")[0] == 0
+    out = tmp_path / "out-free"
+
+    code = main(
+        [
+            "run",
+            "termsy.free",
+            str(_empty_piece(tmp_path, "free.toml")),
+            "--out",
+            str(out),
+            "--json",
+            "--no-verify",
+        ]
+    )
+    envelope = json.loads(capsys.readouterr().out)
+    assert isinstance(envelope, dict)
+    assert code == 0
+    assert envelope["ok"] is True
+    assert (out / "termsy.txt").read_text(encoding="utf-8") == "termsy\n"
+
+
+def test_pull_partial_acceptance_restricted_flow_needs_acceptance(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
+) -> None:
+    home = _termsy_with_free_model(monkeypatch, tmp_path, shared_python)
+    assert _pull(capsys, "pull", "termsy")[0] == 0
+    out = tmp_path / "out-gated"
+
+    code = main(
+        [
+            "run",
+            "termsy.make",
+            str(_empty_piece(tmp_path, "gated.toml")),
+            "--out",
+            str(out),
+            "--json",
+            "--no-verify",
+        ]
+    )
+    envelope = json.loads(capsys.readouterr().out)
+    assert isinstance(envelope, dict)
     assert code == EXIT_LICENSE_NOT_ACCEPTED
     error = envelope["error"]
     assert isinstance(error, dict)
     assert error["code"] == "license_not_accepted"
+    assert error["hint"] == "facet license accept termsy-weights"
     assert error["details"]["models"] == [
         {
             "id": "termsy-weights",
             "spdx": "CC-BY-NC-4.0",
             "terms_url": "https://example.invalid/termsy",
+            "commercial_cap": "",
             "command": "facet license accept termsy-weights",
         }
     ]
-    assert list((home.models_dir / "direct").iterdir()) == []
+    assert not (home.models_dir / "direct" / "termsy-weights" / "termsy.bin").exists()
+
+    assert main(["license", "accept", "termsy-weights", "--yes"]) == 0
+    capsys.readouterr()
+    code = main(
+        [
+            "run",
+            "termsy.make",
+            str(_empty_piece(tmp_path, "gated.toml")),
+            "--out",
+            str(out),
+            "--json",
+            "--no-verify",
+        ]
+    )
+    envelope = json.loads(capsys.readouterr().out)
+    assert isinstance(envelope, dict)
+    assert code == 0
+    assert envelope["ok"] is True
+    assert envelope["data"]["downloaded_bytes"] == TERMSY_BYTES
+    assert (out / "termsy.txt").read_text(encoding="utf-8") == "termsy\n"
+    target = home.models_dir / "direct" / "termsy-weights" / "termsy.bin"
+    assert target.stat().st_size == TERMSY_BYTES
+
+
+def test_pull_text_reports_locked_flows_even_with_yes_and_when_installed(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
+) -> None:
+    home = _termsy_with_free_model(monkeypatch, tmp_path, shared_python)
+
+    assert main(["pull", "--package", "termsy", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "locked flow termsy.make: model termsy-weights" in out
+    assert "CC-BY-NC-4.0" in out
+    assert "https://example.invalid/termsy" in out
+    assert "facet license accept termsy-weights" in out
+    assert "termsy.free" not in out
+    assert not home.licenses_file.exists()
+
+    # Already installed in human text still reports what stays locked.
+    assert main(["pull", "--package", "termsy", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert "locked flow termsy.make: model termsy-weights" in out
+    assert "facet license accept termsy-weights" in out
+
+
+def test_licenses_require_accepts_generator_input(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _registry(monkeypatch)
+    home = Home.from_env()
+    _accept_termsy(home)
+    termsy = load_registry(FIXTURES).packages["termsy"]
+
+    records = licenses_module.require(model for model in termsy.models)
+    assert [record["model"] for record in records] == ["termsy-weights"]
+
+
+def test_on_demand_fetch_verifies_sha256_and_leaves_nothing(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    registry_copy = tmp_path / "registry"
+    shutil.copytree(FIXTURES, registry_copy)
+    manifest = registry_copy / "packages" / "termsy" / "package.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(REAL_SHA, "0" * 64),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FACET_REGISTRY", str(registry_copy))
+    home = Home.from_env()
+    assert _pull(capsys, "pull", "termsy")[0] == 0
+    assert main(["license", "accept", "termsy-weights", "--yes"]) == 0
+    capsys.readouterr()
+
+    code = main(
+        [
+            "run",
+            "termsy.make",
+            str(_empty_piece(tmp_path, "bad.toml")),
+            "--out",
+            str(tmp_path / "out-bad"),
+            "--json",
+            "--no-verify",
+        ]
+    )
+    envelope = json.loads(capsys.readouterr().out)
+    assert code == EXIT_DOWNLOAD_FAILED
+    assert envelope["error"]["code"] == "download_failed"
+    assert not (home.models_dir / "direct" / "termsy-weights" / "termsy.bin").exists()
     assert list(home.tmp_dir.iterdir()) == []
-    assert not home.env_dir("termsy", "0.1.0").exists()
+
+
+def test_print_locked_skips_entries_that_are_not_installed(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    termsy = load_registry(FIXTURES).packages["termsy"]
+    skipped = plan_module.PlanEntry(
+        package=termsy,
+        install=False,
+        reason="needs an NVIDIA GPU",
+        locked_flows=(_locked_termsy_entry(),),
+    )
+    plan_module._print_locked([skipped])
+    assert capsys.readouterr().out == ""
 
 
 def test_termsy_with_acceptance_downloads_the_file_model(

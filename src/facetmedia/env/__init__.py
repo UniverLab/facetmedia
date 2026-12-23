@@ -23,7 +23,7 @@ import sys
 import time
 import urllib.parse
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -32,7 +32,7 @@ import uv
 from facetmedia import config as config_module
 from facetmedia import doctor as doctor_module
 from facetmedia import installed as installed_module
-from facetmedia import licenses, shared
+from facetmedia import locked, shared
 from facetmedia.contract import FacetError
 from facetmedia.env import binary as env_binary
 from facetmedia.env import browser as env_browser
@@ -92,6 +92,7 @@ __all__ = [
     "browser_executable",
     "browser_present",
     "client_env_present",
+    "ensure_models",
     "fetch_source",
     "ffmpeg_bin_dir",
     "ffmpeg_dir",
@@ -194,6 +195,7 @@ def pull(
         "downloaded_bytes": environment_bytes + model_bytes,
         "seconds": round(time.monotonic() - started, 3),
         "models": records,
+        "locked_flows": locked.locked_flows(package),
     }
     installed_module.record(home, package.name, package.version)
     return _with_artifacts(report, artifact_bytes)
@@ -271,11 +273,18 @@ def _models_phase(
 
 
 def _missing_model_bytes(package: Package, home: Home, verify: bool) -> int:
-    """The declared bytes of every model this pull has to download."""
+    """The declared bytes of every model this pull has to download.
+
+    A model whose licence is not accepted stays locked: it is neither
+    counted nor downloaded, and the pull reports it instead of refusing.
+    """
+    skipped = locked.unaccepted_ids(package.models)
     return sum(
         model.bytes
         for model in package.models
-        if not is_backend(model) and not model_present(model, home, verify)
+        if not is_backend(model)
+        and model.id not in skipped
+        and not model_present(model, home, verify)
     )
 
 
@@ -361,6 +370,7 @@ def _pull_host_app(
         "downloaded_bytes": 0,
         "seconds": round(time.monotonic() - started, 3),
         "models": [],
+        "locked_flows": locked.locked_flows(package),
     }
 
 
@@ -381,12 +391,12 @@ def _preflight(package: Package, home: Home, run_id: str) -> None:
     if package.ffmpeg is not None:
         env_ffmpeg.require_host()
     errors, _warnings = doctor_module.requirement_errors(package, home, run_id)
-    # pull gates only the licences of models it downloads: a backend-owned
-    # model is never fetched here, and the run gates it per piece.
+    # Pull never refuses on acceptance: a backend-owned model is never
+    # fetched here, an unaccepted one stays locked and reported, and the run
+    # gates each locked flow per piece.
     errors = [error for error in errors if error.code != "license_not_accepted"]
     if errors:
         raise errors[0]
-    licenses.require(model for model in package.models if not is_backend(model))
 
 
 # --- The plan, printed to stderr before anything happens.
@@ -414,9 +424,13 @@ def _print_plan(package: Package, home: Home, env_dir: Path, verify: bool) -> No
     if package.source is not None:
         lines.append(f"source {package.source.repo} @ {package.source.rev[:SHORT_REV]}")
     total = 0
+    skipped = locked.unaccepted_ids(package.models)
     for model in package.models:
         if is_backend(model):
             lines.append(f"model {model.id} backend-owned, skipped")
+            continue
+        if model.id in skipped:
+            lines.append(f"model {model.id} locked, facet license accept {model.id}")
             continue
         present = model_present(model, home, verify)
         if present:
@@ -547,12 +561,20 @@ def _fetch_models(
     verify: bool,
     on_bytes: Callable[[int], None] | None = None,
 ) -> tuple[list[dict[str, object]], int]:
-    """Download what is missing; returns the records and the bytes fetched."""
+    """Download what is missing; returns the records and the bytes fetched.
+
+    A model whose licence is not accepted is left locked: no bytes are
+    fetched for it, and its record carries the command that unlocks it.
+    """
     records: list[dict[str, object]] = []
     downloaded = 0
+    skipped = locked.unaccepted_ids(package.models)
     for model in package.models:
         if is_backend(model):
             records.append(_model_record(model, "backend-owned"))
+            continue
+        if model.id in skipped:
+            records.append(_locked_record(model))
             continue
         if model_present(model, home, verify):
             records.append(_model_record(model, "present"))
@@ -563,6 +585,42 @@ def _fetch_models(
             downloaded += _model_hf(model, home, on_bytes)
         records.append(_model_record(model, "downloaded"))
     return records, downloaded
+
+
+def _locked_record(model: Model) -> dict[str, object]:
+    """The pull record of a model that stays locked behind its licence."""
+    return {
+        "id": model.id,
+        "path": model.path if model.url else model.id,
+        "bytes": model.bytes,
+        "status": "locked",
+        "command": f"facet license accept {model.id}",
+    }
+
+
+def ensure_models(
+    package: Package,
+    home: Home,
+    models: Iterable[Model],
+    on_bytes: Callable[[int], None] | None = None,
+) -> int:
+    """Fetch the required models a run needs that the pull left out.
+
+    A run calls this after the licence gate passes, so an acceptance the
+    owner recorded since the pull fetches its model on demand with the same
+    sha256 checks as the pull. Returns the bytes downloaded.
+    """
+    wanted = list(models)
+    logger.info("%s: ensuring %d required models", package.name, len(wanted))
+    downloaded = 0
+    for model in wanted:
+        if is_backend(model) or model_present(model, home, False):
+            continue
+        if model.url:
+            downloaded += _model_url(model, home, on_bytes)
+        else:
+            downloaded += _model_hf(model, home, on_bytes)
+    return downloaded
 
 
 def _model_record(model: Model, status: str) -> dict[str, object]:

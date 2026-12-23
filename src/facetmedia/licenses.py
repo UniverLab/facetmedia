@@ -249,6 +249,36 @@ def list_status() -> list[dict[str, Any]]:
     return rows
 
 
+def _missing_from_records(
+    wanted: list[Model], records: list[dict[str, Any]]
+) -> list[dict[str, str]]:
+    return [
+        {
+            "id": model.id,
+            "spdx": model.spdx,
+            "terms_url": model.terms_url,
+            "commercial_cap": model.commercial_cap,
+            "command": f"facet license accept {model.id}",
+        }
+        for model in wanted
+        if _matching_record(model, records) is None
+    ]
+
+
+def unaccepted(models: Iterable[Model]) -> list[dict[str, str]]:
+    """The models that require acceptance and have none recorded, without raising.
+
+    A record matches only when its ``spdx`` equals the manifest's current
+    ``spdx``: a licence change asks again. Pull uses this to skip what stays
+    locked instead of refusing the whole package.
+    """
+    wanted = [model for model in models if model.requires_acceptance]
+    if not wanted:
+        return []
+    records = _read_accepted(Home.peek_env())
+    return _missing_from_records(wanted, records)
+
+
 def require(models: Iterable[Model]) -> list[dict[str, Any]]:
     """The acceptance records for ``models``; raises when one is missing.
 
@@ -258,23 +288,8 @@ def require(models: Iterable[Model]) -> list[dict[str, Any]]:
     wanted = [model for model in models if model.requires_acceptance]
     if not wanted:
         return []
-    home = Home.peek_env()
-    records = _read_accepted(home)
-    matched: list[dict[str, Any]] = []
-    missing: list[dict[str, str]] = []
-    for model in wanted:
-        match = _matching_record(model, records)
-        if match is not None:
-            matched.append(match)
-            continue
-        missing.append(
-            {
-                "id": model.id,
-                "spdx": model.spdx,
-                "terms_url": model.terms_url,
-                "command": f"facet license accept {model.id}",
-            }
-        )
+    records = _read_accepted(Home.peek_env())
+    missing = _missing_from_records(wanted, records)
     if missing:
         raise FacetError(
             "license_not_accepted",
@@ -283,4 +298,4 @@ def require(models: Iterable[Model]) -> list[dict[str, Any]]:
             hint="; ".join(str(entry["command"]) for entry in missing),
             details={"models": missing},
         )
-    return matched
+    return [match for model in wanted if (match := _matching_record(model, records)) is not None]
