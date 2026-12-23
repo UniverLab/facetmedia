@@ -316,7 +316,7 @@ Branch on the exit code without parsing prose:
 |------|------|------|
 | (success) | 0 | |
 | `internal` | 1 | unexpected error; the traceback goes to the run log under `~/.facet/logs/<YYYY-MM-DD>/`, and `message`/`details.log` name the file |
-| `invalid_input` | 2 | bad arguments, a piece file that fails validation, an unknown capability, a registry checkout that fails `facet registry validate`, a runner that rejected the input (exiting `2`, e.g., a `ValueError` in the SDK), a `run` asset that would overwrite one of the run's inputs, `--dry-run` or `--yes` on a capability that is neither outward nor paid, `--no-verify` on an outward one, and a real outward run whose receipt already exists |
+| `invalid_input` | 2 | bad arguments, a piece file that fails validation, an unknown capability, a registry checkout that fails `facet registry validate`, a runner that rejected the input (exiting `2`, e.g., a `ValueError` in the SDK), a `run` asset that would overwrite one of the run's inputs, `--dry-run` or `--yes` on a capability that is neither outward nor paid, `--no-verify` on an outward one, a real outward run whose receipt already exists, and a real paid run into a folder that already holds its capability's result |
 | `verification_failed` | 3 | the asset was made but its check did not pass; for a `post`, the state the network holds is not the state the receipt reports |
 | `license_not_accepted` | 4 | a model needs a person's acceptance that is not recorded |
 | `machine_cannot` | 5 | the machine or facet's own health does not meet the requirements (RAM, disk, platform, a failing `facet doctor` check when no target is named; a named target is judged on its own package), or a `run` whose package needs a required secret that is not stored |
