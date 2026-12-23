@@ -20,7 +20,7 @@
     "invariant.publish_auth_flow": {
       "verifier_files": {
         "tests/test_auth_wizard.py": {
-          "content_hash": "f38a817a8ce2b0b2d64c566a2743c6bad159b3b35922ff48ebeb88a5cc7a047f"
+          "content_hash": "87332a7cee34f6e5daf104d01f2f46ab5c86d5284bef80a5e418db7a85a9867c"
         },
         "tests/test_publish.py": {
           "content_hash": "f2c69d537d5f9c7dba809d80fd0b03755f9f22525d118578624e022b9739616c"
