@@ -184,6 +184,20 @@ An unhealthy `facet doctor` is the one envelope that reports `ok:false`
 **with** `data` and no `error`: `data.healthy` is `false`, and the exit
 code is the first failing class.
 
+### A paid run: quote and yes
+
+A capability with `paid = true` is a file capability that spends money. Its
+runner's `dry-run` verb returns `{"quote": {amount, currency, basis}}`; facet
+checks all three and never runs the paid verb before a yes.
+
+`facet run <piece> <capability> --dry-run` prints the quote and exits `0`. It
+sets `data.dry_run` to `true` and `data.quote` to the quote, and writes no
+asset. A real run prints the quote first, then asks at a terminal; anything
+but yes exits `0` with `data.sent` `false` and nothing spent. With `--json` or
+without a terminal, a real run needs `--yes` and otherwise exits `11` with the
+quote in `details.quote`. With `--yes` the run continues as a file run, and
+`data.quote` stays in the envelope next to `data.assets`.
+
 ### An outward run: dry run, yes, and the receipt
 
 A capability of kind `post` is **outward**: it sends a request out instead
@@ -301,7 +315,7 @@ Branch on the exit code without parsing prose:
 |------|------|------|
 | (success) | 0 | |
 | `internal` | 1 | unexpected error; the traceback goes to the run log under `~/.facet/logs/<YYYY-MM-DD>/`, and `message`/`details.log` name the file |
-| `invalid_input` | 2 | bad arguments, a piece file that fails validation, an unknown capability, a registry checkout that fails `facet registry validate`, a runner that rejected the input (exiting `2`, e.g., a `ValueError` in the SDK), a `run` asset that would overwrite one of the run's inputs, `--dry-run` or `--yes` on a capability that is not outward, `--no-verify` on one that is, and a real outward run whose receipt already exists |
+| `invalid_input` | 2 | bad arguments, a piece file that fails validation, an unknown capability, a registry checkout that fails `facet registry validate`, a runner that rejected the input (exiting `2`, e.g., a `ValueError` in the SDK), a `run` asset that would overwrite one of the run's inputs, `--dry-run` or `--yes` on a capability that is neither outward nor paid, `--no-verify` on an outward one, and a real outward run whose receipt already exists |
 | `verification_failed` | 3 | the asset was made but its check did not pass; for a `post`, the state the network holds is not the state the receipt reports |
 | `license_not_accepted` | 4 | a model needs a person's acceptance that is not recorded |
 | `machine_cannot` | 5 | the machine or facet's own health does not meet the requirements (RAM, disk, platform, a failing `facet doctor` check when no target is named; a named target is judged on its own package), or a `run` whose package needs a required secret that is not stored |
@@ -310,7 +324,7 @@ Branch on the exit code without parsing prose:
 | `download_failed` | 8 | a model, environment, server or source, or registry download failed, or its sha256 did not match |
 | `runner_failed` | 9 | the package runner crashed or broke the runner protocol |
 | `license_needs_person` | 10 | `license accept` was run without an interactive terminal |
-| `confirmation_required` | 11 | a pull installs more than one package and no interactive terminal can confirm it; a real outward `run` without `--yes` and without an interactive terminal; bare `facet auth`, `facet auth login` or `facet auth logout` with no interactive terminal to choose on; bare `facet secret set` with no interactive terminal to choose on. For the first two, rerun with `--yes` once the preview is what you meant to send; `details.preview` carries it. For auth, name the package: `facet auth <package>` or `facet auth logout <package>`; `details.packages` lists the registry's package names. For secret set, name the package and secret: `facet secret set <package> <name>` |
+| `confirmation_required` | 11 | a pull installs more than one package and no interactive terminal can confirm it; a real outward or paid `run` without `--yes` and without an interactive terminal; bare `facet auth`, `facet auth login` or `facet auth logout` with no interactive terminal to choose on; bare `facet secret set` with no interactive terminal to choose on. For the first two, rerun with `--yes` once the preview is what you meant to send; `details.preview` carries it. For auth, name the package: `facet auth <package>` or `facet auth logout <package>`; `details.packages` lists the registry's package names. For secret set, name the package and secret: `facet secret set <package> <name>` |
 | — | 130 | interrupted with Ctrl+C; prints `cancelled`, and installs or records nothing that had not already completed |
 
 Bad arguments exit 2 and, with `--json`, still print an `invalid_input`

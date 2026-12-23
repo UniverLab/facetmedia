@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
@@ -59,6 +60,7 @@ logger: Final[logging.Logger] = logging.getLogger("facetmedia")
 #: The runner verb registrations the validator looks for in an entry file.
 DOCTOR_VERB_RE: re.Pattern[str] = re.compile(r"""@runner\.verb\(\s*['"]doctor['"]\s*\)""")
 PROBE_VERB_RE: re.Pattern[str] = re.compile(r"""@runner\.verb\(\s*['"]probe['"]\s*\)""")
+DRY_RUN_VERB_RE: re.Pattern[str] = re.compile(r"""@runner\.verb\(\s*['"]dry-run['"]\s*\)""")
 SERVE_VERB_RE: re.Pattern[str] = re.compile(r"""@runner\.verb\(\s*['"]serve['"]\s*\)""")
 RUNNER_VERB_KEY: str = "runner.verb"
 
@@ -146,7 +148,9 @@ def _package_file_problems(root: Path, registry: Registry | None) -> list[Proble
                 # A host-app script runs inside Blender or FreeCAD, not
                 # against the runner SDK, so the verb decorators never apply;
                 # a node entry is JavaScript, not a Python static parse.
-                problems.extend(_verb_problems(f"{base}/{package.entry}", entry_file))
+                problems.extend(
+                    _verb_problems(f"{base}/{package.entry}", entry_file, package.capabilities)
+                )
         problems.extend(
             validate_skill(
                 package.directory,
@@ -168,11 +172,14 @@ def _package_file_problems(root: Path, registry: Registry | None) -> list[Proble
     return problems
 
 
-def _verb_problems(file: str, entry_file: Path) -> list[Problem]:
+def _verb_problems(
+    file: str, entry_file: Path, capabilities: Sequence[Capability]
+) -> list[Problem]:
     """The runner verb problems of one entry file, found by a static parse.
 
     No environment is needed: the entry is text, and the validator looks for
-    the two decorator registrations the protocol names.
+    the decorator registrations the protocol names. A paid capability needs
+    the ``dry-run`` verb its quote comes from.
     """
     try:
         text = entry_file.read_text(encoding="utf-8")
@@ -183,6 +190,8 @@ def _verb_problems(file: str, entry_file: Path) -> list[Problem]:
         found.append(Problem(file, RUNNER_VERB_KEY, "missing doctor verb"))
     if PROBE_VERB_RE.search(text):
         found.append(Problem(file, RUNNER_VERB_KEY, "rename probe to doctor"))
+    if any(cap.paid for cap in capabilities) and not DRY_RUN_VERB_RE.search(text):
+        found.append(Problem(file, RUNNER_VERB_KEY, "missing dry-run verb"))
     return found
 
 

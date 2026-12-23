@@ -189,7 +189,7 @@ def _package_row(
             model.bytes for model in package.models if env.model_present(model, home)
         ),
         "capabilities": [
-            {"id": cap.id, "summary": cap.summary, "kind": cap.kind}
+            {"id": cap.id, "summary": cap.summary, "kind": cap.kind, "paid": cap.paid}
             for cap in sorted(package.capabilities, key=lambda item: item.id)
         ],
     }
@@ -235,6 +235,7 @@ def describe_data(capability_id: str) -> dict[str, Any]:
         "summary": capability.summary,
         "i18n": {lang: {"summary": text} for lang, text in sorted(capability.i18n.items())},
         "kind": capability.kind,
+        "paid": capability.paid,
         "facet": package.facet,
         "weight": weight(package),
         "skill": f"facet skill {package.name}",

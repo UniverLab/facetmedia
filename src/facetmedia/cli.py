@@ -42,6 +42,9 @@ from facetmedia import (
     update,
     updates,
 )
+from facetmedia import (
+    preview_quote as quote,
+)
 from facetmedia.cli_parser import FacetParser, Handler
 from facetmedia.cli_parser import build_parser as _build_parser
 from facetmedia.contract import FacetError
@@ -398,6 +401,9 @@ def _announce_run(data: dict[str, object]) -> None:
         preview = data.get("preview")
         if isinstance(preview, dict):
             post.announce(preview)
+        quoted = data.get("quote")
+        if isinstance(quoted, dict):
+            quote.announce(quoted)
         return
     assets = data.get("assets")
     processing = False
@@ -419,7 +425,10 @@ def _announce_run(data: dict[str, object]) -> None:
         if isinstance(props, dict) and props.get("state") == "processing":
             processing = True
     if data.get("sent") is False:
-        print("nothing sent")
+        if isinstance(data.get("quote"), dict):
+            print("nothing spent")
+        else:
+            print("nothing sent")
         return
     print(f"out {data.get('out_dir')}")
     if processing:

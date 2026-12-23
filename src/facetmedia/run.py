@@ -24,7 +24,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import questionary
 from rich.markup import escape
 
 from facetmedia import (
@@ -40,6 +39,9 @@ from facetmedia import (
     schema,
     secrets,
     theme,
+)
+from facetmedia import (
+    preview_quote as quote,
 )
 from facetmedia.check_errors import failed_ref as _failed_ref
 from facetmedia.check_errors import failure_reason as _failure_reason
@@ -58,7 +60,7 @@ __all__ = ["execute", "verification_error"]
 logger = logging.getLogger("facetmedia")
 
 #: The question a real outward run asks at a terminal; anything but yes cancels.
-SEND_PROMPT = "send this? [default: no]"
+SEND_PROMPT = "send this?"
 
 
 @dataclass(frozen=True)
@@ -172,14 +174,17 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
 
 
 def _require_outward_flags(capability: Capability, args: argparse.Namespace) -> None:
-    """The outward-only flags: a dry run, yes and no-verify belong to post alone."""
+    """The money flags: a dry run and yes belong to outward and paid capabilities.
+
+    No-verify belongs to outward capabilities alone: a paid run verifies its files.
+    """
     dry_run = bool(getattr(args, "dry_run", False))
     yes = bool(getattr(args, "yes", False))
     for flag, given in (("--dry-run", dry_run), ("--yes", yes)):
-        if given and not capability.outward:
+        if given and not (capability.outward or capability.paid):
             raise FacetError(
                 "invalid_input",
-                f"{capability.id}: {flag} is only for an outward capability",
+                f"{capability.id}: {flag} is only for an outward or paid capability",
                 hint=f"run it without {flag}",
                 details={"capability": capability.id},
             )
@@ -230,6 +235,8 @@ def _run_locked(
         try:
             if job.capability.outward:
                 return _produce_outward(args, job)
+            if job.capability.paid:
+                return _produce_paid(args, job)
             records, exit_code, warnings = _produce(job)
             data: dict[str, object] = {}
             if warnings:
@@ -469,6 +476,44 @@ def _produce(job: RunJob) -> tuple[list[dict[str, object]], int, list[str]]:
     return records, 3 if failed else 0, warnings
 
 
+# --- paid capabilities: quote, confirmation, then the ordinary file run.
+
+
+def _produce_paid(
+    args: argparse.Namespace, job: RunJob
+) -> tuple[list[dict[str, object]] | None, int, dict[str, object]]:
+    """The quote first; a dry run stops there, a real run spends only after a yes.
+
+    The quote is the runner's ``dry-run`` answer; it lives in the home's
+    temporary directory and is kept on record in the run's data. A run that
+    is not confirmed exits 0 with nothing spent.
+    """
+    temp_dir = job.home.tmp_dir / f".facet-quote-{job.run_id}"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        quoted = _quote(job, temp_dir)
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+    if job.dry_run:
+        return None, 0, {"dry_run": True, "quote": quoted}
+    if not quote.confirmed(quoted, yes=job.yes, as_json=bool(getattr(args, "json", False))):
+        return None, 0, {"quote": quoted, "sent": False}
+    records, exit_code, warnings = _produce(job)
+    data: dict[str, object] = {"quote": quoted}
+    if warnings:
+        data["renewal_warnings"] = warnings
+    return records, exit_code, data
+
+
+def _quote(job: RunJob, temp_dir: Path) -> dict[str, object]:
+    """The quote for this run, or the runner's failure with its output kept."""
+    call = quote.dry_call(job, temp_dir)
+    try:
+        return quote.parse_quote(call.outcome.result, temp_dir)
+    except FacetError as exc:
+        raise _enriched(exc, call.outcome, call.inv) from None
+
+
 # --- outward capabilities: dry run, confirmation, send, receipt, read-back.
 
 
@@ -550,36 +595,12 @@ def _dry_preview(job: RunJob, temp_dir: Path) -> tuple[dict[str, object], list[s
     gets only the secrets that are stored, the names of the ones that are
     not, and every absent required secret rides along as a warning too.
     """
-    stored, missing, vault_warn = secrets.dry_run_view(job.home, job.package)
-    inv = Invocation(
-        job.package,
-        job.home,
-        job.env_dir,
-        temp_dir,
-        job.run_id,
-        job.timeout_s,
-        env_override=stored,
-    )
-    models = runner.model_paths(job.package, job.home)
-    request = runner.with_sources(
-        runner.with_missing_secrets(
-            runner.make_request(
-                post.DRY_RUN_VERB,
-                job.capability.id,
-                job.inputs,
-                temp_dir,
-                job.piece_dir,
-                models,
-            ),
-            [secret.name for secret in missing],
-        ),
-        post.sources(job.input_paths, job.input_entries),
-    )
-    outcome = runner.call(inv, post.DRY_RUN_VERB, request)
+    call = quote.dry_call(job, temp_dir)
     try:
-        preview = post.parse_dry_run(outcome.result, temp_dir)
+        preview = post.parse_dry_run(call.outcome.result, temp_dir)
     except FacetError as exc:
-        raise _enriched(exc, outcome, inv) from None
+        raise _enriched(exc, call.outcome, call.inv) from None
+    missing, vault_warn = call.missing, call.vault_warn
     pending: list[str] = []
     if post.exists(job.out_dir, job.receipt_name):
         pending.append(
@@ -596,7 +617,7 @@ def _dry_preview(job: RunJob, temp_dir: Path) -> tuple[dict[str, object], list[s
         warnings = preview.get("warnings")
         existing = list(warnings) if isinstance(warnings, list) else []
         preview["warnings"] = [*existing, *pending]
-    return preview, [*outcome.warnings, *pending]
+    return preview, [*call.outcome.warnings, *pending]
 
 
 def _confirmed(args: argparse.Namespace, job: RunJob, preview: Mapping[str, object]) -> bool:
@@ -616,15 +637,7 @@ def _confirmed(args: argparse.Namespace, job: RunJob, preview: Mapping[str, obje
             details={"preview": dict(preview)},
         )
     post.announce(preview)
-    if theme.styled():
-        agreed = bool(questionary.confirm(SEND_PROMPT, default=False).unsafe_ask())
-    else:
-        try:
-            answer = input("send this? [y/N] ")
-        except EOFError:
-            answer = ""
-        agreed = answer.strip().lower() == "y"
-    return agreed
+    return quote.ask(SEND_PROMPT)
 
 
 def _posts(preview: Mapping[str, object]) -> list[Mapping[str, object]]:

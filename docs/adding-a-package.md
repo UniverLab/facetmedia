@@ -579,6 +579,31 @@ The build itself is GPL-3.0: `facet describe` and run records list it
 through the package's own `[[licenses]]`, the way every dependency
 licence is declared there.
 
+## A paid capability
+
+A file capability spends money when its provider account is the person's own.
+It declares `paid = true`, which is accepted on any file capability and refused
+together with `outward`:
+
+```toml
+[capabilities.render]
+summary = "Render an image on the person's own provider account."
+kind = "image"
+paid = true
+```
+
+A paid package must also answer the `dry-run` verb with its quote, and
+`facet registry validate` refuses a paid package whose runner has no such verb.
+The verb sends nothing, needs no key and no network, writes no asset, and
+returns the price with its basis:
+
+```json
+{"quote": {"amount": 0.04, "currency": "USD", "basis": "one 1024px image at the provider's list price"}}
+```
+
+facet shows that quote before any money is spent. The rules are in
+[commands.md](commands.md#a-paid-capability).
+
 ## An outward capability
 
 A capability of kind `post` sends something out — a post on the lab's brand

@@ -275,6 +275,7 @@ class Capability:
     flow_models: Mapping[str, tuple[str, ...]] = dc_field(default_factory=dict)
     verify_uses_server: bool = False
     outward: bool = False
+    paid: bool = False
     i18n: Mapping[str, str] = dc_field(default_factory=dict)
     preview_tool: PreviewTool | None = None
 

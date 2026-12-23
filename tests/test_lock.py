@@ -461,7 +461,7 @@ def test_dry_run_of_an_exclusive_package_skips_the_run_lock(
         package = types.SimpleNamespace(
             requirements=types.SimpleNamespace(exclusive=True), name="x", version="1"
         )
-        capability = types.SimpleNamespace(outward=False)
+        capability = types.SimpleNamespace(outward=False, paid=False)
         args = Namespace(wait=False, wait_timeout=0.0)
         home = Home.from_env()
 

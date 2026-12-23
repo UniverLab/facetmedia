@@ -87,7 +87,7 @@ Branch on the exit code, not the prose:
 | 8 | `download_failed` | a download failed or its sha256 did not match |
 | 9 | `runner_failed` | the package runner crashed or broke its protocol |
 | 10 | `license_needs_person` | `license accept` without a terminal |
-| 11 | `confirmation_required` | a real outward `run` without `--yes` and no terminal to ask; bare `facet auth` with no terminal to choose on |
+| 11 | `confirmation_required` | a real outward or paid `run` without `--yes` and no terminal to ask; bare `facet auth` with no terminal to choose on |
 
 ## Publish
 
@@ -96,9 +96,9 @@ brand account instead of writing a file. It cannot be undone, may cost money,
 and the network may keep it as a draft or private. Follow these rules:
 
 - **Dry run first.** `facet run <capability> <piece> --dry-run` sends
-  nothing; show the person its preview (the text, the media, the target
-  account, the warnings and the cost) before anything else.
-- **`--yes` only when the post is meant to go out.** Without it, a real run
+  nothing; a paid capability quotes its price instead. Show the person the
+  preview or quote (the text, media, account, warnings and cost) first.
+- **`--yes` only when the post is meant to go out or money is meant to be spent.** Without it, a real run
   at a terminal asks; with `--json` or no terminal it fails with
   `confirmation_required` (exit 11). Never imply it from another flag.
 - **Never twice by accident.** A real run refuses an output folder whose

@@ -764,12 +764,12 @@ def _add_run_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="outward capabilities only: ask what would be sent and send nothing",
+        help="outward and paid capabilities only: ask what would be sent or spent and do neither",
     )
     parser.add_argument(
         "--yes",
         action="store_true",
-        help="outward capabilities only: send without asking at the terminal",
+        help="outward and paid capabilities only: send or spend without asking at the terminal",
     )
     _add_verbose_flag(parser)
 

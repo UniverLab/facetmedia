@@ -247,6 +247,7 @@ _CAPABILITY_KEYS: Final[frozenset[str]] = frozenset(
         "flow_models",
         "verify_uses_server",
         "outward",
+        "paid",
         "i18n",
     }
 )
@@ -763,6 +764,9 @@ class RegistryLoader:
             self.add(file, f"{prefix}outward", "an outward capability must have kind post")
         if kind == "post" and not outward:
             self.add(file, f"{prefix}outward", "a post capability must be outward")
+        paid = self.boolean(item, "paid", file, prefix, default=False)
+        if paid and outward:
+            self.add(file, f"{prefix}paid", "a paid capability cannot be outward")
         if "verify_uses_server" in item and not has_server:
             self.add(file, f"{prefix}verify_uses_server", "requires engine.server")
         i18n = read_i18n(
@@ -790,6 +794,7 @@ class RegistryLoader:
             flow_models=dict(flow_models),
             verify_uses_server=verify_uses_server,
             outward=outward,
+            paid=paid,
             i18n=i18n,
             preview_tool=preview_tool,
         )

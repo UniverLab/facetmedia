@@ -979,8 +979,25 @@ Flags: `--out DIR` (default: the piece's directory), `--no-verify`,
 `--no-pull` (fail `not_installed` instead of pulling an absent or changed
 package), `--timeout SECONDS` (kill the runner's process group),
 `--ephemeral` (install for this run, remove the environment after),
-`--dry-run` and `--yes` (outward capabilities only, see below), and
+`--dry-run` and `--yes` (outward and paid capabilities only, see below), and
 `-v`/`--verbose`.
+
+### A paid capability
+
+A capability with `paid = true` writes ordinary files but spends the person's
+own money on their provider account. Its run starts with a quote: the runner's
+`dry-run` verb answers the amount, the currency and the basis it was worked out
+from, and facet prints it as `quote: ... nothing spent`.
+
+`facet run <piece> <capability> --dry-run` prints the quote and exits `0`. It
+writes no asset and needs no key. A real run shows the quote and asks at a
+terminal; anything but yes spends nothing and exits `0`. Without a terminal, or
+with `--json`, a real run needs `--yes` and otherwise exits `11`. With `--yes`
+the run goes on as any file capability does: the assets are verified and
+placed, and `data.quote` records what was agreed.
+
+`--no-verify` stays refused for an outward capability only; a paid run always
+verifies its files.
 
 ### An outward capability
 
