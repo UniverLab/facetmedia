@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,7 @@ from facetmedia.post import (
     sources,
     verdict,
 )
+from tests.conftest import link_python
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "outward-registry"
 EXIT_OK = 0
@@ -45,9 +48,14 @@ DIGEST = f"sha256:{hashlib.sha256(b'pixels').hexdigest()}"
 
 
 @pytest.fixture(scope="module")
-def seed_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def seed_home(
+    tmp_path_factory: pytest.TempPathFactory,
+    shared_python: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[Path]:
     """One home with bluesky installed, shared by every test in this module."""
     root = tmp_path_factory.mktemp("facet-home-outward-seed")
+    link_python(root, shared_python)
     previous = {name: os.environ.get(name) for name in ("FACET_HOME", "FACET_REGISTRY")}
     os.environ["FACET_HOME"] = str(root)
     os.environ["FACET_REGISTRY"] = str(FIXTURES)
@@ -59,7 +67,9 @@ def seed_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    return root
+    yield root
+    if request.session.testsfailed == 0:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture

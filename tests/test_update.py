@@ -24,6 +24,7 @@ from facetmedia.cli import main
 from facetmedia.contract import FacetError
 from facetmedia.home import Home
 from facetmedia.registry import load_active_registry, registry_dir
+from tests.conftest import link_default_home
 from tests.registry_server import (
     COMMIT,
     FIXTURE_ROOT,
@@ -880,7 +881,9 @@ def test_repeated_commands_without_token_never_hit_api(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     trap = FakeGitHub().start()
     try:
         monkeypatch.setenv("FACET_GITHUB_API", trap.base)

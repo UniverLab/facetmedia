@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import multiprocessing as mp
 import os
+import shutil
 import time
 import types
 from argparse import Namespace
@@ -19,6 +20,7 @@ from facetmedia.cli import _lock_params, build_parser, main
 from facetmedia.contract import FacetError
 from facetmedia.home import Home, atomic_write_json
 from facetmedia.lock import POLL_S, hold, hold_run
+from tests.conftest import link_python
 
 CTX = mp.get_context("spawn")
 JOIN_S = 30.0
@@ -326,9 +328,14 @@ def run_holder() -> Iterator[RunHolderStart]:
 
 
 @pytest.fixture(scope="module")
-def echo_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def echo_seed(
+    tmp_path_factory: pytest.TempPathFactory,
+    shared_python: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[Path]:
     """One home with echo installed; shared by the CLI concurrency tests."""
     root = tmp_path_factory.mktemp("facet-home-echo-seed")
+    link_python(root, shared_python)
     previous = {name: os.environ.get(name) for name in ("FACET_HOME", "FACET_REGISTRY")}
     os.environ["FACET_HOME"] = str(root)
     os.environ["FACET_REGISTRY"] = str(FIXTURES)
@@ -340,13 +347,20 @@ def echo_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    return root
+    yield root
+    if request.session.testsfailed == 0:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture(scope="module")
-def outward_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def outward_seed(
+    tmp_path_factory: pytest.TempPathFactory,
+    shared_python: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[Path]:
     """One home with bluesky installed; shared by the dry-run concurrency test."""
     root = tmp_path_factory.mktemp("facet-home-outward-seed")
+    link_python(root, shared_python)
     previous = {name: os.environ.get(name) for name in ("FACET_HOME", "FACET_REGISTRY")}
     os.environ["FACET_HOME"] = str(root)
     os.environ["FACET_REGISTRY"] = str(OUTWARD_FIXTURES)
@@ -358,7 +372,9 @@ def outward_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    return root
+    yield root
+    if request.session.testsfailed == 0:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture

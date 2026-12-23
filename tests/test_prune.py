@@ -19,6 +19,7 @@ from facetmedia import prune as prune_module
 from facetmedia.cli import main
 from facetmedia.home import Home
 from facetmedia.registry import load_active_registry
+from tests.conftest import link_default_home
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 TERMSY_MODEL = "termsy-weights"
@@ -108,8 +109,11 @@ def _piece(directory: Path, text: str = "hello", repeat: int = 2) -> Path:
 
 
 def test_remove_echo_frees_its_environment_then_is_a_noop(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     _registry(monkeypatch)
     home = Home.from_env()
     assert main(["pull", "echo", "--json"]) == 0
@@ -480,8 +484,12 @@ def _kept_dir(root: Path, name: str) -> Path:
 
 
 def test_a_failed_run_records_its_kept_directory_for_gc(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     _registry(monkeypatch)
     home = Home.from_env()
     assert main(["pull", "echo", "--json"]) == 0
@@ -538,8 +546,12 @@ def test_clean_prunes_the_uv_cache_with_facets_cache_dir(
 
 
 def test_ephemeral_keeps_an_installed_environment_and_removes_a_fresh_one(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     _registry(monkeypatch)
     home = Home.from_env()
     assert main(["pull", "echo", "--json"]) == 0
@@ -574,8 +586,12 @@ def test_ephemeral_keeps_an_installed_environment_and_removes_a_fresh_one(
 
 
 def test_ephemeral_removes_the_environment_when_the_run_never_starts(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
+    link_default_home(shared_python)
     _registry(monkeypatch)
     home = Home.from_env()
     piece = tmp_path / "piece.toml"

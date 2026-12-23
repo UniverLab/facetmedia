@@ -17,6 +17,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,7 @@ from facetmedia.cli import main
 from facetmedia.home import Home
 from facetmedia.registry import load_registry, validate_registry
 from facetmedia.registry_types import Server
+from tests.conftest import link_python
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 REPO_URL = "https://example.invalid/tool.git"
@@ -270,7 +272,9 @@ def _add_package(registry: Path, name: str, rev: str, launch: str, timeout_s: in
 
 
 @pytest.fixture(scope="module")
-def world(tmp_path_factory: pytest.TempPathFactory) -> World:
+def world(
+    tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest
+) -> Iterator[World]:
     root = tmp_path_factory.mktemp("server-world")
     remote = root / "remote"
     rev = _make_remote(remote)
@@ -278,13 +282,15 @@ def world(tmp_path_factory: pytest.TempPathFactory) -> World:
     shutil.copytree(FIXTURES, registry)
     _add_package(registry, "probe", rev, HEALTHY_LAUNCH, 20)
     _add_package(registry, "sick", rev, SICK_LAUNCH, 2)
-    return World(
+    yield World(
         registry=registry,
         remote=remote,
         rev=rev,
         home=root / "facet-home",
         git_env=_git_env(remote),
     )
+    if request.session.testsfailed == 0:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 def _apply(world: World) -> None:
@@ -295,10 +301,11 @@ def _apply(world: World) -> None:
 
 
 @pytest.fixture(scope="module")
-def seed_home(world: World) -> Path:
+def seed_home(world: World, shared_python: Path, request: pytest.FixtureRequest) -> Iterator[Path]:
     """One home with the healthy ``probe`` package already pulled."""
     names = ("FACET_HOME", "FACET_REGISTRY", *world.git_env)
     previous = {name: os.environ.get(name) for name in names}
+    link_python(world.home, shared_python)
     _apply(world)
     try:
         assert main(["pull", "probe", "--json"]) == 0
@@ -308,7 +315,9 @@ def seed_home(world: World) -> Path:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    return world.home
+    yield world.home
+    if request.session.testsfailed == 0:
+        shutil.rmtree(world.home, ignore_errors=True)
 
 
 @pytest.fixture

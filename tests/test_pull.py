@@ -43,6 +43,7 @@ from facetmedia.env import ffmpeg as env_ffmpeg
 from facetmedia.home import Home
 from facetmedia.registry import load_registry
 from facetmedia.registry_types import Binary, HostApp, Server
+from tests.conftest import link_default_home
 from tests.registry_server import COMMIT, OTHER_COMMIT, FakeGitHub
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
@@ -317,7 +318,9 @@ def test_termsy_without_acceptance_downloads_nothing(
     assert _data(envelope)["downloaded_bytes"] == 0
 
 
-def _termsy_with_free_model(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Home:
+def _termsy_with_free_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, shared_python: Path
+) -> Home:
     """A registry copy whose termsy gains an acceptance-free model and flow."""
     registry_copy = tmp_path / "registry"
     shutil.copytree(FIXTURES, registry_copy)
@@ -350,6 +353,7 @@ path = "termsy-free/termsy.bin"
         encoding="utf-8",
     )
     monkeypatch.setenv("FACET_REGISTRY", str(registry_copy))
+    link_default_home(shared_python)
     return Home.from_env()
 
 
@@ -369,9 +373,12 @@ def _locked_termsy_entry() -> dict[str, object]:
 
 
 def test_pull_partial_acceptance_installs_free_and_locks_restricted(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    home = _termsy_with_free_model(monkeypatch, tmp_path)
+    home = _termsy_with_free_model(monkeypatch, tmp_path, shared_python)
 
     code, plan_envelope = _pull(capsys, "pull", "--package", "termsy", "--plan")
     assert code == 0
@@ -421,9 +428,12 @@ def _empty_piece(tmp_path: Path, name: str) -> Path:
 
 
 def test_pull_partial_acceptance_free_flow_runs(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    _termsy_with_free_model(monkeypatch, tmp_path)
+    _termsy_with_free_model(monkeypatch, tmp_path, shared_python)
     assert _pull(capsys, "pull", "termsy")[0] == 0
     out = tmp_path / "out-free"
 
@@ -446,9 +456,12 @@ def test_pull_partial_acceptance_free_flow_runs(
 
 
 def test_pull_partial_acceptance_restricted_flow_needs_acceptance(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    home = _termsy_with_free_model(monkeypatch, tmp_path)
+    home = _termsy_with_free_model(monkeypatch, tmp_path, shared_python)
     assert _pull(capsys, "pull", "termsy")[0] == 0
     out = tmp_path / "out-gated"
 
@@ -505,9 +518,12 @@ def test_pull_partial_acceptance_restricted_flow_needs_acceptance(
 
 
 def test_pull_text_reports_locked_flows_even_with_yes_and_when_installed(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shared_python: Path,
 ) -> None:
-    home = _termsy_with_free_model(monkeypatch, tmp_path)
+    home = _termsy_with_free_model(monkeypatch, tmp_path, shared_python)
 
     assert main(["pull", "--package", "termsy", "--yes"]) == 0
     out = capsys.readouterr().out

@@ -9,6 +9,8 @@ import contextlib
 import dataclasses
 import json
 import os
+import shutil
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,7 @@ from facetmedia.home import Home
 from facetmedia.record import RecordSpec
 from facetmedia.registry import load_registry
 from facetmedia.registry_types import Server
+from tests.conftest import link_python
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 EXIT_INVALID_INPUT = 2
@@ -59,9 +62,14 @@ def _error(envelope: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def seed_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def seed_home(
+    tmp_path_factory: pytest.TempPathFactory,
+    shared_python: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[Path]:
     """One home with echo installed; shared by every test in this module."""
     root = tmp_path_factory.mktemp("facet-home-seed")
+    link_python(root, shared_python)
     previous = {name: os.environ.get(name) for name in ("FACET_HOME", "FACET_REGISTRY")}
     os.environ["FACET_HOME"] = str(root)
     os.environ["FACET_REGISTRY"] = str(FIXTURES)
@@ -73,7 +81,9 @@ def seed_home(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    return root
+    yield root
+    if request.session.testsfailed == 0:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture

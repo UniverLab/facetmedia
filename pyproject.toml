@@ -74,6 +74,7 @@ strict = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+tmp_path_retention_policy = "failed"
 
 # fixture package runners are not facet's code.
 [tool.deptry]

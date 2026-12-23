@@ -23,6 +23,7 @@ from facetmedia import runner as runner_module
 from facetmedia.cli import main
 from facetmedia.home import Home
 from facetmedia.registry import load_registry, validate_registry
+from tests.conftest import link_python
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 REAL_SHA = "85a73737b5d85eaba43e73ba33ceade28de49f1f4f7573377f02d58408f715c7"
@@ -95,7 +96,11 @@ viewer = "generic"
 
 
 @pytest.fixture(scope="module")
-def backend_setup(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+def backend_setup(
+    tmp_path_factory: pytest.TempPathFactory,
+    shared_python: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[tuple[Path, Path]]:
     """One home with echo installed from a registry copy carrying backend models."""
     root = tmp_path_factory.mktemp("facet-backend")
     registry = root / "registry"
@@ -104,6 +109,7 @@ def backend_setup(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]
     with manifest.open("a", encoding="utf-8") as handle:
         handle.write(MODELS_TOML + CAPABILITIES_TOML)
     home = root / "home"
+    link_python(home, shared_python)
     previous = {name: os.environ.get(name) for name in ("FACET_HOME", "FACET_REGISTRY")}
     os.environ["FACET_HOME"] = str(home)
     os.environ["FACET_REGISTRY"] = str(registry)
@@ -117,7 +123,9 @@ def backend_setup(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    return home, registry
+    yield home, registry
+    if request.session.testsfailed == 0:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture
@@ -382,7 +390,11 @@ viewer = "generic"
 
 
 @pytest.fixture(scope="module")
-def declared_setup(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+def declared_setup(
+    tmp_path_factory: pytest.TempPathFactory,
+    shared_python: Path,
+    request: pytest.FixtureRequest,
+) -> Iterator[tuple[Path, Path]]:
     """One home with echo installed from a registry copy carrying declared models."""
     root = tmp_path_factory.mktemp("facet-declared-models")
     registry = root / "registry"
@@ -391,6 +403,7 @@ def declared_setup(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path
     with manifest.open("a", encoding="utf-8") as handle:
         handle.write(MODELS_TOML + CAPABILITIES_TOML + DECLARED_CAPABILITIES_TOML)
     home = root / "home"
+    link_python(home, shared_python)
     previous = {name: os.environ.get(name) for name in ("FACET_HOME", "FACET_REGISTRY")}
     os.environ["FACET_HOME"] = str(home)
     os.environ["FACET_REGISTRY"] = str(registry)
@@ -404,7 +417,9 @@ def declared_setup(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-    return home, registry
+    yield home, registry
+    if request.session.testsfailed == 0:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture
