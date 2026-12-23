@@ -188,7 +188,8 @@ code is the first failing class.
 
 A capability with `paid = true` is a file capability that spends money. Its
 runner's `dry-run` verb returns `{"quote": {amount, currency, basis}}`; facet
-checks all three and never runs the paid verb before a yes.
+checks all three. The quote is asked for before any spend, and the spend
+itself follows only a yes.
 
 `facet run <piece> <capability> --dry-run` prints the quote and exits `0`. It
 sets `data.dry_run` to `true` and `data.quote` to the quote, and writes no

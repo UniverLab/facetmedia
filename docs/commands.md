@@ -993,11 +993,12 @@ from, and facet prints it as `quote: ... nothing spent`.
 writes no asset and needs no key. A real run shows the quote and asks at a
 terminal; anything but yes spends nothing and exits `0`. Without a terminal, or
 with `--json`, a real run needs `--yes` and otherwise exits `11`. With `--yes`
-the run goes on as any file capability does: the assets are verified and
-placed, and `data.quote` records what was agreed.
+the run goes on as any file capability does: the assets are verified (unless
+`--no-verify`) and placed, and `data.quote` records what was agreed.
 
-`--no-verify` stays refused for an outward capability only; a paid run always
-verifies its files.
+`--no-verify` stays refused for an outward capability only. On a paid capability
+it is accepted and skips the verify verb, as it does for any file capability,
+and the records say so.
 
 ### An outward capability
 
