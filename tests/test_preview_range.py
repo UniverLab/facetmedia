@@ -240,8 +240,9 @@ def test_range_past_chunk_boundary(assets: Path) -> None:
     assert body == BIG
 
 
-def test_gallery_asset_range(gallery_folder: Path) -> None:
+def test_gallery_asset_range(gallery_folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The gallery's ``/asset/<name>`` answers ranges like the single server."""
+    monkeypatch.setenv("FACET_REGISTRY", str(FIXTURES))
     with _gallery_server(gallery_folder) as port:
         status, headers, body = _request(port, "/asset/clip.bin", headers={"Range": "bytes=0-9"})
         assert status == HTTP_PARTIAL
