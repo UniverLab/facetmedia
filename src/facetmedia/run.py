@@ -84,6 +84,8 @@ class RunJob:
     dry_run: bool = False
     yes: bool = False
     gated: tuple[Model, ...] = ()
+    #: The models this piece selects and runs with; their provenance is recorded.
+    used: tuple[Model, ...] = ()
 
     @property
     def env_dir(self) -> Path:
@@ -141,6 +143,7 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
             dry_run=bool(getattr(args, "dry_run", False)),
             yes=bool(getattr(args, "yes", False)),
             gated=tuple(required),
+            used=tuple(required),
         )
         records, exit_code, data = _run_locked(args, job, ephemeral)
     except BaseException:
@@ -488,6 +491,8 @@ def _produce_paid(
     temporary directory and is kept on record in the run's data. A run that
     is not confirmed exits 0 with nothing spent.
     """
+    if not job.dry_run:
+        placement.refuse_paid_overwrite(job)
     temp_dir = job.home.tmp_dir / f".facet-quote-{job.run_id}"
     temp_dir.mkdir(parents=True, exist_ok=True)
     try:

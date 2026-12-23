@@ -261,6 +261,23 @@ terms_url = "https://example.com/omnivoice-terms"
 backend = true                  # served by the backend: never fetched, never hash-checked
 ```
 
+A backend-owned model may name the provider that hosts it with
+`provider = "<name>"`, a non-empty string. It is optional: a package that
+omits it loads as before. A local model (one with a source) that names a
+provider is a manifest error.
+
+```toml
+[[models]]
+id = "omnivoice-v1"
+spdx = "CC-BY-NC-4.0"
+backend = true
+provider = "omnivoice"          # the host; optional, valid only with backend = true
+```
+
+The record of an image such a model makes names only the model id and its
+provider: facet never holds those bytes, so it records no size and no hash.
+A post counts that image as generated, because its record lists a model.
+
 `pull` skips a backend-owned model entirely and reports it as
 `backend-owned`; `run` still requires acceptance for the pieces that select
 it (see [licenses.md](licenses.md)).
@@ -601,7 +618,11 @@ returns the price with its basis:
 {"quote": {"amount": 0.04, "currency": "USD", "basis": "one 1024px image at the provider's list price"}}
 ```
 
-facet shows that quote before any money is spent. The rules are in
+facet shows that quote before any money is spent. A real paid run never
+replaces a result: a folder that already holds the capability's result is
+refused before the provider is reached, and the run names the folder so it
+can be given an empty `--out`. A `--dry-run` into such a folder is still
+allowed, since it writes nothing. The rules are in
 [commands.md](commands.md#a-paid-capability).
 
 ## An outward capability

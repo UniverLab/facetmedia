@@ -30,6 +30,7 @@ REAL_SHA = "85a73737b5d85eaba43e73ba33ceade28de49f1f4f7573377f02d58408f715c7"
 EXIT_LICENSE_NOT_ACCEPTED = 4
 MODEL_BYTES = 21
 BOTH_DOWNLOADED_BYTES = 2 * MODEL_BYTES
+PLAIN_WEIGHTS_BYTES = 21
 
 MODELS_TOML = f"""
 [[models]]
@@ -198,8 +199,10 @@ def test_ungated_piece_runs_with_no_acceptance(
     stored = json.loads((out / "echo.txt.facet.json").read_text(encoding="utf-8"))
     assert envelope["data"]["assets"] == [stored]
     assert stored["license"]["accepted"] == []
+    # The record cites the model the piece used, not every model in the package.
     models = {entry["id"]: entry for entry in stored["provenance"]["models"]}
-    assert models["backend-gated"] == {"id": "backend-gated", "bytes": 0}
+    assert set(models) == {"plain-weights"}
+    assert models["plain-weights"]["bytes"] == PLAIN_WEIGHTS_BYTES
     assert not (home / "state" / "licenses.json").exists()
 
 

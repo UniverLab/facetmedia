@@ -142,6 +142,8 @@ class Model:
     revision: str = ""
     backend: bool = False
     acceptance_repos: tuple[str, ...] = ()
+    #: The provider that hosts a backend-owned model; empty for a local one.
+    provider: str = ""
 
     @property
     def source(self) -> str:

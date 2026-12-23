@@ -1000,6 +1000,12 @@ the run goes on as any file capability does: the assets are verified (unless
 it is accepted and skips the verify verb, as it does for any file capability,
 and the records say so.
 
+A real paid run never replaces an existing result. When the output folder
+already holds this capability's result, the run exits `2` (`invalid_input`)
+before the provider is called and before any quote is shown as accepted. The
+message names the folder; pass `--out` with an empty folder to keep both. A
+`--dry-run` into such a folder is allowed, because it writes nothing.
+
 ### An outward capability
 
 A capability of kind `post` is outward: it sends the piece out rather than
