@@ -257,6 +257,7 @@ def _missing_from_records(
             "id": model.id,
             "spdx": model.spdx,
             "terms_url": model.terms_url,
+            "commercial_cap": model.commercial_cap,
             "command": f"facet license accept {model.id}",
         }
         for model in wanted

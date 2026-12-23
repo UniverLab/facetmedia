@@ -285,10 +285,19 @@ row carries the same two sizes as its text line — `disk_gb` and
 machine does not fit), `reason` and `locked_flows`, and `experimental: true` when the
 package is experimental (omitted otherwise); `data.installed` and
 `data.skipped` entries carry `experimental: true` the same way. A
-`locked_flows` entry names the locked `capability` and, per locking model,
-its `id`, `spdx`, `terms_url` and the exact `facet license accept <model>`
-`command` that unlocks it; a flow whose models are all accepted, or need
-none, is not listed.
+`locked_flows` entry names the locked `capability` (plus `flow` for a
+capability with a per-flow model mapping: one row per locked flow) and,
+per locking model, its `id`, `spdx`, `terms_url`, `commercial_cap` and the
+exact `facet license accept <model>` `command` that unlocks it; a flow
+whose models are all accepted, or need none, is not listed.
+
+Each `data.plan` row also carries `commercial_caps`: one entry per model of the
+package that declares a `commercial_cap`, with its `id`, its `commercial_cap`
+text and its `state` (`locked` until accepted, `accepted`, or `free` when no
+acceptance is needed), so a cap is named whether or not the model is accepted.
+The text output prints one `commercial cap <model> (<state>): <cap>` line per
+such model. `facet run --dry-run` names the caps of the models it gates the same
+way, in `data.commercial_caps`.
 
 Each package installs into `~/.facet/envs/<package>/<version>/`: a
 uv-managed Python, the exact dependency set of the package's `uv.lock`,

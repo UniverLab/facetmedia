@@ -29,6 +29,7 @@ _MODEL_KEYS: Final[frozenset[str]] = frozenset(
         "commercial_use",
         "requires_acceptance",
         "terms_url",
+        "commercial_cap",
         "url",
         "sha256",
         "bytes",
@@ -98,6 +99,7 @@ def _read_model(
     commercial = loader.boolean(item, "commercial_use", file, prefix, default=False)
     acceptance = loader.boolean(item, "requires_acceptance", file, prefix, default=False)
     terms_url = loader.string(item, "terms_url", file, prefix, required=False) or ""
+    commercial_cap = loader.string(item, "commercial_cap", file, prefix, required=False) or ""
     backend = loader.boolean(item, "backend", file, prefix, default=False)
     acceptance_repos = _parse_acceptance_repos(loader, item, file, prefix)
     if backend:
@@ -121,6 +123,7 @@ def _read_model(
             requires_acceptance=acceptance,
             bytes=0,
             terms_url=terms_url,
+            commercial_cap=commercial_cap,
             backend=True,
             acceptance_repos=acceptance_repos,
         )
@@ -131,6 +134,7 @@ def _read_model(
         requires_acceptance=acceptance,
         bytes=size,
         terms_url=terms_url,
+        commercial_cap=commercial_cap,
         url=direct.get("url", ""),
         sha256=direct.get("sha256", ""),
         path=direct.get("path", ""),

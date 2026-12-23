@@ -303,6 +303,7 @@ def _model_row(model: Model, accepted: dict[str, bool]) -> dict[str, Any]:
         "id": model.id,
         "spdx": model.spdx,
         "commercial_use": model.commercial_use,
+        "commercial_cap": model.commercial_cap,
         "requires_acceptance": model.requires_acceptance,
         "accepted": accepted.get(model.id, False),
     }

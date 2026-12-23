@@ -628,6 +628,7 @@ ENTRY_KEYS = {
     "forced",
     "reason",
     "locked_flows",
+    "commercial_caps",
 }
 
 

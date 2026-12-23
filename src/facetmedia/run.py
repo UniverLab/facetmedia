@@ -31,6 +31,7 @@ from facetmedia import (
     doctor,
     env,
     licenses,
+    locked,
     placement,
     post,
     prune,
@@ -49,7 +50,7 @@ from facetmedia.lock import hold, hold_run
 from facetmedia.progress import Progress, one_line
 from facetmedia.pull_summary import PullSummary
 from facetmedia.registry import Capability, Field, Package, load_active_registry
-from facetmedia.registry_types import Model, capability_models
+from facetmedia.registry_types import Model, capability_models, flow_models_for
 from facetmedia.runner import Invocation, Outcome, RunAsset, VerifyResult
 
 __all__ = ["execute", "verification_error"]
@@ -80,6 +81,7 @@ class RunJob:
     receipt_name: str = ""
     dry_run: bool = False
     yes: bool = False
+    gated: tuple[Model, ...] = ()
 
     @property
     def env_dir(self) -> Path:
@@ -136,6 +138,7 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
             receipt_name=receipt_name,
             dry_run=bool(getattr(args, "dry_run", False)),
             yes=bool(getattr(args, "yes", False)),
+            gated=tuple(required),
         )
         records, exit_code, data = _run_locked(args, job, ephemeral)
     except BaseException:
@@ -402,15 +405,22 @@ def _required_models(
     """The gated models this piece requires acceptance for.
 
     A capability with a ``model`` input gates the model the piece selects by
-    exact id equality; a capability declaring ``models`` gates exactly those,
-    so an empty declaration requires nothing; otherwise the package-wide
-    gate applies.  A ``model`` value naming no manifest model requires
-    nothing.
+    exact id equality; a capability with a ``flow_models`` mapping gates
+    only the models of the flow the piece chose (or of the input's default
+    when the piece omits it), falling back to the package-wide listing for
+    a value the mapping does not name; a capability declaring ``models``
+    gates exactly those, so an empty declaration requires nothing;
+    otherwise the package-wide gate applies.  A ``model`` value naming no
+    manifest model requires nothing.
     """
     if capability.input("model") is not None:
         value = inputs.get("model")
         model = next((item for item in package.models if item.id == value), None)
         return [model] if model is not None else []
+    if capability.flow_models and capability.flow_input is not None:
+        field = capability.input(capability.flow_input)
+        default = field.default if field is not None else None
+        return flow_models_for(package, capability, inputs.get(capability.flow_input, default))
     return capability_models(package, capability)
 
 
@@ -501,7 +511,11 @@ def _outward_step(
     """The dry run and the confirmation, then the one send."""
     preview, warnings = _dry_preview(job, temp_dir)
     if job.dry_run:
-        data: dict[str, object] = {"dry_run": True, "preview": preview}
+        data: dict[str, object] = {
+            "dry_run": True,
+            "preview": preview,
+            "commercial_caps": locked.commercial_caps(job.gated, locked.accepted_map(job.gated)),
+        }
         if warnings:
             data["renewal_warnings"] = warnings
         return None, 0, data

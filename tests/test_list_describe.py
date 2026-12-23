@@ -314,6 +314,7 @@ def test_describe_termsy_reports_models_licences_and_download(
                 "id": "termsy-weights",
                 "spdx": "CC-BY-NC-4.0",
                 "commercial_use": False,
+                "commercial_cap": "",
                 "requires_acceptance": True,
                 "accepted": False,
             }

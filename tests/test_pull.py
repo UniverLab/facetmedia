@@ -301,6 +301,7 @@ def test_termsy_without_acceptance_downloads_nothing(
                     "id": "termsy-weights",
                     "spdx": "CC-BY-NC-4.0",
                     "terms_url": "https://example.invalid/termsy",
+                    "commercial_cap": "",
                     "command": "facet license accept termsy-weights",
                 }
             ],
@@ -360,6 +361,7 @@ def _locked_termsy_entry() -> dict[str, object]:
                 "id": "termsy-weights",
                 "spdx": "CC-BY-NC-4.0",
                 "terms_url": "https://example.invalid/termsy",
+                "commercial_cap": "",
                 "command": "facet license accept termsy-weights",
             }
         ],
@@ -473,6 +475,7 @@ def test_pull_partial_acceptance_restricted_flow_needs_acceptance(
             "id": "termsy-weights",
             "spdx": "CC-BY-NC-4.0",
             "terms_url": "https://example.invalid/termsy",
+            "commercial_cap": "",
             "command": "facet license accept termsy-weights",
         }
     ]

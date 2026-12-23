@@ -59,6 +59,7 @@ class PlanEntry:
     model_download_bytes: int = 0
     forced: bool = False
     locked_flows: tuple[dict[str, Any], ...] = ()
+    commercial_caps: tuple[dict[str, str], ...] = ()
 
     @property
     def name(self) -> str:
@@ -89,6 +90,7 @@ class PlanEntry:
                 {**flow, "models": [dict(model) for model in flow["models"]]}
                 for flow in self.locked_flows
             ],
+            "commercial_caps": [dict(cap) for cap in self.commercial_caps],
         }
         if self.experimental:
             data["experimental"] = True
@@ -198,6 +200,9 @@ def decide(package: Package, home: Home, machine: Machine) -> PlanEntry:
         reason=reason,
         model_download_bytes=_missing_model_bytes(package, home),
         locked_flows=tuple(flows),
+        commercial_caps=tuple(
+            locked.commercial_caps(package.models, locked.accepted_map(package.models))
+        ),
     )
     reason = requirement_reason(package, machine, home)
     if reason:
@@ -536,7 +541,10 @@ def _print_plan(entries: list[PlanEntry]) -> None:
 
 
 def _print_locked(entries: list[PlanEntry]) -> None:
-    """One line per locked flow: its models, licences, terms and unlock command."""
+    """One line per capped model, then one per locked flow of an installing entry."""
+    for entry in entries:
+        for line in locked.cap_lines(entry.commercial_caps):
+            print(line)
     for entry in entries:
         if not entry.install:
             continue

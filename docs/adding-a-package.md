@@ -228,6 +228,7 @@ spdx = "CC-BY-NC-4.0"
 commercial_use = false          # default false
 requires_acceptance = true      # true for NC models or models with terms
 terms_url = "https://example.com/terms"
+commercial_cap = ""             # optional: the commercial cap, e.g. a revenue limit
 url = "https://example.com/my-weights.safetensors"   # https:// or file://
 sha256 = "<64 lowercase hex characters>"
 bytes = 325505369               # required, positive
@@ -1185,6 +1186,30 @@ input never declares `models`: the piece selects its model, so the gate
 follows the piece instead. `facet describe` lists the same models the gate
 would ask for: the declared ones, or the package's when the capability has
 a `model` input or declares nothing.
+
+When one capability offers several flows through an enum input (a
+`workflow` input, for example) and only some flows need a licence, the
+capability maps each flow value to the models that flow uses:
+
+```toml
+[capabilities.comfy.inputs.workflow]
+type = "enum"
+values = ["z-image-turbo", "flux-pro"]
+default = "z-image-turbo"
+
+[capabilities.comfy.flow_models]
+z-image-turbo = []
+flux-pro = ["flux3-klein-vae"]
+```
+
+`flow_input` names the enum input (default `"workflow"`); each key must
+be one of its values and each id a `[[models]]` id from the same package,
+or `facet registry validate` rejects the manifest. The run gate then
+requires acceptance only for the models of the flow the piece chose — or
+of the input's default when the piece omits it — and `pull` reports one
+locked row per flow, omitting the flows whose models need no acceptance.
+A flow value the mapping does not name falls back to the package-wide
+gate, so an unknown flow stays fail-closed.
 
 ## The runner protocol
 

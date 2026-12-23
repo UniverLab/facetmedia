@@ -30,11 +30,19 @@ against this version needs to change.
 A pull whose package ships a model with terms reports the flows that stay
 locked until the owner accepts: `data.locked_flows` on a single-package
 pull, and `locked_flows` on every `data.plan` row of a planned pull. Each
-entry names the locked `capability` and, per locking model, its `id`,
-`spdx`, `terms_url` and the exact `facet license accept <model>` `command`
-that unlocks it. A pulled model that stays locked carries `"status":
-"locked"` with the same `command` in its `models` record; `downloaded` and
-`present` keep their meaning.
+entry names the locked `capability` (plus `flow` when the capability maps
+flows to models: one row per locked flow, free flows omitted) and, per
+locking model, its `id`, `spdx`, `terms_url`, `commercial_cap` (the
+manifest's commercial cap, `""` when the manifest declares none) and the
+exact `facet license accept <model>` `command` that unlocks it. A pulled
+model that stays locked carries `"status": "locked"` with the same
+`command` in its `models` record; `downloaded` and `present` keep their
+meaning. Every `data.plan` row carries `commercial_caps`: `{id, commercial_cap,
+state}` for each model that declares a cap, `state` one of `locked`,
+`accepted` or `free`. A `facet run --dry-run` carries the same list for the
+models it gates, in `data.commercial_caps`. The error envelope keeps its shape: a refused run still fails with
+`license_not_accepted` (exit 4), the model, its terms URL and the accept
+command, and each model in its details also carries `commercial_cap`.
 
 An experimental package carries `"experimental": true` on its row: the
 `facet pull` plan, installed and skipped entries (and single-package pull

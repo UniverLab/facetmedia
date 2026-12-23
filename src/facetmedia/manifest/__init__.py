@@ -114,6 +114,60 @@ def _read_capability_models(
     return tuple(raw)
 
 
+def _read_flow_models(
+    loader: RegistryLoader,
+    item: Mapping[str, Any],
+    inputs: tuple[Field, ...],
+    file: str,
+    prefix: str,
+) -> tuple[str | None, Mapping[str, tuple[str, ...]]]:
+    """A capability's per-flow model mapping, or ``(None, {})`` when unmapped.
+
+    ``[capabilities.<name>.flow_models]`` maps one value of an enum input
+    to the ``[[models]]`` ids that flow uses; ``flow_input`` names that
+    input and defaults to ``"workflow"``.  Every key must be a value of
+    the enum, and every id must be a model of this same file, exactly as
+    ``models`` entries are checked.  An unmapped capability keeps today's
+    package-wide gate.
+    """
+    raw = item.get("flow_models")
+    raw_input = item.get("flow_input")
+    if raw is None:
+        if raw_input is None:
+            return None, {}
+        if not isinstance(raw_input, str) or not raw_input:
+            loader.add(file, f"{prefix}flow_input", "value")
+            return None, {}
+        return raw_input, {}
+    if not isinstance(raw, dict):
+        loader.add(file, f"{prefix}flow_models", "type")
+        return None, {}
+    if raw_input is None:
+        name = "workflow"
+    elif not isinstance(raw_input, str) or not raw_input:
+        loader.add(file, f"{prefix}flow_input", "value")
+        return None, {}
+    else:
+        name = raw_input
+    field = next((entry for entry in inputs if entry.name == name), None)
+    if field is None:
+        loader.add(file, f"{prefix}flow_input", f"unknown input {name}")
+    elif field.type != "enum":
+        loader.add(file, f"{prefix}flow_input", "value")
+    mapping: dict[str, tuple[str, ...]] = {}
+    for key, ids in raw.items():
+        if field is not None and key not in field.values:
+            loader.add(file, f"{prefix}flow_models.{key}", "value")
+        if not isinstance(ids, list) or not all(isinstance(mid, str) for mid in ids):
+            loader.add(file, f"{prefix}flow_models", "type")
+            continue
+        for mid in ids:
+            if loader.model_ids.get(mid) != file:
+                loader.add(file, f"{prefix}flow_models", f"unknown model {mid}")
+        mapping[key] = tuple(ids)
+    return name, mapping
+
+
 def _missing_requirements(module: Path, dependencies: frozenset[str] | None) -> str | None:
     """The first distribution a module's ``Requires:`` line names but the package lacks."""
 
@@ -189,6 +243,8 @@ _CAPABILITY_KEYS: Final[frozenset[str]] = frozenset(
         "preview",
         "preview_tool",
         "models",
+        "flow_input",
+        "flow_models",
         "verify_uses_server",
         "outward",
         "i18n",
@@ -700,6 +756,7 @@ class RegistryLoader:
         thresholds = self.verify(item.get("verify"), file, prefix)
         viewer = self.preview(item.get("preview"), file, prefix)
         models = _read_capability_models(self, item, file, prefix)
+        flow_input, flow_models = _read_flow_models(self, item, inputs, file, prefix)
         verify_uses_server = self.boolean(item, "verify_uses_server", file, prefix, default=False)
         outward = self.boolean(item, "outward", file, prefix, default=False)
         if outward and kind != "post":
@@ -729,6 +786,8 @@ class RegistryLoader:
             thresholds=thresholds,
             viewer=viewer,
             models=models,
+            flow_input=flow_input,
+            flow_models=dict(flow_models),
             verify_uses_server=verify_uses_server,
             outward=outward,
             i18n=i18n,

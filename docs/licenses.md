@@ -117,7 +117,11 @@ whose every flow needs an unaccepted model still installs its environment
 and reports every flow as locked rather than failing. `facet pull --plan`
 shows the same locked flows and unlock commands before anything is
 installed, and its reason reads `fits this machine, N flow(s) locked`
-(singular for one) instead of `fits this machine` alone.
+(singular for one) instead of `fits this machine` alone. Every locked
+model also names its commercial cap (the manifest's `commercial_cap`, for
+example a revenue limit), accepted or not, so a cap is never silent; a
+capability with a per-flow mapping reports one row per locked flow naming
+its flow, and omits the flows whose models need no acceptance.
 
 Running a locked flow still refuses with `license_not_accepted` (exit 4)
 and its accept command. Once the owner accepts, the flow's model is fetched
@@ -141,6 +145,18 @@ uses no manifest model and needs no acceptance at all. Without a
 `models` declaration, a capability keeps the package-wide gate: every
 gated model of the package needs acceptance. `facet describe` lists the
 same models the gate would ask for.
+
+A capability whose flows use different models maps each value of an enum
+input to the models that flow uses, under
+`[capabilities.<name>.flow_models]` (values are lists of `[[models]]`
+ids from the same package; `flow_input` names the enum input and defaults
+to `workflow`). The run gate then asks acceptance only for the models of
+the flow the piece chose — or of the input's default value when the piece
+omits it — so a free flow runs beside an unaccepted capped model while a
+locked flow still refuses with `license_not_accepted` (exit 4), the model,
+its terms URL and the `facet license accept <model>` command. Without a
+mapping the gate keeps requiring all of the capability's models. `pull`
+reports one locked row per flow instead of one per capability.
 
 ## What the record keeps
 
