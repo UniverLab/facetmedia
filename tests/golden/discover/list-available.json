@@ -5,6 +5,7 @@
         {
           "id": "echo.text",
           "kind": "text",
+          "paid": false,
           "summary": "Echo text back, repeated."
         }
       ],
@@ -27,6 +28,7 @@
         {
           "id": "future.thing",
           "kind": "text",
+          "paid": false,
           "summary": "A capability from the future."
         }
       ],
@@ -49,6 +51,7 @@
         {
           "id": "termsy.make",
           "kind": "text",
+          "paid": false,
           "summary": "Make one termsy asset."
         }
       ],

@@ -484,6 +484,13 @@ checks with a fix for every failing one. This is how an agent starts.
 Flags: `--reference REF` (one reference file of that package's skill; the
 doctor is skipped), `--no-doctor`.
 
+The text is printed with each paragraph and each list item on one line, so
+a narrow window or a phone wraps it once, cleanly, whether or not the source
+file is wrapped. Front matter, headings, tables, block quotes, code blocks
+and their contents are printed exactly as written; at most one blank line
+separates two blocks. No word, link or inline code is changed. The same
+applies to `--reference`.
+
 ```console
 $ facet skill ascii
 ---
@@ -492,15 +499,12 @@ description: ASCII art from images and figlet banners in the lab's font, verifie
 ---
 # ASCII
 
-Turn images into ASCII art and write banners in the lab's figlet font.
-Both capabilities write the `text` kind and are checked by `verify`.
+Turn images into ASCII art and write banners in the lab's figlet font. Both capabilities write the `text` kind and are checked by `verify`.
 
 ## When to use
 
-- `ascii.banner` for CLI and README banners in the lab's style. The
-  default font `dos_rebel` is the font of the UniverLab README banners.
-- `ascii.image` for text renderings of images: plates, diagrams, photos
-  that must live in a terminal, a README, or a commit message.
+- `ascii.banner` for CLI and README banners in the lab's style. The default font `dos_rebel` is the font of the UniverLab README banners.
+- `ascii.image` for text renderings of images: plates, diagrams, photos that must live in a terminal, a README, or a commit message.
 ```
 
 Skills are never installed into any agent directory; they live in the
@@ -544,9 +548,9 @@ Resolution tries the config key, then the package's environment variable
 
 ```console
 $ facet config set blender.path "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe" --json
-{"contract": 1, "data": {"key": "blender.path", "path": "/home/me/.facet/config.toml", "value": "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe"}, "facet": "0.1.0b3", "ok": true}
+{"contract":1,"data":{"key":"blender.path","path":"/home/me/.facet/config.toml","value":"/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe"},"facet":"0.1.0b3","ok":true}
 $ facet config list --json
-{"contract": 1, "data": {"keys": [{"app": "blender", "key": "blender.path", "set": true, "value": "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe"}], "path": "/home/me/.facet/config.toml"}, "facet": "0.1.0b3", "ok": true}
+{"contract":1,"data":{"keys":[{"app":"blender","key":"blender.path","set":true,"value":"/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe"}],"path":"/home/me/.facet/config.toml"},"facet":"0.1.0b3","ok":true}
 ```
 
 Lock: none.
@@ -659,7 +663,7 @@ to the menu, and runs nothing and asks for no secret. After the
 chosen package's flow ends, the menu shows again with the states
 recomputed, until the person picks `done`, cancels, or nothing is offered.
 When every package declaring a secret is signed in, it prints
-`every package is signed in; sign out with facet auth logout <package>`
+`every package is signed in; sign out with facet auth logout <package>, or renew one with facet auth login <package>`
 and exits `0`. For the chosen package the wizard asks only for the typed
 secrets the `auth` verb does not produce that are not already stored: it
 prints the secret's description and where to get it, reads the value with
@@ -678,17 +682,25 @@ When only the installed package is out of date, it prints
 `<package>: signed in (package out of date)` and does not suggest
 logging out. When the check ends `failed` or `partly set`, the printed
 hint starts with
-`to start over: facet auth logout <package>`, followed by the check's
-detail and fix. The verdict reflects only that package's own readiness
+`to start over: facet auth logout <package>`, or, when every required
+secret is already stored, `to renew: facet auth login <package>` (renewal
+never removes secrets), followed by the check's detail and fix. The verdict reflects only that package's own readiness
 and doctor checks: an unrelated facet-wide failure (for example a state file
 that does not parse) still reports
 `<package>: signed in` with no start-over hint. When no installed package declares a secret, it says so,
 names `facet pull <package>` first, and exits `0`.
 
 With a package, at a terminal and without `--json`, the same per-package
-flow runs for that package alone — unless it is already signed in, which
-prints `<package> is already signed in; sign out first with facet auth
-logout <package>` and exits `0` without running anything. An outdated
+flow runs for that package alone. An already signed-in package is renewed:
+the `auth` verb runs again with the same guidance as a first sign-in, the
+typed secrets already stored are kept and never asked for again, and a
+stored secret the verb produces is replaced only when it returns a new
+value — a cancelled, failed or empty renewal keeps every stored value.
+Renewal never removes secrets; `facet auth logout <package>` does. A
+package with no `auth` verb whose secrets are all typed has nothing to
+renew: it prints `<package> has no sign-in step; its secrets are typed. To
+change one: facet secret set <package> <secret>` and exits `0` without
+changing anything. An outdated
 package exits `0` without running anything or asking for secrets — printing
 `<package> is outdated; run facet pull <package>, then try again` at a
 terminal or off a terminal, and returning `{"package": "<package>", "outdated": true}`
@@ -908,7 +920,7 @@ Flags: none; the argument is the asset or its `<asset>.facet.json` record.
 $ facet check /tmp/opencode/facet-docs/assets/canopy.txt
 /tmp/opencode/facet-docs/assets/canopy.txt passed
 $ facet check /tmp/opencode/facet-docs/assets/canopy.txt --json
-{"contract": 1, "data": {"asset": "/tmp/opencode/facet-docs/assets/canopy.txt", "capability": "ascii.banner", "fresh": {"metrics": {"columns": 60, "rows": 9}, "passed": true, "thresholds": {}, "verifier": "ascii-pyfiglet"}, "passed": true, "recorded": {"metrics": {"columns": 60, "rows": 9}, "status": "passed"}, "settled": true, "warnings": []}, "facet": "0.1.0b3", "ok": true}
+{"contract":1,"data":{"asset":"/tmp/opencode/facet-docs/assets/canopy.txt","capability":"ascii.banner","fresh":{"metrics":{"columns":60,"rows":9},"passed":true,"thresholds":{},"verifier":"ascii-pyfiglet"},"passed":true,"recorded":{"metrics":{"columns":60,"rows":9},"status":"passed"},"settled":true,"warnings":[]},"facet":"0.1.0b3","ok":true}
 ```
 
 The argument is the asset or its record; the printed line and `data.asset`
@@ -971,8 +983,32 @@ Flags: `--out DIR` (default: the piece's directory), `--no-verify`,
 `--no-pull` (fail `not_installed` instead of pulling an absent or changed
 package), `--timeout SECONDS` (kill the runner's process group),
 `--ephemeral` (install for this run, remove the environment after),
-`--dry-run` and `--yes` (outward capabilities only, see below), and
+`--dry-run` and `--yes` (outward and paid capabilities only, see below), and
 `-v`/`--verbose`.
+
+### A paid capability
+
+A capability with `paid = true` writes ordinary files but spends the person's
+own money on their provider account. Its run starts with a quote: the runner's
+`dry-run` verb answers the amount, the currency and the basis it was worked out
+from, and facet prints it as `quote: ... nothing spent`.
+
+`facet run <piece> <capability> --dry-run` prints the quote and exits `0`. It
+writes no asset and needs no key. A real run shows the quote and asks at a
+terminal; anything but yes spends nothing and exits `0`. Without a terminal, or
+with `--json`, a real run needs `--yes` and otherwise exits `11`. With `--yes`
+the run goes on as any file capability does: the assets are verified (unless
+`--no-verify`) and placed, and `data.quote` records what was agreed.
+
+`--no-verify` stays refused for an outward capability only. On a paid capability
+it is accepted and skips the verify verb, as it does for any file capability,
+and the records say so.
+
+A real paid run never replaces an existing result. When the output folder
+already holds this capability's result, the run exits `2` (`invalid_input`)
+before the provider is called and before any quote is shown as accepted. The
+message names the folder; pass `--out` with an empty folder to keep both. A
+`--dry-run` into such a folder is allowed, because it writes nothing.
 
 ### An outward capability
 
@@ -1088,7 +1124,7 @@ $ facet run ffmpeg.normalize empty.toml
 invalid inputs for ffmpeg.normalize
 clip: required
 $ facet run ffmpeg.normalize empty.toml --json
-{"contract": 1, "error": {"code": "invalid_input", "details": {"errors": [{"field": "clip", "problem": "required"}]}, "hint": "clip: required", "message": "invalid inputs for ffmpeg.normalize"}, "facet": "0.1.0b3", "ok": false}
+{"contract":1,"error":{"code":"invalid_input","details":{"errors":[{"field":"clip","problem":"required"}]},"hint":"clip: required","message":"invalid inputs for ffmpeg.normalize"},"facet":"0.1.0b3","ok":false}
 ```
 
 Each entry in `details.errors` carries `field` and `problem`; a `pattern`
@@ -1222,15 +1258,15 @@ Flags: `--no-open` (print the viewer URL only), `--port PORT`,
 
 ```console
 $ facet preview assets/canopy.txt --json
-{"contract": 1, "data": {"asset": "assets/canopy.txt", "images": [], "preview": {"fields": {"columns": 60, "font": "dos_rebel", "rows": 9}, "kind": "text", "preview": 1, "summary": "DOS Rebel · 60×9"}, "record": {"name": "canopy", "kind": "text", "…": "the full record"}}, "facet": "0.1.0b3", "ok": true}
+{"contract":1,"data":{"asset":"assets/canopy.txt","images":[],"preview":{"fields":{"columns":60,"font":"dos_rebel","rows":9},"kind":"text","preview":1,"summary":"DOS Rebel · 60×9"},"record":{"name":"canopy","kind":"text","…":"the full record"}},"facet":"0.1.0b3","ok":true}
 $ facet preview out/thesis.pdf --json              # a document: pages ride on images
-{"contract": 1, "data": {"asset": "out/thesis.pdf", "images": ["/abs/out/preview/page-01.png", "…", "/abs/out/preview/page-10.png"], "preview": {"kind": "document", "page_count": 11, "pages": ["preview/page-01.png", "…", "preview/page-11.png"], "preview": 1, "summary": "a footnoted draft", "truncated": true}, "record": {"name": "thesis", "kind": "document", "…": "the full record"}}, "facet": "0.1.0b3", "ok": true}
+{"contract":1,"data":{"asset":"out/thesis.pdf","images":["/abs/out/preview/page-01.png","…","/abs/out/preview/page-10.png"],"preview":{"kind":"document","page_count":11,"pages":["preview/page-01.png","…","preview/page-11.png"],"preview":1,"summary":"a footnoted draft","truncated":true},"record":{"name":"thesis","kind":"document","…":"the full record"}},"facet":"0.1.0b3","ok":true}
 $ facet preview assets/canopy.txt --no-open
 http://127.0.0.1:39651/viewer/index.html?asset=canopy.txt
 $ facet preview out/thesis.pdf --no-open           # a document: its viewer, same route
 http://127.0.0.1:39651/viewer/index.html?asset=thesis.pdf
 $ facet preview pieces --kind image --json         # a folder: one entry per asset
-{"contract": 1, "data": {"assets": [{"asset": "caja/caja-product.png", "bytes": 48213, "capability": "conjure.image", "created": "2026-11-12T10:04:11Z", "duration_s": null, "facet": "image", "kind": "image", "preview": {"preview": 1, "…": "the parsed preview"}, "preview_state": "fresh", "verified": true}, "…"], "folder": "pieces"}, "facet": "0.1.0b3", "ok": true}
+{"contract":1,"data":{"assets":[{"asset":"caja/caja-product.png","bytes":48213,"capability":"conjure.image","created":"2026-11-12T10:04:11Z","duration_s":null,"facet":"image","kind":"image","preview":{"preview":1,"…":"the parsed preview"},"preview_state":"fresh","verified":true},"…"],"folder":"pieces"},"facet":"0.1.0b3","ok":true}
 $ facet preview pieces --no-open                    # the gallery page, one server
 http://127.0.0.1:39651/gallery/index.html
 ```
@@ -1401,7 +1437,7 @@ Flags: none; the argument is the directory.
 ```console
 $ facet registry validate ../facetmedia-registry
 $ facet registry validate ../facetmedia-registry --json
-{"contract": 1, "data": {"packages": ["ascii", "cad", "ffmpeg", "kokoro", "whisper"], "path": "../facetmedia-registry", "valid": true}, "facet": "0.1.0b3", "ok": true}
+{"contract":1,"data":{"packages":["ascii","cad","ffmpeg","kokoro","whisper"],"path":"../facetmedia-registry","valid":true},"facet":"0.1.0b3","ok":true}
 ```
 
 A clean registry prints nothing and exits 0 — no news is the clean news.

@@ -37,8 +37,8 @@ required, set, obtain, produced_by}` row per credential the package declares
 the `auth` verb mints it) — and `preview_tool`: the capability's gallery
 tool as `{label, accepts}` (`accepts` lists the asset kinds or file
 suffixes such as `.txt` it opens) or `null` when it declares none. `facet auth login [<package>]` (`facet auth <package>` is an alias; bare `facet auth` = `facet auth login`) signs tools in.
-At a terminal with no package it offers one package at a time — a single choice with nothing preselected and no `all` row, ending in `done` — and only packages declaring a secret that are not already fully signed in (`set` packages are hidden). After each flow the menu repeats with states recomputed until `done`, cancel or none left; when all are `set` it prints `every package is signed in; sign out with facet auth logout <package>`.
-It asks only for typed secrets not already stored (the `auth` verb mints the rest), strips surrounding whitespace from typed values, keeps stored values silently with no keep-or-replace question, and ends `signed in`/`partly set`/`failed`/`skipped`; on `failed`/`partly set` the hint starts `to start over: facet auth logout <package>`. Naming an already-signed-in package at a terminal prints `<package> is already signed in; sign out first with facet auth logout <package>` and exits `0`; with `--json` or off a terminal it just runs the `auth` verb once. Store a secret directly with `facet secret set <package> <name>`.
+At a terminal with no package it offers one package at a time — a single choice with nothing preselected and no `all` row, ending in `done` — and only packages declaring a secret that are not already fully signed in (`set` packages are hidden). After each flow the menu repeats with states recomputed until `done`, cancel or none left; when all are `set` it prints `every package is signed in; sign out with facet auth logout <package>, or renew one with facet auth login <package>`.
+It asks only for typed secrets not already stored (the `auth` verb mints the rest), strips surrounding whitespace from typed values, keeps stored values silently with no keep-or-replace question, and ends `signed in`/`partly set`/`failed`/`skipped`; on `failed`/`partly set` the hint starts `to start over: facet auth logout <package>`, or `to renew: facet auth login <package>` when every required secret is already stored. Naming an already-signed-in package at a terminal renews it: the `auth` verb runs again, typed secrets are kept, and a produced secret is replaced only when the verb returns a new value (a cancelled or failed renewal keeps everything). A package with no `auth` verb and all-typed secrets prints a one-line hint to run `facet secret set <package> <name>` and changes nothing. With `--json` or off a terminal it just runs the `auth` verb once. Store a secret directly with `facet secret set <package> <name>`.
 `facet auth logout [<package>]` removes every stored secret of that package at once, with no per-secret question — even an all-typed package like `x` — then prints `<package>: removed a, b, c`, the local-only notice and a `facet auth login <package>` hint; with no package it offers only packages holding a stored secret, and nothing stored is a no-op (`removed: []`). Nothing is revoked server-side.
 
 `summary` and a facet's name are English by default. When the registry declares localized texts, `facet describe --json` carries them under `i18n`,
@@ -87,7 +87,7 @@ Branch on the exit code, not the prose:
 | 8 | `download_failed` | a download failed or its sha256 did not match |
 | 9 | `runner_failed` | the package runner crashed or broke its protocol |
 | 10 | `license_needs_person` | `license accept` without a terminal |
-| 11 | `confirmation_required` | a real outward `run` without `--yes` and no terminal to ask; bare `facet auth` with no terminal to choose on |
+| 11 | `confirmation_required` | a real outward or paid `run` without `--yes` and no terminal to ask; bare `facet auth` with no terminal to choose on |
 
 ## Publish
 
@@ -96,9 +96,9 @@ brand account instead of writing a file. It cannot be undone, may cost money,
 and the network may keep it as a draft or private. Follow these rules:
 
 - **Dry run first.** `facet run <capability> <piece> --dry-run` sends
-  nothing; show the person its preview (the text, the media, the target
-  account, the warnings and the cost) before anything else.
-- **`--yes` only when the post is meant to go out.** Without it, a real run
+  nothing; a paid capability quotes its price instead. Show the person the
+  preview or quote (the text, media, account, warnings and cost) first.
+- **`--yes` only when the post is meant to go out or money is meant to be spent.** Without it, a real run
   at a terminal asks; with `--json` or no terminal it fails with
   `confirmation_required` (exit 11). Never imply it from another flag.
 - **Never twice by accident.** A real run refuses an output folder whose

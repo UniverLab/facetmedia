@@ -41,7 +41,7 @@ preview's images as absolute paths (an empty list for an asset whose
 preview lists no image files):
 
 ```json
-{"asset": "assets/canopy.txt", "images": [], "preview": {"fields": {"columns": 60, "font": "dos_rebel", "rows": 9}, "kind": "text", "preview": 1, "summary": "DOS Rebel · 60×9"}, "record": {"name": "canopy", "kind": "text", "…": "the full record, as run --json reports it"}}
+{"asset":"assets/canopy.txt","images":[],"preview":{"fields":{"columns":60,"font":"dos_rebel","rows":9},"kind":"text","preview":1,"summary":"DOS Rebel · 60×9"},"record":{"name":"canopy","kind":"text","…":"the full record, as run --json reports it"}}
 ```
 
 An agent reads the preview instead of the asset: a misheard line in a

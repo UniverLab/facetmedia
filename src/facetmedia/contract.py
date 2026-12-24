@@ -18,7 +18,7 @@ Error codes and exit codes (exhaustive for v0.1):
 | ``download_failed``  | 8    | a download failed or its sha256 did not match               |
 | ``runner_failed``    | 9    | the package runner crashed or broke the runner protocol     |
 | ``license_needs_person`` | 10 | ``license accept`` run without an interactive terminal     |
-| ``confirmation_required`` | 11 | a pull or a real outward run needs a person's ``y`` |
+| ``confirmation_required`` | 11 | a pull, a real outward run or a paid run needs a person's ``y`` |
 """
 
 from __future__ import annotations
@@ -123,7 +123,9 @@ def failure_with_data(data: dict[str, object], err: FacetError) -> dict[str, obj
 
 def emit(envelope: dict[str, object], as_json: bool) -> None:
     if as_json:
-        sys.stdout.write(json.dumps(envelope, ensure_ascii=False, sort_keys=True) + "\n")
+        sys.stdout.write(
+            json.dumps(envelope, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+        )
         return
     if envelope.get("ok") is True:
         return

@@ -29,6 +29,7 @@ __all__ = [
     "license_section",
     "place",
     "provenance_models",
+    "refuse_paid_overwrite",
 ]
 
 logger = logging.getLogger("facetmedia")
@@ -54,7 +55,7 @@ def place(
 
 
 def refuse_overwrite(job: RunJob, assets: Sequence[RunAsset]) -> None:
-    """Refuse an asset that would land on the run's own input (FR2).
+    """Refuse an asset that would land on the run's own input or a paid result.
 
     The check runs before anything is moved, so a refusal never loses the
     produced files: they stay in the temp directory the caller keeps.
@@ -69,6 +70,13 @@ def refuse_overwrite(job: RunJob, assets: Sequence[RunAsset]) -> None:
                     hint="give the piece a name that differs from its inputs, or pass --out",
                     details={"asset": asset.file, "input": str(protected)},
                 )
+        if job.capability.paid and _holds_result_file(target):
+            raise _existing_result(job.out_dir)
+
+
+def _holds_result_file(target: Path) -> bool:
+    """Whether a paid result or its record already sits at ``target``."""
+    return target.exists() or record.record_path(target).exists()
 
 
 def _protected_paths(job: RunJob) -> tuple[Path, ...]:
@@ -106,7 +114,7 @@ def record_spec(
             "lock_sha256": job.package.lock_sha256,
         },
         tool=tool,
-        models=provenance_models(job.package.models),
+        models=provenance_models(job.used),
         params=asset.params,
         properties=asset.properties,
         seed=asset.seed,
@@ -142,16 +150,56 @@ def keep_leftover(home: Home, temp_dir: Path) -> None:
 
 
 def provenance_models(models: Sequence[Model]) -> tuple[dict[str, object], ...]:
-    entries: list[dict[str, object]] = []
-    for model in models:
-        entry: dict[str, object] = {"id": model.id, "bytes": model.bytes}
-        if model.sha256:
-            entry["sha256"] = model.sha256
-        if model.hf_repo:
-            entry["hf_repo"] = model.hf_repo
-            entry["revision"] = model.revision
-        entries.append(entry)
-    return tuple(entries)
+    return tuple(_provenance_entry(model) for model in models)
+
+
+def _provenance_entry(model: Model) -> dict[str, object]:
+    """A local model's bytes and hash, or a hosted model's id and provider.
+
+    facet never holds a hosted model's bytes, so a hosted entry records no
+    size and no hash: it names only what the provider serves.
+    """
+    if model.backend:
+        return {"id": model.id, "provider": model.provider} if model.provider else {"id": model.id}
+    entry: dict[str, object] = {"id": model.id, "bytes": model.bytes}
+    if model.sha256:
+        entry["sha256"] = model.sha256
+    if model.hf_repo:
+        entry["hf_repo"] = model.hf_repo
+        entry["revision"] = model.revision
+    return entry
+
+
+def refuse_paid_overwrite(job: RunJob) -> None:
+    """Refuse a paid run into a folder already holding this capability's result.
+
+    Runs before the quote, so the provider is never reached and no cost is
+    shown as accepted. A dry run writes nothing and is not refused here.
+    """
+    if not job.out_dir.is_dir():
+        return
+    for path in sorted(job.out_dir.glob(f"*{record.RECORD_SUFFIX}")):
+        if _records_capability(path, job.capability.id):
+            raise _existing_result(job.out_dir)
+
+
+def _records_capability(path: Path, capability_id: str) -> bool:
+    """Whether the record at ``path`` names ``capability_id`` as its capability."""
+    try:
+        stored = record.read_record(path)
+    except FacetError:
+        return False
+    provenance = stored.get("provenance")
+    return isinstance(provenance, Mapping) and provenance.get("capability") == capability_id
+
+
+def _existing_result(out_dir: Path) -> FacetError:
+    return FacetError(
+        "invalid_input",
+        f"{out_dir}: this capability already wrote a result here",
+        hint="pass --out <an empty folder>",
+        details={"out_dir": str(out_dir)},
+    )
 
 
 def license_section(

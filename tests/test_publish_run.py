@@ -225,7 +225,7 @@ def test_dry_run_on_a_file_capability_is_invalid_input(
     error = _envelope(capsys)["error"]
     assert code == EXIT_INVALID_INPUT
     assert error["code"] == "invalid_input"
-    assert "--dry-run is only for an outward capability" in error["message"]
+    assert "--dry-run is only for an outward or paid capability" in error["message"]
 
 
 def test_no_verify_on_an_outward_capability_is_invalid_input(
@@ -257,7 +257,7 @@ def test_yes_on_a_file_capability_is_invalid_input(
     error = _envelope(capsys)["error"]
     assert code == EXIT_INVALID_INPUT
     assert error["code"] == "invalid_input"
-    assert "--yes is only for an outward capability" in error["message"]
+    assert "--yes is only for an outward or paid capability" in error["message"]
 
 
 # --- an explicit yes, and only that.

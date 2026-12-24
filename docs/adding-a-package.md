@@ -100,7 +100,7 @@ is valid.
 `data.facets`, keyed by facet name:
 
 ```json
-{"data": {"facets": {"text": {"i18n": {"es": {"label": "Texto"}}, "label": "Text"}}}}
+{"data":{"facets":{"text":{"i18n":{"es":{"label":"Texto"}},"label":"Text"}}}}
 ```
 
 ## `package.toml`
@@ -260,6 +260,23 @@ requires_acceptance = true      # true for NC models or models with terms
 terms_url = "https://example.com/omnivoice-terms"
 backend = true                  # served by the backend: never fetched, never hash-checked
 ```
+
+A backend-owned model may name the provider that hosts it with
+`provider = "<name>"`, a non-empty string. It is optional: a package that
+omits it loads as before. A local model (one with a source) that names a
+provider is a manifest error.
+
+```toml
+[[models]]
+id = "omnivoice-v1"
+spdx = "CC-BY-NC-4.0"
+backend = true
+provider = "omnivoice"          # the host; optional, valid only with backend = true
+```
+
+The record of an image such a model makes names only the model id and its
+provider: facet never holds those bytes, so it records no size and no hash.
+A post counts that image as generated, because its record lists a model.
 
 `pull` skips a backend-owned model entirely and reports it as
 `backend-owned`; `run` still requires acceptance for the pieces that select
@@ -578,6 +595,35 @@ pull that fixes it.
 The build itself is GPL-3.0: `facet describe` and run records list it
 through the package's own `[[licenses]]`, the way every dependency
 licence is declared there.
+
+## A paid capability
+
+A file capability spends money when its provider account is the person's own.
+It declares `paid = true`, which is accepted on any file capability and refused
+together with `outward`:
+
+```toml
+[capabilities.render]
+summary = "Render an image on the person's own provider account."
+kind = "image"
+paid = true
+```
+
+A paid package must also answer the `dry-run` verb with its quote, and
+`facet registry validate` refuses a paid package whose runner has no such verb.
+The verb sends nothing, needs no key and no network, writes no asset, and
+returns the price with its basis:
+
+```json
+{"quote": {"amount": 0.04, "currency": "USD", "basis": "one 1024px image at the provider's list price"}}
+```
+
+facet shows that quote before any money is spent. A real paid run never
+replaces a result: a folder that already holds the capability's result is
+refused before the provider is reached, and the run names the folder so it
+can be given an empty `--out`. A `--dry-run` into such a folder is still
+allowed, since it writes nothing. The rules are in
+[commands.md](commands.md#a-paid-capability).
 
 ## An outward capability
 
@@ -1079,7 +1125,7 @@ summary = "Una línea, que muestran facet list y describe."
 ```
 
 ```json
-{"data": {"i18n": {"es": {"summary": "Una línea, que muestran facet list y describe."}}}}
+{"data":{"i18n":{"es":{"summary":"Una línea, que muestran facet list y describe."}}}}
 ```
 
 Inputs are fields under `[capabilities.<c>.inputs.<field>]`:

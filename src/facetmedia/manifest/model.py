@@ -38,6 +38,7 @@ _MODEL_KEYS: Final[frozenset[str]] = frozenset(
         "revision",
         "backend",
         "acceptance_repos",
+        "provider",
     }
 )
 
@@ -102,6 +103,7 @@ def _read_model(
     commercial_cap = loader.string(item, "commercial_cap", file, prefix, required=False) or ""
     backend = loader.boolean(item, "backend", file, prefix, default=False)
     acceptance_repos = _parse_acceptance_repos(loader, item, file, prefix)
+    provider = _provider(loader, item, file, prefix, backend)
     if backend:
         size: int | None = _backend_check(loader, item, file, prefix, acceptance, terms_url)
         direct: dict[str, str] = {}
@@ -126,6 +128,7 @@ def _read_model(
             commercial_cap=commercial_cap,
             backend=True,
             acceptance_repos=acceptance_repos,
+            provider=provider,
         )
     return Model(
         id=model_id,
@@ -142,6 +145,20 @@ def _read_model(
         revision=hf.get("revision", ""),
         acceptance_repos=acceptance_repos,
     )
+
+
+def _provider(
+    loader: RegistryLoader, item: Mapping[str, Any], file: str, prefix: str, backend: bool
+) -> str:
+    """The provider a backend-owned model names; optional, so older packages still load.
+
+    A local model names no provider: one there is a value problem.
+    """
+    if not backend:
+        if item.get("provider") is not None:
+            loader.add(file, f"{prefix}provider", "value")
+        return ""
+    return loader.string(item, "provider", file, prefix, required=False) or ""
 
 
 def _backend_check(

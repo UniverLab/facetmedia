@@ -142,6 +142,8 @@ class Model:
     revision: str = ""
     backend: bool = False
     acceptance_repos: tuple[str, ...] = ()
+    #: The provider that hosts a backend-owned model; empty for a local one.
+    provider: str = ""
 
     @property
     def source(self) -> str:
@@ -275,6 +277,7 @@ class Capability:
     flow_models: Mapping[str, tuple[str, ...]] = dc_field(default_factory=dict)
     verify_uses_server: bool = False
     outward: bool = False
+    paid: bool = False
     i18n: Mapping[str, str] = dc_field(default_factory=dict)
     preview_tool: PreviewTool | None = None
 
