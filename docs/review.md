@@ -24,35 +24,35 @@ List the open marks before correcting an asset:
 
 ```console
 $ facet review out/voice.wav --open --json
-{"contract": 1, "ok": true, "facet": "0.1.0b3", "data": {"asset": "out/voice.wav", "asset_id": "<asset-id>", "marks": [{"id": "m1", "status": "pending", "at": {"t_s": 12.4}, "text": "muellemente sounds bad"}]}}
+{"contract":1,"ok":true,"facet":"0.1.0b3","data":{"asset":"out/voice.wav","asset_id":"<asset-id>","marks":[{"id":"m1","status":"pending","at":{"t_s":12.4},"text":"muellemente sounds bad"}]}}
 ```
 
 List only the marks still waiting for review:
 
 ```console
 $ facet review list out/voice.wav --pending --json
-{"contract": 1, "ok": true, "facet": "0.1.0b3", "data": {"asset": "out/voice.wav", "asset_id": "<asset-id>", "marks": [{"id": "m1", "status": "pending", "at": {"t_s": 12.4}, "text": "muellemente sounds bad"}]}}
+{"contract":1,"ok":true,"facet":"0.1.0b3","data":{"asset":"out/voice.wav","asset_id":"<asset-id>","marks":[{"id":"m1","status":"pending","at":{"t_s":12.4},"text":"muellemente sounds bad"}]}}
 ```
 
 Record the correction as a mark:
 
 ```console
 $ facet review add out/voice.wav --text "muellemente sounds bad" --at 12.4 --json
-{"contract": 1, "ok": true, "facet": "0.1.0b3", "data": {"id": "m1", "status": "pending", "at": {"t_s": 12.4}, "text": "muellemente sounds bad"}}
+{"contract":1,"ok":true,"facet":"0.1.0b3","data":{"id":"m1","status":"pending","at":{"t_s":12.4},"text":"muellemente sounds bad"}}
 ```
 
 Record what the review found on one mark (`observed` needs a `--note`):
 
 ```console
 $ facet review status out/voice.wav m1 observed --note "muellemente sounds bad" --json
-{"contract": 1, "ok": true, "facet": "0.1.0b3", "data": {"id": "m1", "status": "observed", "at": {"t_s": 12.4}, "text": "muellemente sounds bad"}}
+{"contract":1,"ok":true,"facet":"0.1.0b3","data":{"id":"m1","status":"observed","at":{"t_s":12.4},"text":"muellemente sounds bad"}}
 ```
 
 Close the mark once the corrected asset exists:
 
 ```console
 $ facet review resolve out/voice.wav m1 --in out/voice-fixed.wav --json
-{"contract": 1, "ok": true, "facet": "0.1.0b3", "data": {"id": "m1", "status": "resolved", "at": {"t_s": 12.4}, "text": "muellemente sounds bad"}}
+{"contract":1,"ok":true,"facet":"0.1.0b3","data":{"id":"m1","status":"resolved","at":{"t_s":12.4},"text":"muellemente sounds bad"}}
 ```
 
 ## Locators

@@ -100,7 +100,7 @@ is valid.
 `data.facets`, keyed by facet name:
 
 ```json
-{"data": {"facets": {"text": {"i18n": {"es": {"label": "Texto"}}, "label": "Text"}}}}
+{"data":{"facets":{"text":{"i18n":{"es":{"label":"Texto"}},"label":"Text"}}}}
 ```
 
 ## `package.toml`
@@ -1125,7 +1125,7 @@ summary = "Una línea, que muestran facet list y describe."
 ```
 
 ```json
-{"data": {"i18n": {"es": {"summary": "Una línea, que muestran facet list y describe."}}}}
+{"data":{"i18n":{"es":{"summary":"Una línea, que muestran facet list y describe."}}}}
 ```
 
 Inputs are fields under `[capabilities.<c>.inputs.<field>]`:
