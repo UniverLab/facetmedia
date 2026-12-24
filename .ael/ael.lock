@@ -13,7 +13,7 @@
     "invariant.json_envelope": {
       "verifier_files": {
         "tests/test_contract.py": {
-          "content_hash": "1e5e015c150351a6fa54988e31aff73aa92997a0f522eecabc68dc44f95bc3ff"
+          "content_hash": "f8765a0fea902d140df44bb451db0a8558e9882aa19200ce831d42844271593a"
         }
       }
     },
