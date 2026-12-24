@@ -484,6 +484,13 @@ checks with a fix for every failing one. This is how an agent starts.
 Flags: `--reference REF` (one reference file of that package's skill; the
 doctor is skipped), `--no-doctor`.
 
+The text is printed with each paragraph and each list item on one line, so
+a narrow window or a phone wraps it once, cleanly, whether or not the source
+file is wrapped. Front matter, headings, tables, block quotes, code blocks
+and their contents are printed exactly as written; at most one blank line
+separates two blocks. No word, link or inline code is changed. The same
+applies to `--reference`.
+
 ```console
 $ facet skill ascii
 ---
@@ -492,15 +499,12 @@ description: ASCII art from images and figlet banners in the lab's font, verifie
 ---
 # ASCII
 
-Turn images into ASCII art and write banners in the lab's figlet font.
-Both capabilities write the `text` kind and are checked by `verify`.
+Turn images into ASCII art and write banners in the lab's figlet font. Both capabilities write the `text` kind and are checked by `verify`.
 
 ## When to use
 
-- `ascii.banner` for CLI and README banners in the lab's style. The
-  default font `dos_rebel` is the font of the UniverLab README banners.
-- `ascii.image` for text renderings of images: plates, diagrams, photos
-  that must live in a terminal, a README, or a commit message.
+- `ascii.banner` for CLI and README banners in the lab's style. The default font `dos_rebel` is the font of the UniverLab README banners.
+- `ascii.image` for text renderings of images: plates, diagrams, photos that must live in a terminal, a README, or a commit message.
 ```
 
 Skills are never installed into any agent directory; they live in the
