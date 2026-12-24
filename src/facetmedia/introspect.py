@@ -28,6 +28,7 @@ from facetmedia import (
     schema,
     secrets,
     skill,
+    skill_reflow,
     update,
 )
 from facetmedia.contract import CONTRACT_VERSION, FacetError
@@ -554,7 +555,7 @@ def _core_skill_data(reference: str | None) -> dict[str, Any]:
             f"unknown reference: {reference}",
             details={"known": []},
         )
-    text = skill.core_skill_text()
+    text = skill_reflow.reflow(skill.core_skill_text())
     try:
         active = load_active_registry()
         identity = snapshot_identity()
@@ -685,6 +686,7 @@ def _package_skill_data(
     text = skill.skill_text(package.directory)
     if text is None:
         raise FacetError("internal", f"packages/{package.name}/skill/SKILL.md: missing skill")
+    text = skill_reflow.reflow(text)
     references = skill.skill_references(package.directory)
     if reference is not None and reference not in references:
         raise FacetError(
@@ -711,11 +713,11 @@ def _package_skill_data(
 
 
 def _reference_text(package: Package, reference: str) -> str:
-    """One reference file's content, exactly as written."""
+    """One reference file's content, reflowed to one line per paragraph."""
     content = (package.directory / "skill" / "references" / f"{reference}.md").read_text(
         encoding="utf-8"
     )
-    return content if content.endswith("\n") else content + "\n"
+    return skill_reflow.reflow(content) or "\n"
 
 
 def _machine_section(

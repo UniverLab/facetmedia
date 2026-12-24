@@ -18,6 +18,7 @@ from facetmedia.doctor import CHECK_ORDER
 from facetmedia.home import Home
 from facetmedia.registry import load_registry, validate_registry
 from facetmedia.registry_types import Model, Package, Registry, Requirements, weight
+from facetmedia.skill_reflow import reflow
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 EXIT_INVALID_INPUT = 2
@@ -298,6 +299,8 @@ def test_skill_core_lists_fixtures_by_facet(
     assert "- echo (light): echo.text" in out
     assert "Registry" in out
     assert str(FIXTURES) in out
+    assert "Each package declares one **facet**" in out
+    assert "`facet describe <capability> --json` adds `facet` beside `kind`" in out
 
 
 def test_skill_core_json_shape(
@@ -444,6 +447,7 @@ def test_skill_echo_not_installed(
     assert out.split("## On this machine")[1].startswith("\n\n- installed: no")
     assert "`facet pull echo`" in out
     assert "run `facet pull echo` (no model downloads)." in out
+    assert "it is the smoke test for the whole `facet run` path." in out
     assert main(["skill", "echo", "--json"]) == 0
     data = _data(capsys)
     assert data["scope"] == "package"
@@ -558,8 +562,10 @@ def test_skill_reference_known_and_unknown(
 ) -> None:
     _registry(monkeypatch)
     assert main(["skill", "echo", "--reference", "batching"]) == 0
-    expected = FIXTURES / "packages" / "echo" / "skill" / "references" / "batching.md"
-    assert capsys.readouterr().out == expected.read_text(encoding="utf-8")
+    source = FIXTURES / "packages" / "echo" / "skill" / "references" / "batching.md"
+    out = capsys.readouterr().out
+    assert out == reflow(source.read_text(encoding="utf-8"))
+    assert "Send one piece per run. The echo runner holds no state between runs, so" in out
     assert main(["skill", "echo", "--reference", "nope", "--json"]) == EXIT_INVALID_INPUT
     error = _error(capsys)
     assert error["code"] == "invalid_input"
