@@ -104,11 +104,38 @@ def test_emit_json_writes_sorted_ascii_single_line(
     assert captured.out.endswith("\n")
     assert json.loads(captured.out) == envelope
     raw = captured.out[:-1]
-    assert raw == json.dumps(envelope, ensure_ascii=False, sort_keys=True)
+    assert raw == json.dumps(envelope, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     positions = [raw.index(f'"{key}"') for key in ("contract", "data", "facet", "ok")]
     assert positions == sorted(positions)
     assert "ñ" in captured.out
     assert captured.err == ""
+
+
+def test_main_json_output_is_one_compact_line(capsys: pytest.CaptureFixture[str]) -> None:
+    main(["list", "--json"])
+    out = capsys.readouterr().out
+    assert out.count("\n") == 1
+    assert out.endswith("\n")
+    assert out == (
+        json.dumps(json.loads(out), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        + "\n"
+    )
+
+
+def test_emit_json_writes_non_ascii_raw(capsys: pytest.CaptureFixture[str]) -> None:
+    emit(ok({"name": "café"}), True)
+    out = capsys.readouterr().out
+    assert "café" in out
+    assert "\\u" not in out
+
+
+def test_error_json_output_is_compact(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["--json", "nope"])
+    out = capsys.readouterr().out
+    assert '": ' not in out
+    assert '", ' not in out
+    assert json.loads(out)["ok"] is False
 
 
 def test_emit_human_failure_goes_to_stderr(

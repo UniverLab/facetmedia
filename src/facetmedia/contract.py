@@ -123,7 +123,9 @@ def failure_with_data(data: dict[str, object], err: FacetError) -> dict[str, obj
 
 def emit(envelope: dict[str, object], as_json: bool) -> None:
     if as_json:
-        sys.stdout.write(json.dumps(envelope, ensure_ascii=False, sort_keys=True) + "\n")
+        sys.stdout.write(
+            json.dumps(envelope, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+        )
         return
     if envelope.get("ok") is True:
         return

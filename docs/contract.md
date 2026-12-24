@@ -10,8 +10,10 @@ Add `--json` to any `facet` command for machine-readable output:
 
 ```console
 $ facet list --json
-{"contract": 1, "data": {"available": {"capabilities": "…", "facets": "…", "packages": "…"}, "packages": [], "registry": {"path": "…"}}, "facet": "0.1.0b3", "ok": true}
+{"contract":1,"data":{"available":{"capabilities":"…","facets":"…","packages":"…"},"packages":[],"registry":{"path":"…"}},"facet":"0.1.0b3","ok":true}
 ```
+
+The envelope is one line: no space after commas or colons, no indentation, one trailing newline. Non-ASCII text is written as it is.
 
 The keys above are the examples, not the whole `data`: `facet describe`
 adds `i18n` (localized summaries keyed by language tag, `{}` when none),
