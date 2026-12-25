@@ -1312,8 +1312,9 @@ own_flow_input = "flow"
 `facet registry validate` rejects the manifest. When the piece itself writes
 that input, the run gate reads the file and requires acceptance for each manifest
 model whose file name appears anywhere in its JSON. The models the file
-loads are the ones gated, not the default flow's. Declarations of the same
-`path` with the same non-empty `sha256` are one file: the first free
+loads are the ones gated, not the default flow's. A name with sub-folders,
+written with either `/` or `\`, matches by its last segment.
+Declarations of the same `path` with the same non-empty `sha256` are one file: the first free
 declaration stands for it, or the first declaration when none is free.
 Declarations of one `path` with different or empty `sha256` values are all
 kept. A file the piece loads but no `[[models]]` entry declares requires no

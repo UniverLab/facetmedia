@@ -226,6 +226,54 @@ def test_own_flow_loading_the_gated_file_requires_exactly_that_model(tmp_path: P
     assert refused.value.code == "license_not_accepted"
 
 
+def test_own_flow_naming_the_gated_file_under_a_sub_folder_requires_it(tmp_path: Path) -> None:
+    """A flow that writes ``sub/<file>`` names the gated file by its last segment."""
+    capability = _own_capability()
+    package = _package((_gated_file(), _free_file()), capability)
+    flow = _flow(tmp_path, _graph(f"sub/{GATED_FILE}"))
+    required = _required_models(package, capability, {OWN_INPUT: flow})
+    assert [model.id for model in required] == [MODEL_ID]
+
+
+def test_own_flow_naming_the_gated_file_with_a_backslash_requires_it(tmp_path: Path) -> None:
+    """A flow saved on Windows writes ``sub\\<file>``; it still names the gated file."""
+    capability = _own_capability()
+    package = _package((_gated_file(), _free_file()), capability)
+    flow = _flow(tmp_path, _graph("sub\\" + GATED_FILE))
+    required = _required_models(package, capability, {OWN_INPUT: flow})
+    assert [model.id for model in required] == [MODEL_ID]
+
+
+def test_own_flow_naming_the_gated_file_with_trailing_separators_requires_it(
+    tmp_path: Path,
+) -> None:
+    """Empty segments from trailing separators are skipped; the last real segment decides."""
+    capability = _own_capability()
+    package = _package((_gated_file(), _free_file()), capability)
+    flow = _flow(tmp_path, _graph(f"sub/{GATED_FILE}/"))
+    required = _required_models(package, capability, {OWN_INPUT: flow})
+    assert [model.id for model in required] == [MODEL_ID]
+
+
+def test_own_flow_naming_only_separators_matches_no_model(tmp_path: Path) -> None:
+    """A string made of separators has no segment, so it names no model."""
+    capability = _own_capability()
+    package = _package((_gated_file(), _free_file()), capability)
+    flow = _flow(tmp_path, _graph("/", "\\"))
+    required = _required_models(package, capability, {OWN_INPUT: flow})
+    assert required == []
+
+
+def test_own_flow_matches_a_manifest_path_written_under_a_sub_folder(tmp_path: Path) -> None:
+    """A manifest ``path`` with a sub-folder is compared by its last segment too."""
+    capability = _own_capability()
+    gated = replace(_gated_file(), path="sub\\" + GATED_FILE)
+    package = _package((gated, _free_file()), capability)
+    flow = _flow(tmp_path, _graph(GATED_FILE))
+    required = _required_models(package, capability, {OWN_INPUT: flow})
+    assert [model.id for model in required] == [MODEL_ID]
+
+
 def test_shared_file_under_one_sha256_is_taken_once_as_its_free_declaration(
     tmp_path: Path,
 ) -> None:
