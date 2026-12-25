@@ -686,13 +686,20 @@ and the package only speaks to its network. It declares three verbs:
   ```python
   @runner.verb("verify")
   def verify(req: Request) -> dict:
-      # req.post names the receipt's network, account, state, posts, and optional target.
+      # req.post names the receipt's network, account, state, posts, and optional
+      # target and caption_sha256.
       return {"state": read_state(), "media": read_media()}
   ```
 
 The **receipt** facet writes is `<piece>.post.json`: `network`, `account`,
 `state`, `posts`, optional `target` (for a repost, quote, or reshare — never
-replacing `posts[0].id`), `sources`, `cost`, `sent_at` and `verified_at`. `sources`
+replacing `posts[0].id`), optional `caption_sha256`, `sources`, `cost`,
+`sent_at` and `verified_at`. A `run` may return `post.caption_sha256`: the
+SHA-256 of its caption as 64 lowercase hex characters, computed by the package
+after converting CRLF to LF and stripping surrounding whitespace, over the
+UTF-8 bytes. facet stores it, passes it to `verify` in `req.post`, and never
+computes or compares it; the caption text is never stored. Omit it when the
+package has no hash to return. `sources`
 carries each asset the post carried with its record `id` and `generated`,
 which facet derives from the source's own record — a non-empty
 `provenance.models` list means a model made it, and a source with no record

@@ -39,6 +39,11 @@
       "type": "string",
       "minLength": 1
     },
+    "caption_sha256": {
+      "description": "SHA-256 of the caption the package sent (CRLF to LF, surrounding whitespace stripped, UTF-8); the package owns the hash and facet never compares it. Omitted when the package returns none.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "sources": {
       "description": "The assets the post carried, each with its record hash.",
       "type": "array",

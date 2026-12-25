@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -51,6 +52,7 @@ __all__ = [
     "post_refs",
     "post_section",
     "processing_receipt",
+    "receipt_caption_hash",
     "receipt_name",
     "receipt_path",
     "receipt_target",
@@ -88,6 +90,8 @@ READ_BACK_STATES: Final[tuple[str, ...]] = STATES
 STAMP_FORMAT: Final[str] = "%Y-%m-%dT%H:%M:%SZ"
 PROCESSING_TIMEOUT: Final[timedelta] = timedelta(hours=24)
 COST_FIELDS: Final[tuple[str, ...]] = ("amount", "currency")
+#: A caption's SHA-256 as the package computes it: 64 lowercase hex characters.
+CAPTION_HASH: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{64}")
 
 
 def receipt_name(piece_path: Path | None, capability_id: str) -> str:
@@ -179,6 +183,14 @@ def receipt_target(receipt: Mapping[str, object]) -> str | None:
     return target if isinstance(target, str) and target else None
 
 
+def receipt_caption_hash(facts: Mapping[str, object]) -> str | None:
+    """The caption hash when ``facts`` carries a valid one, else ``None``."""
+    value = facts.get("caption_sha256")
+    if isinstance(value, str) and CAPTION_HASH.fullmatch(value):
+        return value
+    return None
+
+
 def build_receipt(
     facts: Mapping[str, object],
     carried: Sequence[Mapping[str, object]],
@@ -201,6 +213,9 @@ def build_receipt(
     target = receipt_target(facts)
     if target is not None:
         receipt["target"] = target
+    caption = receipt_caption_hash(facts)
+    if caption is not None:
+        receipt["caption_sha256"] = caption
     return receipt
 
 
@@ -261,6 +276,9 @@ def salvage(
     target = receipt_target(facts)
     if target is not None:
         salvaged["target"] = target
+    caption = receipt_caption_hash(facts)
+    if caption is not None:
+        salvaged["caption_sha256"] = caption
     return build_receipt(salvaged, carried, sent_at=sent_at)
 
 
@@ -322,6 +340,9 @@ def post_section(facts: Mapping[str, object]) -> dict[str, object]:
     target = receipt_target(facts)
     if target is not None:
         section["target"] = target
+    caption = receipt_caption_hash(facts)
+    if caption is not None:
+        section["caption_sha256"] = caption
     return section
 
 
@@ -405,12 +426,23 @@ def parse_post(result: Mapping[str, object], temp_dir: Path) -> dict[str, object
         "cost": _cost(post.get("cost"), temp_dir),
     }
     target = post.get("target")
-    if target is None:
-        return facts
-    if not isinstance(target, str) or not target:
-        raise _protocol(temp_dir, "the run result's post target must be a non-empty string")
-    facts["target"] = target
+    if target is not None:
+        if not isinstance(target, str) or not target:
+            raise _protocol(temp_dir, "the run result's post target must be a non-empty string")
+        facts["target"] = target
+    if "caption_sha256" in post:
+        facts["caption_sha256"] = _caption_hash(post["caption_sha256"], temp_dir)
     return facts
+
+
+def _caption_hash(value: object, temp_dir: Path) -> str:
+    """The package's caption hash, refused unless it is 64 lowercase hex characters."""
+    if not isinstance(value, str) or not CAPTION_HASH.fullmatch(value):
+        raise _protocol(
+            temp_dir,
+            "the run result's post caption_sha256 must be 64 lowercase hexadecimal characters",
+        )
+    return value
 
 
 def _post_ref(item: object, temp_dir: Path) -> dict[str, str]:

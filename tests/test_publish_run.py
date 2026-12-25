@@ -45,6 +45,7 @@ EXIT_VERIFICATION_FAILED = 3
 EXIT_CONFIRMATION_REQUIRED = 11
 SECRET = "fixture-app-password"
 DIGEST = f"sha256:{hashlib.sha256(b'pixels').hexdigest()}"
+CAPTION_HASH = hashlib.sha256(b"We shipped it.").hexdigest()
 
 
 @pytest.fixture(scope="module")
@@ -87,6 +88,7 @@ def facet_home(seed_home: Path, monkeypatch: pytest.MonkeyPatch, _facet_home_tmp
     monkeypatch.delenv("FIXTURE_DROP_MEDIA", raising=False)
     monkeypatch.delenv("FIXTURE_CALL_LOG", raising=False)
     monkeypatch.delenv("FIXTURE_BAD_RUN", raising=False)
+    monkeypatch.delenv("FIXTURE_POST_CAPTION_SHA256", raising=False)
     return seed_home
 
 
@@ -1090,7 +1092,11 @@ def test_receipt_schema_is_closed_with_an_optional_target() -> None:
     with_target = build_receipt(_facts(TARGET), _carried(), sent_at="s")
     assert set(required) == set(without_target.keys())
     assert set(without_target.keys()) <= allowed
-    assert set(with_target.keys()) == allowed
+    assert set(with_target.keys()) == allowed - {"caption_sha256"}
+    with_both = build_receipt(
+        {**_facts(TARGET), "caption_sha256": CAPTION_HASH}, _carried(), sent_at="s"
+    )
+    assert set(with_both.keys()) == allowed
     assert "repost_of" not in allowed
 
 
@@ -1246,3 +1252,91 @@ def test_check_ignores_a_read_back_target_when_the_receipt_has_none(
     data = _envelope(capsys)["data"]
     assert data["passed"] is True
     assert data["fresh"]["metrics"] == {"state": "published", "media": 1}
+
+
+# --- the caption hash: the package owns it; facet stores it and passes it back.
+
+
+@pytest.fixture
+def verify_requests(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Every ``verify`` request facet sends, captured while the real call still runs."""
+    seen: list[dict[str, Any]] = []
+    real_call = run_module.runner.call
+
+    def spy(inv: Any, verb: str, request: Any) -> Any:
+        if verb == "verify":
+            seen.append(dict(request))
+        return real_call(inv, verb, request)
+
+    monkeypatch.setattr(run_module.runner, "call", spy)
+    return seen
+
+
+def test_a_caption_hash_reaches_the_receipt_and_the_read_back_request(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+    verify_requests: list[dict[str, Any]],
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_CAPTION_SHA256", CAPTION_HASH)
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    assert _receipt(out / "talk.post.json")["caption_sha256"] == CAPTION_HASH
+
+    verify_requests.clear()
+    capsys.readouterr()
+    assert main(["check", str(out / "talk.post.json"), "--json"]) == EXIT_OK
+    assert _envelope(capsys)["data"]["passed"] is True
+    assert len(verify_requests) == 1
+    assert verify_requests[0]["post"]["caption_sha256"] == CAPTION_HASH
+
+
+def test_a_run_without_a_caption_hash_leaves_the_receipt_and_request_without_it(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+    verify_requests: list[dict[str, Any]],
+) -> None:
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    assert "caption_sha256" not in _receipt(out / "talk.post.json")
+
+    verify_requests.clear()
+    capsys.readouterr()
+    assert main(["check", str(out / "talk.post.json"), "--json"]) == EXIT_OK
+    envelope = _envelope(capsys)
+    assert envelope["ok"] is True
+    assert envelope["data"]["passed"] is True
+    assert envelope["data"]["warnings"] == []
+    assert len(verify_requests) == 1
+    assert "caption_sha256" not in verify_requests[0]["post"]
+
+
+def test_check_settles_processing_receipt_and_keeps_the_caption_hash(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+    verify_requests: list[dict[str, Any]],
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_STATE", "processing")
+    monkeypatch.setenv("FIXTURE_READ_BACK", "processing")
+    monkeypatch.setenv("FIXTURE_POST_CAPTION_SHA256", CAPTION_HASH)
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+
+    receipt_path = out / "talk.post.json"
+    assert _receipt(receipt_path)["caption_sha256"] == CAPTION_HASH
+    monkeypatch.setenv("FIXTURE_READ_BACK", "draft")
+    assert main(["check", str(receipt_path), "--json"]) == EXIT_OK
+    assert _envelope(capsys)["data"]["settled"] is True
+
+    after = _receipt(receipt_path)
+    assert after["state"] == "draft"
+    assert after["caption_sha256"] == CAPTION_HASH
+    assert verify_requests[-1]["post"]["caption_sha256"] == CAPTION_HASH
