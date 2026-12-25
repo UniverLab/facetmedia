@@ -1160,6 +1160,12 @@ gate refuses, including a required secret that is not set (the hint names
 `facet secret set` or `facet auth`); `7` `--no-pull` on an
 absent or changed package; `9` the runner crashed or broke the protocol.
 
+A run whose runner exits non-zero before it writes any file leaves no
+`.facet-tmp-*` folder in the output folder: facet removes the run's temporary
+folder and does not list it in `state/leftovers.json`. A run that wrote a file
+before it failed keeps that folder and records it there, for `facet clean` to
+remove.
+
 ## `facet example`
 
 Copies a capability's bundled example — a working piece the package ships
