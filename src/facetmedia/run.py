@@ -52,7 +52,8 @@ from facetmedia.lock import hold, hold_run
 from facetmedia.progress import Progress, one_line
 from facetmedia.pull_summary import PullSummary
 from facetmedia.registry import Capability, Field, Package, load_active_registry
-from facetmedia.registry_types import Model, capability_models, flow_models_for
+from facetmedia.registry_types import Model
+from facetmedia.registry_types import required_models as _required_models
 from facetmedia.runner import Invocation, Outcome, RunAsset, VerifyResult
 
 __all__ = ["execute", "verification_error"]
@@ -118,7 +119,7 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
     pulled, downloaded = _ensure_installed(args, package, run_id)
     try:
         inputs = _piece_inputs(capability, piece, piece_dir)
-        required = _required_models(package, capability, inputs)
+        required = _required_models(package, capability, inputs, piece.get("inputs", {}))
         accepted = tuple(licenses.require(required))
         downloaded += _ensure_required_models(args, package, home, required, dry_run)
         paths = _input_paths(capability, inputs)
@@ -408,31 +409,6 @@ def _piece_inputs(
             details={"capability": capability.id},
         )
     return schema.validate(capability, raw, piece_dir)
-
-
-def _required_models(
-    package: Package, capability: Capability, inputs: Mapping[str, Any]
-) -> list[Model]:
-    """The gated models this piece requires acceptance for.
-
-    A capability with a ``model`` input gates the model the piece selects by
-    exact id equality; a capability with a ``flow_models`` mapping gates
-    only the models of the flow the piece chose (or of the input's default
-    when the piece omits it), falling back to the package-wide listing for
-    a value the mapping does not name; a capability declaring ``models``
-    gates exactly those, so an empty declaration requires nothing;
-    otherwise the package-wide gate applies.  A ``model`` value naming no
-    manifest model requires nothing.
-    """
-    if capability.input("model") is not None:
-        value = inputs.get("model")
-        model = next((item for item in package.models if item.id == value), None)
-        return [model] if model is not None else []
-    if capability.flow_models and capability.flow_input is not None:
-        field = capability.input(capability.flow_input)
-        default = field.default if field is not None else None
-        return flow_models_for(package, capability, inputs.get(capability.flow_input, default))
-    return capability_models(package, capability)
 
 
 def _input_paths(capability: Capability, values: Mapping[str, Any]) -> tuple[Path, ...]:

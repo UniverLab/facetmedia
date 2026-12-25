@@ -1295,6 +1295,37 @@ locked row per flow, omitting the flows whose models need no acceptance.
 A flow value the mapping does not name falls back to the package-wide
 gate, so an unknown flow stays fail-closed.
 
+A piece can also bring its own flow file through a `path` input. Name that
+input with `own_flow_input`, beside `flow_models` and `flow_input`:
+
+```toml
+[capabilities.comfy.inputs.flow]
+type = "path"
+description = "A flow file of your own."
+
+[capabilities.comfy]
+own_flow_input = "flow"
+```
+
+`own_flow_input` must name an input of the same capability whose type is
+`path`; the capability must also declare `flow_models` and `flow_input`, or
+`facet registry validate` rejects the manifest. When the piece itself writes
+that input, the run gate reads the file and requires acceptance for each manifest
+model whose file name appears anywhere in its JSON. The models the file
+loads are the ones gated, not the default flow's. Declarations of the same
+`path` with the same non-empty `sha256` are one file: the first free
+declaration stands for it, or the first declaration when none is free.
+Declarations of one `path` with different or empty `sha256` values are all
+kept. A file the piece loads but no `[[models]]` entry declares requires no
+acceptance here, and the package's runner still refuses to load a model
+that has no pinned entry. A file that cannot be read or is not a JSON object
+stops the run with `invalid_input` before anything is gated or spent. An
+input the piece leaves out keeps the gate it had before, even when the input
+has a default: the default flow's models are gated as they always were.
+`pull --plan` still lists the package's models, since a pull downloads every
+file of the package. The dry run of a piece with its own flow lists the same
+models the run asks for, so the dry run shows the models that flow loads.
+
 ## The runner protocol
 
 Registry runners are code that arrives from the network, so facet never

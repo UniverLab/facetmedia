@@ -7,12 +7,13 @@ Everything here is frozen data.  Reading and validating a registry checkout is
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+import json
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dc_field
 from decimal import Decimal
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import Version
@@ -275,6 +276,7 @@ class Capability:
     models: tuple[str, ...] | None = None
     flow_input: str | None = None
     flow_models: Mapping[str, tuple[str, ...]] = dc_field(default_factory=dict)
+    own_flow_input: str | None = None
     verify_uses_server: bool = False
     outward: bool = False
     paid: bool = False
@@ -406,6 +408,121 @@ def flow_models_for(package: Package, capability: Capability, value: object) -> 
         return capability_models(package, capability)
     by_id = {model.id: model for model in package.models}
     return [by_id[mid] for mid in wanted if mid in by_id]
+
+
+def own_flow_models(package: Package, capability: Capability, path: str) -> list[Model]:
+    """The manifest models the flow file at ``path`` loads, in manifest order.
+
+    An unreadable file, one that is not JSON, or one whose document is not
+    an object is refused before anything is gated: the gate never guesses
+    from the default flow.
+    """
+    document = _read_document(path, capability)
+    names = set(_strings(document))
+    loaded = [model for model in package.models if model.path and Path(model.path).name in names]
+    kept = _one_declaration_per_file(loaded)
+    return [model for model in loaded if model.id in kept]
+
+
+def _read_document(path: str, capability: Capability) -> dict[str, Any]:
+    """The flow file's JSON object, or a refusal naming the file."""
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        document = None
+    if not isinstance(document, dict):
+        raise FacetError(
+            "invalid_input",
+            f"own flow {path} is not a readable flow file (a JSON object with a graph)",
+            details={"capability": capability.id},
+        )
+    return document
+
+
+def _strings(value: object) -> Iterator[str]:
+    """Every string anywhere inside a JSON value, recursing through objects and arrays."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _one_declaration_per_file(models: Iterable[Model]) -> set[str]:
+    """The ids the gate keeps: one declaration per byte-identical file, else all.
+
+    Declarations sharing a ``path`` and a non-empty ``sha256`` that all agree
+    are one file; the first free one (else the first) stands for it. Any
+    other group keeps every declaration, so a gated one is still asked for.
+    """
+    groups: dict[str, list[Model]] = {}
+    for model in models:
+        groups.setdefault(model.path, []).append(model)
+    kept: set[str] = set()
+    for group in groups.values():
+        digests = {model.sha256 for model in group}
+        if len(group) > 1 and len(digests) == 1 and next(iter(digests)):
+            kept.add(_stand_in(group).id)
+        else:
+            kept.update(model.id for model in group)
+    return kept
+
+
+def _stand_in(group: list[Model]) -> Model:
+    """The first free declaration of a file, else the first declaration."""
+    return next((model for model in group if not model.requires_acceptance), group[0])
+
+
+def _own_flow_supplied(
+    capability: Capability, inputs: Mapping[str, Any], supplied: Collection[str] | None
+) -> bool:
+    """Whether the piece itself supplied the capability's own-flow input.
+
+    Validation fills defaults into ``inputs``, so a defaulted own-flow input
+    is only supplied when the piece wrote it: ``supplied`` names the keys of
+    the piece's own inputs. ``None`` takes every key of ``inputs`` as given.
+    """
+    name = capability.own_flow_input
+    if name is None or inputs.get(name) is None:
+        return False
+    return name in (inputs.keys() if supplied is None else supplied)
+
+
+def required_models(
+    package: Package,
+    capability: Capability,
+    inputs: Mapping[str, Any],
+    supplied: Collection[str] | None = None,
+) -> list[Model]:
+    """The gated models this piece requires acceptance for.
+
+    A capability with a ``model`` input gates the model the piece selects by
+    exact id equality; a capability with a ``flow_models`` mapping gates
+    only the models of the flow the piece chose (or of the input's default
+    when the piece omits it), falling back to the package-wide listing for
+    a value the mapping does not name; a capability with ``own_flow_input``
+    gates the models its supplied flow file loads (see ``own_flow_models``);
+    a capability declaring ``models`` gates exactly those, so an empty
+    declaration requires nothing; otherwise the package-wide gate applies.
+    A ``model`` value naming no manifest model requires nothing.
+    ``supplied`` names the keys the piece wrote itself (see
+    ``_own_flow_supplied``).
+    """
+    if capability.input("model") is not None:
+        value = inputs.get("model")
+        model = next((item for item in package.models if item.id == value), None)
+        return [model] if model is not None else []
+    own = capability.own_flow_input
+    if own is not None and _own_flow_supplied(capability, inputs, supplied):
+        return own_flow_models(package, capability, str(inputs[own]))
+    if capability.flow_models and capability.flow_input is not None:
+        field = capability.input(capability.flow_input)
+        default = field.default if field is not None else None
+        return flow_models_for(package, capability, inputs.get(capability.flow_input, default))
+    return capability_models(package, capability)
 
 
 def is_backend(model: Model) -> bool:
