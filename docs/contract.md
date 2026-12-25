@@ -46,6 +46,13 @@ models it gates, in `data.commercial_caps`. The error envelope keeps its shape: 
 `license_not_accepted` (exit 4), the model, its terms URL and the accept
 command, and each model in its details also carries `commercial_cap`.
 
+Every `facet pull` result (the planned pull, `--plan` included, and the
+single-package pull) carries `data.registry: {"commit": "<full commit>",
+"fetched": "<YYYY-MM-DD>"}`: the registry snapshot the plan read, and the UTC
+date its file was last written. The key is omitted when no snapshot is
+recorded, such as with `FACET_REGISTRY` set. Additive, so no consumer needs
+to change.
+
 An experimental package carries `"experimental": true` on its row: the
 `facet pull` plan, installed and skipped entries (and single-package pull
 `data`), `facet list` rows, `facet describe`, the skill state (core facet

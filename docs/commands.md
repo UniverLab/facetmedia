@@ -203,10 +203,21 @@ terminal table (`  experimental` at the end of the plain-text row). A single
 package installs as before, with no question: naming it positionally or with
 `--package` keeps today's output and the same `--json` keys (`package`,
 `version`, `env`, `python`, `already_installed`, `downloaded_bytes`,
-`seconds`, `models`, `locked_flows`), plus `experimental: true` when the package is
+`seconds`, `models`, `locked_flows`), plus `registry` (the snapshot, see
+above) when one is recorded, plus `experimental: true` when the package is
 experimental (omitted otherwise) and the notice `<name> <version> is
 experimental: no stability guarantee; verbs and output may change` in text;
 `--yes` changes nothing there, and never accepts a licence.
+
+Every pull first says which registry snapshot its plan read, as one line
+before the plan: `registry snapshot <7 characters of the commit>, fetched
+<YYYY-MM-DD>.`, the date being the UTC day `facet update` last wrote the
+snapshot. A snapshot 7 or more days old ends the line with a hint to run
+`facet update` to read newer packages. A package published after the snapshot is
+invisible to the plan, so that hint is the way to see it. With `--json` no
+line is printed; the data carries `registry: {"commit": "<full commit>",
+"fetched": "<YYYY-MM-DD>"}` instead. With `FACET_REGISTRY` set there is no
+snapshot to name, so neither the line nor the key appears.
 
 With no facet and no `--package` at a terminal, `facet pull` opens a
 wizard instead of failing. It walks through numbered steps: the banner

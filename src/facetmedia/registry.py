@@ -16,6 +16,7 @@ import os
 import re
 import sys
 from collections.abc import Sequence
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Final
 
@@ -49,11 +50,16 @@ __all__ = [
     "load_active_registry",
     "load_registry",
     "override_dir",
+    "recorded_snapshot",
     "registry_dir",
     "snapshot_commit",
     "snapshot_identity",
+    "snapshot_line",
     "validate_registry",
 ]
+
+#: Days after which a snapshot is old enough to hint at ``facet update``.
+STALE_DAYS: Final[int] = 7
 
 logger: Final[logging.Logger] = logging.getLogger("facetmedia")
 
@@ -272,6 +278,34 @@ def snapshot_identity() -> dict[str, str]:
         "commit": commit if isinstance(commit, str) else "",
         "ref": ref if isinstance(ref, str) else "",
     }
+
+
+def recorded_snapshot() -> dict[str, str] | None:
+    """The recorded snapshot's commit and UTC fetch date, or ``None``.
+
+    The date is the UTC date ``state/registry.json`` was last written: that
+    file is rewritten each time ``facet update`` fetches. With the
+    ``FACET_REGISTRY`` override set, or with no commit recorded, there is no
+    snapshot to name.
+    """
+    if override_dir() is not None:
+        return None
+    home = Home.peek_env()
+    commit = _recorded_commit(home)
+    if commit is None:
+        return None
+    mtime = home.state_file("registry.json").stat().st_mtime
+    fetched = datetime.fromtimestamp(mtime, UTC).date().isoformat()
+    return {"commit": commit, "fetched": fetched}
+
+
+def snapshot_line(snapshot: dict[str, str], today: date) -> str:
+    """The one-line statement of which snapshot a plan read, with a stale hint."""
+    text = f"registry snapshot {snapshot['commit'][:7]}, fetched {snapshot['fetched']}"
+    age = (today - date.fromisoformat(snapshot["fetched"])).days
+    if age >= STALE_DAYS:
+        return f"{text}; run `facet update` to read newer packages."
+    return f"{text}."
 
 
 def _recorded_commit(home: Home) -> str | None:
