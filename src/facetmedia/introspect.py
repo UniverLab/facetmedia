@@ -74,7 +74,7 @@ def list_data(
         for package in sorted(active.packages.values(), key=lambda item: item.name)
     ]
     if not available:
-        rows = [row for row in rows if row["installed"] is True]
+        rows = [row for row in rows if _listed_when_not_available(row)]
     if facet is not None:
         rows = [row for row in rows if row["facet"] == facet]
     data: dict[str, Any] = {"registry": snapshot_identity(), "packages": rows}
@@ -83,6 +83,11 @@ def list_data(
     if not available:
         data["available"] = _available_summary(active)
     return data
+
+
+def _listed_when_not_available(row: dict[str, Any]) -> bool:
+    """Whether the plain list keeps ``row``: installed, or recorded at an older version."""
+    return row["installed"] is True or isinstance(row["installed_version"], str)
 
 
 def announce_skipped(packages: tuple[SkippedPackage, ...]) -> None:
