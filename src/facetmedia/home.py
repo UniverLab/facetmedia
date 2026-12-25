@@ -326,12 +326,15 @@ def open_checked_url(
     url: str,
     headers: Mapping[str, str] | None = None,
     timeout: float = 60.0,
+    opener: urllib.request.OpenerDirector | None = None,
 ) -> http.client.HTTPResponse:
-    """Validate ``url`` and open it with ``urllib.request.urlopen``."""
+    """Validate ``url`` and open it with ``opener``, or ``urlopen`` when none is given."""
     checked = validate_url(url)
     request = urllib.request.Request(  # noqa: S310 - validated by validate_url
         checked, headers=dict(headers or {})
     )
+    if opener is not None:
+        return cast(http.client.HTTPResponse, opener.open(request, timeout=timeout))
     return cast(
         http.client.HTTPResponse,
         urllib.request.urlopen(request, timeout=timeout),  # noqa: S310 - validated by validate_url

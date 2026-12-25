@@ -24,6 +24,7 @@ from facetmedia.manifest.host import read_host_app
 from facetmedia.manifest.i18n import SUMMARY_LIMIT, read_facets, read_i18n
 from facetmedia.manifest.model import read_models
 from facetmedia.manifest.node import read_node
+from facetmedia.manifest.own_flow import read_own_flow_input
 from facetmedia.manifest.preview_tool import read_preview_tool
 from facetmedia.manifest.secret import read_secrets
 from facetmedia.manifest.server import read_server, read_source
@@ -245,6 +246,7 @@ _CAPABILITY_KEYS: Final[frozenset[str]] = frozenset(
         "models",
         "flow_input",
         "flow_models",
+        "own_flow_input",
         "verify_uses_server",
         "outward",
         "paid",
@@ -758,6 +760,7 @@ class RegistryLoader:
         viewer = self.preview(item.get("preview"), file, prefix)
         models = _read_capability_models(self, item, file, prefix)
         flow_input, flow_models = _read_flow_models(self, item, inputs, file, prefix)
+        own_flow_input = read_own_flow_input(self, item, inputs, file, prefix)
         verify_uses_server = self.boolean(item, "verify_uses_server", file, prefix, default=False)
         outward = self.boolean(item, "outward", file, prefix, default=False)
         if outward and kind != "post":
@@ -792,6 +795,7 @@ class RegistryLoader:
             models=models,
             flow_input=flow_input,
             flow_models=dict(flow_models),
+            own_flow_input=own_flow_input,
             verify_uses_server=verify_uses_server,
             outward=outward,
             paid=paid,

@@ -105,8 +105,9 @@ CHECK_ORDER: Final[tuple[str, ...]] = (
 )
 
 #: The checks ``can_run`` needs: everything but ``installed``, ``models``,
-#: ``browser`` and ``shared_modules``, which a pull (which ``run`` does by
-#: itself) fixes.
+#: ``browser`` and ``shared_modules``. A pull, which ``run`` does by itself,
+#: fixes those four; ``package_stale`` counts stale shared modules, so ``run``
+#: pulls for them too.
 CAN_RUN_CHECKS: Final[tuple[str, ...]] = (
     "compatible",
     "platform",

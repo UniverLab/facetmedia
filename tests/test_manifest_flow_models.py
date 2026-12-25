@@ -149,3 +149,50 @@ def test_flow_input_on_a_non_enum_input_is_rejected(tmp_path: Path) -> None:
     assert ("packages/pkg/package.toml", "capabilities.make.flow_input", "value") in _problems(
         manifest, tmp_path
     )
+
+
+PATH_INPUT = """
+[capabilities.make.inputs.flow]
+type = "path"
+description = "The flow file the piece supplies."
+"""
+
+
+def _own(name: str) -> str:
+    return f'own_flow_input = "{name}"\nflow_input = "workflow"\n'
+
+
+def test_own_flow_input_parses_beside_the_flow_mapping(tmp_path: Path) -> None:
+    """A path input named by `own_flow_input` parses onto the capability."""
+    manifest = BASE + GATED_MODEL + CAPABILITY + _own("flow") + PATH_INPUT + INPUT + MAPPING
+    assert _manifest_problems(manifest + PREVIEW, tmp_path) == set()
+    (capability,) = load_registry(tmp_path).package("pkg").capabilities
+    assert capability.own_flow_input == "flow"
+
+
+def test_own_flow_input_without_a_flow_mapping_is_rejected(tmp_path: Path) -> None:
+    """`own_flow_input` needs `flow_models` and `flow_input` on the same capability."""
+    key = ("packages/pkg/package.toml", "capabilities.make.own_flow_input")
+    message = "requires flow_models and flow_input"
+    bare = BASE + GATED_MODEL + CAPABILITY + _own("flow") + PATH_INPUT + PREVIEW
+    (tmp_path / "first").mkdir()
+    assert (*key, message) in _problems(bare, tmp_path / "first")
+    no_input = (
+        BASE + GATED_MODEL + CAPABILITY + 'own_flow_input = "flow"\n' + PATH_INPUT + INPUT + MAPPING
+    )
+    (tmp_path / "second").mkdir()
+    assert (*key, message) in _problems(no_input + PREVIEW, tmp_path / "second")
+
+
+def test_own_flow_input_naming_no_input_is_rejected(tmp_path: Path) -> None:
+    """The named input must be one the capability declares."""
+    manifest = BASE + GATED_MODEL + CAPABILITY + _own("nope") + PATH_INPUT + INPUT + MAPPING
+    key = ("packages/pkg/package.toml", "capabilities.make.own_flow_input", "unknown input nope")
+    assert key in _problems(manifest + PREVIEW, tmp_path)
+
+
+def test_own_flow_input_on_a_non_path_input_is_rejected(tmp_path: Path) -> None:
+    """The named input must be a `path`, never the enum or a scalar."""
+    manifest = BASE + GATED_MODEL + CAPABILITY + _own("workflow") + PATH_INPUT + INPUT + MAPPING
+    key = ("packages/pkg/package.toml", "capabilities.make.own_flow_input", "value")
+    assert key in _problems(manifest + PREVIEW, tmp_path)

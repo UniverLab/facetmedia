@@ -344,6 +344,35 @@ to another machine or user, and backups. **What it does not protect
 against:** a program running as the same user on the same machine when there
 is no passphrase, since that program can derive the same key.
 
+### A Hugging Face token for gated models
+
+A model that Hugging Face gates (`requires_acceptance`) answers HTTP 401
+until an account that accepted its licence on the model page sends an access
+token. A package opts in by declaring one secret with the reserved name
+`huggingface-token`, an ordinary `[[secrets]]` entry like any other:
+
+```toml
+[[secrets]]
+name = "huggingface-token"
+description = "A Hugging Face read token from the account that accepted the licence"
+```
+
+The person stores it with `facet auth login <package>` (or `facet secret set
+<package> huggingface-token`), and `facet pull` sends it as a bearer header.
+Facet sends it only to `huggingface.co`, never to a CDN host a redirect points
+at. It is not read at all for a plan (`facet pull --plan`) or a dry run
+(`facet run --dry-run`). Without a stored token the download goes out without
+one.
+
+When Hugging Face refuses a download with HTTP 401 or 403, facet does not
+retry it. It stops with `download_failed` and says which host refused and
+for which model. The hint depends on what was sent: with no token stored and
+a `terms_url` on the model, it asks the person to accept the licence at that
+page and then store the token with `facet auth login <package>`; with a token
+sent, it says the token was refused and asks them to check that it is a read
+token and that its account accepted the licence at the same page. A model
+without a `terms_url` gets the same hints without the licence page.
+
 ### The `auth` verb
 
 A flow that needs a browser registers an `auth` verb, and `facet auth
@@ -494,7 +523,9 @@ still triggers a rebuild: a missing or differing `.package` reads as stale
 once, and the next `facet pull` — or a `facet run`, which pulls a stale
 package the way it pulls an absent one — rebuilds from scratch and rewrites
 it. `facet run --no-pull` refuses a stale package with `not_installed`, and
-so does `facet check`: neither verifies with stale code.
+so does `facet check`: neither verifies with stale code. A package that
+declares `uses` is stale as well when its shared modules differ from the
+registry in use, so switching registries refreshes them the same way.
 
 ## Browser artifact
 
@@ -1263,6 +1294,37 @@ of the input's default when the piece omits it — and `pull` reports one
 locked row per flow, omitting the flows whose models need no acceptance.
 A flow value the mapping does not name falls back to the package-wide
 gate, so an unknown flow stays fail-closed.
+
+A piece can also bring its own flow file through a `path` input. Name that
+input with `own_flow_input`, beside `flow_models` and `flow_input`:
+
+```toml
+[capabilities.comfy.inputs.flow]
+type = "path"
+description = "A flow file of your own."
+
+[capabilities.comfy]
+own_flow_input = "flow"
+```
+
+`own_flow_input` must name an input of the same capability whose type is
+`path`; the capability must also declare `flow_models` and `flow_input`, or
+`facet registry validate` rejects the manifest. When the piece itself writes
+that input, the run gate reads the file and requires acceptance for each manifest
+model whose file name appears anywhere in its JSON. The models the file
+loads are the ones gated, not the default flow's. Declarations of the same
+`path` with the same non-empty `sha256` are one file: the first free
+declaration stands for it, or the first declaration when none is free.
+Declarations of one `path` with different or empty `sha256` values are all
+kept. A file the piece loads but no `[[models]]` entry declares requires no
+acceptance here, and the package's runner still refuses to load a model
+that has no pinned entry. A file that cannot be read or is not a JSON object
+stops the run with `invalid_input` before anything is gated or spent. An
+input the piece leaves out keeps the gate it had before, even when the input
+has a default: the default flow's models are gated as they always were.
+`pull --plan` still lists the package's models, since a pull downloads every
+file of the package. The dry run of a piece with its own flow lists the same
+models the run asks for, so the dry run shows the models that flow loads.
 
 ## The runner protocol
 

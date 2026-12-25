@@ -26,7 +26,7 @@ from facetmedia import doctor as doctor_module
 from facetmedia import progress as progress_module
 from facetmedia import shared as shared_module
 from facetmedia.cli import _handle_doctor, main
-from facetmedia.contract import FacetError
+from facetmedia.contract import EXIT_CODES, FacetError
 from facetmedia.env import browser as env_browser
 from facetmedia.env import ffmpeg as env_ffmpeg
 from facetmedia.home import Home
@@ -872,6 +872,10 @@ def test_orphan_warns_and_never_changes_the_exit_code(
     shared_python: Path,
 ) -> None:
     home = _own_home(facet_home, tmp_path, monkeypatch, shared_python)
+    # The seed was built from the override registry; this home is pinned, so
+    # its shared modules are stale until a pull brings them current.
+    assert main(["pull", "echo", "--json"]) == 0
+    capsys.readouterr()
     _plant_orphan(kind, home)
 
     assert main(["doctor", "echo"]) == 0
@@ -1219,7 +1223,8 @@ def test_doctor_detects_stale_shared_modules_in_override_mode(
 
     module = registry_copy / "lib" / "textnorm.py"
     module.write_text(module.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
-    assert main(["doctor", "echo.text", "--json"]) == 0
+    # The stale copy fails ``installed``: exit 7, ``not_installed``.
+    assert main(["doctor", "echo.text", "--json"]) == EXIT_CODES["not_installed"]
     data = _data(_envelope(capsys))
     entry = data["packages"]["echo"]["readiness"]["shared_modules"]
     assert isinstance(entry, dict)

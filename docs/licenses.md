@@ -158,6 +158,14 @@ its terms URL and the `facet license accept <model>` command. Without a
 mapping the gate keeps requiring all of the capability's models. `pull`
 reports one locked row per flow instead of one per capability.
 
+A capability that declares `own_flow_input` lets the piece bring its own
+flow file. When the piece supplies that input, the run gate asks acceptance
+only for the manifest models the file really loads, found by their file
+names inside the file, not the models of the default flow. A piece that
+leaves the input out keeps the default flow's gate. The full rules are in
+[adding a package](adding-a-package.md); `facet run --dry-run` lists the
+same models the run asks for.
+
 ## What the record keeps
 
 ```json
