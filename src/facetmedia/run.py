@@ -120,7 +120,7 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
         inputs = _piece_inputs(capability, piece, piece_dir)
         required = _required_models(package, capability, inputs)
         accepted = tuple(licenses.require(required))
-        downloaded += _ensure_required_models(args, package, home, required)
+        downloaded += _ensure_required_models(args, package, home, required, dry_run)
         paths = _input_paths(capability, inputs)
         input_entries = {
             str(Path(os.path.abspath(path))): record.input_entry(path, out_dir) for path in paths
@@ -348,11 +348,12 @@ def _ensure_installed(args: argparse.Namespace, package: Package, run_id: str) -
     wait, wait_timeout = _lock_params(args)
     reporter = _reporter(args)
     summary = PullSummary(reporter)
+    sends = not bool(getattr(args, "dry_run", False))
     with hold("exclusive", "facet run pull", wait, wait_timeout):
         began = time.monotonic()
         summary.begin(package.name, package.version)
         try:
-            report = env.pull(package, home, run_id=run_id, progress=reporter)
+            report = env.pull(package, home, run_id=run_id, progress=reporter, send_token=sends)
         except FacetError as error:
             summary.failed(package.name, package.version, time.monotonic() - began, one_line(error))
             raise
@@ -363,14 +364,14 @@ def _ensure_installed(args: argparse.Namespace, package: Package, run_id: str) -
 
 
 def _ensure_required_models(
-    args: argparse.Namespace, package: Package, home: Home, required: Sequence[Model]
+    args: argparse.Namespace, package: Package, home: Home, required: Sequence[Model], dry: bool
 ) -> int:
     """Fetch any required model the pull left locked, under the exclusive lock."""
     if all(env.model_present(model, home, False) for model in required):
         return 0
     wait, wait_timeout = _lock_params(args)
     with hold("exclusive", "facet run models", wait, wait_timeout):
-        return env.ensure_models(package, home, required)
+        return env.ensure_models(package, home, required, send_token=not dry)
 
 
 def _reporter(args: argparse.Namespace) -> Progress | None:

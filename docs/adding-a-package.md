@@ -344,6 +344,35 @@ to another machine or user, and backups. **What it does not protect
 against:** a program running as the same user on the same machine when there
 is no passphrase, since that program can derive the same key.
 
+### A Hugging Face token for gated models
+
+A model that Hugging Face gates (`requires_acceptance`) answers HTTP 401
+until an account that accepted its licence on the model page sends an access
+token. A package opts in by declaring one secret with the reserved name
+`huggingface-token`, an ordinary `[[secrets]]` entry like any other:
+
+```toml
+[[secrets]]
+name = "huggingface-token"
+description = "A Hugging Face read token from the account that accepted the licence"
+```
+
+The person stores it with `facet auth login <package>` (or `facet secret set
+<package> huggingface-token`), and `facet pull` sends it as a bearer header.
+Facet sends it only to `huggingface.co`, never to a CDN host a redirect points
+at. It is not read at all for a plan (`facet pull --plan`) or a dry run
+(`facet run --dry-run`). Without a stored token the download goes out without
+one.
+
+When Hugging Face refuses a download with HTTP 401 or 403, facet does not
+retry it. It stops with `download_failed` and says which host refused and
+for which model. The hint depends on what was sent: with no token stored and
+a `terms_url` on the model, it asks the person to accept the licence at that
+page and then store the token with `facet auth login <package>`; with a token
+sent, it says the token was refused and asks them to check that it is a read
+token and that its account accepted the licence at the same page. A model
+without a `terms_url` gets the same hints without the licence page.
+
 ### The `auth` verb
 
 A flow that needs a browser registers an `auth` verb, and `facet auth

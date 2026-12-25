@@ -43,9 +43,11 @@ from facetmedia.env.download import (
     CHUNK_BYTES,
     TIMEOUT_S,
     USER_AGENT,
-    _download_with_retries,
+    Access,
+    TokenSource,
     _part_path,
-    _stream_to_part,
+    download_model,
+    model_url,
 )
 from facetmedia.env.ffmpeg import (
     ffmpeg_bin_dir,
@@ -167,8 +169,11 @@ def pull(
     verify_models: bool = False,
     run_id: str = "",
     progress: Progress | None = None,
+    send_token: bool = True,
 ) -> dict[str, object]:
     """Install ``package`` into ``home``; returns the ``facet pull`` result.
+
+    ``send_token=False`` (a dry run) never reads the stored Hugging Face token.
 
     ``progress`` draws one line per phase. ``None`` draws none; the plan
     and uv's output still reach the run log, and stderr only with
@@ -184,7 +189,7 @@ def pull(
         return host_report
     reporter = progress if progress is not None else Progress.off()
     already, environment_bytes = _environment_phase(package, home, env_dir, reporter)
-    records, model_bytes = _models_phase(package, home, verify_models, reporter)
+    records, model_bytes = _models_phase(package, home, verify_models, reporter, send_token)
     artifact_bytes = _artifacts_phase(package, home, reporter)
     report: dict[str, object] = {
         "package": package.name,
@@ -258,13 +263,13 @@ def _environment_node(
 
 
 def _models_phase(
-    package: Package, home: Home, verify: bool, reporter: Progress
+    package: Package, home: Home, verify: bool, reporter: Progress, send_token: bool = True
 ) -> tuple[list[dict[str, object]], int]:
     """Download the missing models as one bar over the bytes they declare."""
     total = _missing_model_bytes(package, home, verify)
     reporter.phase_start("models", total)
     try:
-        records, downloaded = _fetch_models(package, home, verify, reporter.advance)
+        records, downloaded = _fetch_models(package, home, verify, reporter.advance, send_token)
     except BaseException as exc:
         reporter.phase_end(ok=False, err=one_line(exc))
         raise
@@ -560,6 +565,7 @@ def _fetch_models(
     home: Home,
     verify: bool,
     on_bytes: Callable[[int], None] | None = None,
+    send_token: bool = True,
 ) -> tuple[list[dict[str, object]], int]:
     """Download what is missing; returns the records and the bytes fetched.
 
@@ -569,6 +575,7 @@ def _fetch_models(
     records: list[dict[str, object]] = []
     downloaded = 0
     skipped = locked.unaccepted_ids(package.models)
+    tokens = TokenSource(home, package, send_token)
     for model in package.models:
         if is_backend(model):
             records.append(_model_record(model, "backend-owned"))
@@ -579,10 +586,11 @@ def _fetch_models(
         if model_present(model, home, verify):
             records.append(_model_record(model, "present"))
             continue
+        access = tokens.access_for(model)
         if model.url:
-            downloaded += _model_url(model, home, on_bytes)
+            downloaded += model_url(model, home, access, on_bytes)
         else:
-            downloaded += _model_hf(model, home, on_bytes)
+            downloaded += _model_hf(model, home, access, on_bytes)
         records.append(_model_record(model, "downloaded"))
     return records, downloaded
 
@@ -603,6 +611,7 @@ def ensure_models(
     home: Home,
     models: Iterable[Model],
     on_bytes: Callable[[int], None] | None = None,
+    send_token: bool = True,
 ) -> int:
     """Fetch the required models a run needs that the pull left out.
 
@@ -613,13 +622,15 @@ def ensure_models(
     wanted = list(models)
     logger.info("%s: ensuring %d required models", package.name, len(wanted))
     downloaded = 0
+    tokens = TokenSource(home, package, send_token)
     for model in wanted:
         if is_backend(model) or model_present(model, home, False):
             continue
+        access = tokens.access_for(model)
         if model.url:
-            downloaded += _model_url(model, home, on_bytes)
+            downloaded += model_url(model, home, access, on_bytes)
         else:
-            downloaded += _model_hf(model, home, on_bytes)
+            downloaded += _model_hf(model, home, access, on_bytes)
     return downloaded
 
 
@@ -688,24 +699,12 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _model_url(model: Model, home: Home, on_bytes: Callable[[int], None] | None = None) -> int:
-    """Stream one ``url`` model into place; returns the bytes downloaded."""
-    target = home.models_dir / "direct" / model.path
-    part = _part_path(home, model.id)
-    digest, size = _download_with_retries(part, lambda: _stream_to_part(model.url, part, on_bytes))
-    if digest != model.sha256:
-        part.unlink(missing_ok=True)
-        raise FacetError(
-            "download_failed",
-            f"{model.id}: sha256 mismatch: expected {model.sha256}, got {digest}",
-            details={"model": model.id, "expected": model.sha256, "actual": digest},
-        )
-    target.parent.mkdir(parents=True, exist_ok=True)
-    os.replace(part, target)
-    return size
-
-
-def _model_hf(model: Model, home: Home, on_bytes: Callable[[int], None] | None = None) -> int:
+def _model_hf(
+    model: Model,
+    home: Home,
+    access: Access,
+    on_bytes: Callable[[int], None] | None = None,
+) -> int:
     """Fetch every file of the pinned revision into ``models/direct/<id>/``."""
     listing = _hf_listing(model)
     root = home.models_dir / "direct" / model.id
@@ -716,7 +715,9 @@ def _model_hf(model: Model, home: Home, on_bytes: Callable[[int], None] | None =
         target = root / name
         if _hf_file_ok(target, expected_sha, expected_size):
             continue
-        downloaded += _model_hf_file(model, name, home, expected_sha, expected_size, on_bytes)
+        downloaded += _model_hf_file(
+            model, name, home, expected_sha, expected_size, access, on_bytes
+        )
     return downloaded
 
 
@@ -726,12 +727,13 @@ def _model_hf_file(
     home: Home,
     expected_sha: str,
     expected_size: int | None,
+    access: Access,
     on_bytes: Callable[[int], None] | None = None,
 ) -> int:
     """Stream one repository file into place; returns the bytes downloaded."""
     url = f"{HF_API}/{model.hf_repo}/resolve/{model.revision}/{urllib.parse.quote(name, safe='/')}"
     part = _part_path(home, model.id)
-    digest, size = _download_with_retries(part, lambda: _stream_to_part(url, part, on_bytes))
+    digest, size = download_model(part, url, model, access, on_bytes)
     target = home.models_dir / "direct" / model.id / name
     if expected_sha and digest != expected_sha:
         part.unlink(missing_ok=True)
