@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from facetmedia import introspect, licenses
+from facetmedia import installed, introspect, licenses
 from facetmedia import schema as schema_module
 from facetmedia.cli import main
 from facetmedia.home import Home
@@ -171,6 +171,45 @@ def test_fake_installed_echo_is_listed_alone(
         "text:\n  echo  light  0.1.0  installed 0.1.0\n"
         "    echo.text  text  Echo text back, repeated.\n"
     )
+
+
+def test_older_recorded_install_stays_listed(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch)
+    installed.record(Home.peek_env(), "echo", "0.0.9")
+
+    assert main(["list", "--json"]) == 0
+    rows = _data(capsys)["packages"]
+    assert [row["name"] for row in rows] == ["echo"]
+    assert rows[0]["installed"] is False
+    assert rows[0]["installed_version"] == "0.0.9"
+    assert rows[0]["update_available"] is True
+
+    assert main(["list"]) == 0
+    assert capsys.readouterr().out == (
+        "text:\n  echo  light  0.1.0  installed 0.0.9  update: 0.0.9 → 0.1.0\n"
+        "    echo.text  text  Echo text back, repeated.\n"
+    )
+
+
+def test_never_installed_stays_unlisted(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch)
+    assert main(["list", "--json"]) == 0
+    assert _data(capsys)["packages"] == []
+
+
+def test_forgotten_install_is_unlisted(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch)
+    installed.record(Home.peek_env(), "echo", "0.0.9")
+    installed.forget(Home.peek_env(), "echo")
+
+    assert main(["list", "--json"]) == 0
+    assert _data(capsys)["packages"] == []
 
 
 def test_list_text_says_nothing_is_installed(

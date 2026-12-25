@@ -410,7 +410,8 @@ Packages grouped by facet. Each package line carries its name, its weight
 experimental package adds `  experimental` (taken from `index.toml` when
 present, otherwise its manifest), an installed package adds `installed
 <version>` and, when the snapshot's version is newer, `update: <installed>
-→ <snapshot>`.
+→ <snapshot>`. A package installed at an older version stays in the plain
+list after `facet update` moves the snapshot ahead, with its `update:` line.
 
 Flags: `--available` (also list packages not installed), `--facet NAME` (one
 facet's packages). A package requiring a newer facet is omitted; human output
