@@ -211,8 +211,8 @@ experimental: no stability guarantee; verbs and output may change` in text;
 
 Every pull first says which registry snapshot its plan read, as one line
 before the plan: `registry snapshot <7 characters of the commit>, fetched
-<YYYY-MM-DD>.`, the date being the UTC day `facet update` last wrote the
-snapshot. A snapshot 7 or more days old ends the line with a hint to run
+<YYYY-MM-DD>.`, the date being the UTC day the snapshot file was last written (by
+`facet update`, or by the first-use fetch). A snapshot 7 or more days old ends the line with a hint to run
 `facet update` to read newer packages. A package published after the snapshot is
 invisible to the plan, so that hint is the way to see it. With `--json` no
 line is printed; the data carries `registry: {"commit": "<full commit>",
