@@ -812,7 +812,9 @@ a pipe and `--json` stay silent. The
 is set — never a value — and fails on a required one that is not stored with
 the exact `facet secret set` or `facet auth` command; it never gates a pull
 or a run. The readiness list ends with `shared_modules`, which reports a stale `facet_lib`
-copy with the fix `facet pull <package>`; just before it, `browser` reports a
+copy with the fix `facet pull <package>`; a stale copy also fails the
+`installed` check, so `facet doctor <package>` exits non-zero until the pull
+runs. Just before it, `browser` reports a
 declared Chromium extraction whose `.facet-verified` marker does not hold the
 declared sha256 or whose executable is missing, with the same fix, and
 `ffmpeg` reports a declared FFmpeg extraction whose `.facet-verified` marker

@@ -80,13 +80,19 @@ def package_stale(package: Package, home: Home) -> bool:
     Only a ``python-env`` or ``node`` package with an environment that
     passes today's install checks can be stale; a missing ``.package``
     marker — every environment from before this change — reads as stale
-    once. Host-app and binary packages stage no package copy, and a package
-    that is not installed is never stale.
+    once. Shared modules that differ from the registry in use (the
+    ``.registry`` marker fails ``shared.matches``) make it stale too.
+    Host-app and binary packages stage no package copy, and a package that
+    is not installed is never stale.
     """
     if package.host_app is not None or package.binary is not None:
         return False
     from facetmedia import env as env_module  # noqa: PLC0415
+    from facetmedia import shared  # noqa: PLC0415
 
     if not env_module.is_installed(package, home):
         return False
-    return not package_matches(package, home.env_dir(package.name, package.version))
+    env_dir = home.env_dir(package.name, package.version)
+    if package.uses and not shared.matches(package, env_dir):
+        return True
+    return not package_matches(package, env_dir)

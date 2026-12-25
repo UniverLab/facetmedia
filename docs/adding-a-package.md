@@ -494,7 +494,9 @@ still triggers a rebuild: a missing or differing `.package` reads as stale
 once, and the next `facet pull` — or a `facet run`, which pulls a stale
 package the way it pulls an absent one — rebuilds from scratch and rewrites
 it. `facet run --no-pull` refuses a stale package with `not_installed`, and
-so does `facet check`: neither verifies with stale code.
+so does `facet check`: neither verifies with stale code. A package that
+declares `uses` is stale as well when its shared modules differ from the
+registry in use, so switching registries refreshes them the same way.
 
 ## Browser artifact
 
