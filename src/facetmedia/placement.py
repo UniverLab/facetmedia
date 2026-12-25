@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -19,12 +20,13 @@ from facetmedia.contract import FacetError
 from facetmedia.home import Home
 from facetmedia.record import RecordSpec
 from facetmedia.registry_types import Model, Package
-from facetmedia.runner import RunAsset, VerifyResult
+from facetmedia.runner import REQUEST_NAME, RESULT_NAME, RunAsset, VerifyResult
 
 if TYPE_CHECKING:
     from facetmedia.run import RunJob
 
 __all__ = [
+    "discard_or_keep_leftover",
     "keep_leftover",
     "license_section",
     "place",
@@ -135,6 +137,33 @@ def _verification(verdict: VerifyResult | None) -> dict[str, object] | None:
         "thresholds": dict(verdict.thresholds),
         "verifier": verdict.verifier,
     }
+
+
+def discard_or_keep_leftover(home: Home, temp_dir: Path) -> None:
+    """Remove a failed run's temp directory when it produced no file.
+
+    A runner that exits non-zero before writing any asset leaves only the
+    request and result files: nothing a person could use, so the directory is
+    removed and never recorded. Any other file keeps it, recorded as before.
+    """
+    if _holds_only_run_files(temp_dir):
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        if not temp_dir.exists():
+            return
+    keep_leftover(home, temp_dir)
+
+
+def _holds_only_run_files(temp_dir: Path) -> bool:
+    """Whether every file under ``temp_dir`` is the run's own request or result.
+
+    The walk is recursive: a file in a subfolder is a produced file, so it
+    keeps the directory.
+    """
+    return all(
+        path.parent == temp_dir and path.name in {REQUEST_NAME, RESULT_NAME}
+        for path in temp_dir.rglob("*")
+        if path.is_file()
+    )
 
 
 def keep_leftover(home: Home, temp_dir: Path) -> None:

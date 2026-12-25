@@ -833,8 +833,8 @@ def test_run_runner_exit_1_is_runner_failed_with_its_output(
     assert "exit code 1" in error["message"]
     assert "boom happened" in error["details"]["output"]
     assert Path(error["details"]["log"]).is_file()
-    # The temp dir is kept for inspection.
-    assert list(out.glob(".facet-tmp-*/.facet-request")) != []
+    # No file was produced, so the temp dir is removed, not kept.
+    assert list(out.glob(".facet-tmp-*")) == []
 
 
 def _unit_inv(tmp_path: Path) -> runner.Invocation:
