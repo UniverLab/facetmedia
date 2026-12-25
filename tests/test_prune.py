@@ -483,6 +483,33 @@ def _kept_dir(root: Path, name: str) -> Path:
     return directory
 
 
+#: A runner that writes one file to its temp dir, then exits 1: the run keeps it.
+HALF_WRITTEN_RUNNER = '''"""Echo run that writes half a file, then dies."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from facet_runner_sdk import Request, Runner
+
+runner = Runner()
+
+
+@runner.verb("run")
+def run(req: Request) -> dict[str, Any]:
+    (req.out_dir / "half.txt").write_bytes(b"half")
+    raise SystemExit(1)
+
+
+@runner.verb("doctor")
+def doctor(req: Request) -> dict[str, Any]:
+    return {"checks": [{"name": "runner", "ok": True, "detail": "ready", "fix": ""}]}
+
+
+runner.main()
+'''
+
+
 def test_a_failed_run_records_its_kept_directory_for_gc(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -495,7 +522,7 @@ def test_a_failed_run_records_its_kept_directory_for_gc(
     assert main(["pull", "echo", "--json"]) == 0
     capsys.readouterr()
     env_dir = home.env_dir("echo", "0.1.0")
-    (env_dir / "package" / "runner.py").write_text(CRASHING_RUNNER, encoding="utf-8")
+    (env_dir / "package" / "runner.py").write_text(HALF_WRITTEN_RUNNER, encoding="utf-8")
     out = tmp_path / "out"
 
     code = main(["run", "echo.text", str(_piece(tmp_path)), "--out", str(out), "--json"])

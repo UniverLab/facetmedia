@@ -3,7 +3,7 @@
     "invariant.env_isolation": {
       "verifier_files": {
         "tests/test_run.py": {
-          "content_hash": "50f34a8fdcca21ce4dcd70bd930b00b57c6393e72900a310330f18df5f4a6d9e"
+          "content_hash": "0bd86eddeb20bb7e788353f319c61ba1f2b1091609a973da4080759ea097c467"
         },
         "tests/test_runner_expected_errors.py": {
           "content_hash": "55f1ee3cbf2208084a238d7e9f72e6185245ae12bb5edc280f846097389f8cf4"

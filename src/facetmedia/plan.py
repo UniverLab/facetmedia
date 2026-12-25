@@ -15,6 +15,7 @@ import shutil
 import sys
 import time
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 import questionary
@@ -27,7 +28,7 @@ from facetmedia.home import Home
 from facetmedia.introspect import announce_skipped
 from facetmedia.progress import Progress, announce_failure, one_line
 from facetmedia.pull_summary import PullSummary
-from facetmedia.registry import load_active_registry
+from facetmedia.registry import load_active_registry, recorded_snapshot, snapshot_line
 from facetmedia.registry_types import FACETS, Package, Registry
 
 if TYPE_CHECKING:
@@ -376,7 +377,8 @@ def legacy_package(
     """The single-package pull that keeps today's behaviour and data keys.
 
     One package chosen by name, positionally or with ``--package``, installs
-    as it always has: no plan, no question, no new data keys. A facet name
+    as it always has: no plan, no question, no new data keys beyond the
+    ``registry`` snapshot every pull now reports. A facet name
     keeps the plan even when the facet holds one package, and ``--plan``,
     ``--tier`` or ``--cpu`` ask the plan for an answer. ``--yes`` changes
     nothing for a single package, so it stays on this path.
@@ -394,6 +396,7 @@ def _legacy_pull(
     args: argparse.Namespace, home: Home, package: Package, reporter: Progress | None = None
 ) -> int:
     """One named package: its block collapses into one line, as every pull's does."""
+    snap = _snapshot_for(args)
     summary = PullSummary(reporter)
     summary.plan([PlanEntry(package=package, install=True, reason=FITS)])
     began = time.monotonic()
@@ -413,7 +416,7 @@ def _legacy_pull(
     elapsed = time.monotonic() - began
     if package.experimental:
         report["experimental"] = True
-    emit(ok(report), args.json)
+    emit(ok(_with_registry(report, snap)), args.json)
     if args.json:
         return 0
     if report["already_installed"] is True:
@@ -465,6 +468,7 @@ def _planned_pull(
     reporter: Progress | None = None,
     confirmed: bool = False,
 ) -> int:
+    snap = _snapshot_for(args)
     entries = build_plan(
         selected,
         home,
@@ -475,7 +479,7 @@ def _planned_pull(
     if bool(getattr(args, "plan", False)):
         if not args.json:
             _print_plan(entries)
-        emit(ok({"plan": plan_data}), args.json)
+        emit(ok(_with_registry({"plan": plan_data}, snap)), args.json)
         return 0
     if not any(entry.install for entry in entries):
         raise _nothing_fits(args, entries, plan_data)
@@ -484,7 +488,20 @@ def _planned_pull(
         raise refusal
     if not confirmed and not _confirmed(args, entries, plan_data):
         return 0
-    return _install_all(args, home, entries, reporter)
+    return _install_all(args, home, entries, reporter, snap)
+
+
+def _snapshot_for(args: argparse.Namespace) -> dict[str, str] | None:
+    """The snapshot the plan reads; its one line is printed unless ``--json``."""
+    snap = recorded_snapshot()
+    if snap is not None and not args.json:
+        print(snapshot_line(snap, datetime.now(UTC).date()))
+    return snap
+
+
+def _with_registry(data: dict[str, object], snap: dict[str, str] | None) -> dict[str, object]:
+    """The result data with the ``registry`` snapshot key, when one is recorded."""
+    return {**data, "registry": snap} if snap is not None else data
 
 
 def _confirmed(
@@ -614,6 +631,7 @@ def _install_all(
     home: Home,
     entries: list[PlanEntry],
     reporter: Progress | None = None,
+    snap: dict[str, str] | None = None,
 ) -> int:
     summary = PullSummary(reporter)
     summary.plan(entries)
@@ -651,7 +669,7 @@ def _install_all(
         "skipped": skipped,
         "downloaded_bytes": downloaded,
     }
-    emit(ok(data), args.json)
+    emit(ok(_with_registry(data, snap)), args.json)
     if not args.json:
         _announce_summary(
             installed, skipped, downloaded, summary, len(entries), time.monotonic() - started

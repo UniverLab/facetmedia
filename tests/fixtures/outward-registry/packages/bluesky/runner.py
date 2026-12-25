@@ -9,7 +9,9 @@ Every verb keeps facet's outward contract without touching a real account:
   ``FIXTURE_BAD_RUN`` answers without the ``post`` object, so a test can show
   a send whose result facet cannot read; ``FIXTURE_POST_TARGET`` makes
   ``run`` answer with that repost target, so a test can show a receipt that
-  points at another post;
+  points at another post; ``FIXTURE_POST_CAPTION_SHA256`` makes ``run`` answer
+  with that caption hash, so a test can show the hash reaches the receipt and
+  the read-back request (the fixture never compares it);
 - ``verify`` re-reads the post back.  ``FIXTURE_READ_BACK`` changes the state
   the read-back answers, so a test can show a post facet sent but the network
   holds as a draft; ``FIXTURE_DROP_MEDIA`` reports no media, to show the count
@@ -102,6 +104,9 @@ def run(req: Request) -> dict[str, Any]:
     target = os.environ.get("FIXTURE_POST_TARGET")
     if target:
         post["target"] = target
+    caption = os.environ.get("FIXTURE_POST_CAPTION_SHA256")
+    if caption:
+        post["caption_sha256"] = caption
     return {
         "tool": {"name": "bluesky", "version": "0.1.0"},
         "post": post,

@@ -473,7 +473,7 @@ def _produce(job: RunJob) -> tuple[list[dict[str, object]], int, list[str]]:
     try:
         records, failed, warnings = _attempt(job, temp_dir)
     except Exception:
-        placement.keep_leftover(job.home, temp_dir)
+        placement.discard_or_keep_leftover(job.home, temp_dir)
         raise
     shutil.rmtree(temp_dir)
     return records, 3 if failed else 0, warnings

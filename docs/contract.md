@@ -46,6 +46,13 @@ models it gates, in `data.commercial_caps`. The error envelope keeps its shape: 
 `license_not_accepted` (exit 4), the model, its terms URL and the accept
 command, and each model in its details also carries `commercial_cap`.
 
+Every `facet pull` result (the planned pull, `--plan` included, and the
+single-package pull) carries `data.registry: {"commit": "<full commit>",
+"fetched": "<YYYY-MM-DD>"}`: the registry snapshot the plan read, and the UTC
+date its file was last written. The key is omitted when no snapshot is
+recorded, such as with `FACET_REGISTRY` set. Additive, so no consumer needs
+to change.
+
 An experimental package carries `"experimental": true` on its row: the
 `facet pull` plan, installed and skipped entries (and single-package pull
 `data`), `facet list` rows, `facet describe`, the skill state (core facet
@@ -242,6 +249,7 @@ real run and absent for a dry run:
   "state": "published",               // published | draft | private | scheduled | processing | unknown
   "posts": [{"id": "at://…", "url": "https://…"}],
   "target": "at://…",                  // optional: the post this post points at (a repost, quote, or reshare); omitted when the post points at nothing. posts[0].id stays the id of the sent post itself, never the target
+  "caption_sha256": "…",               // optional: SHA-256 of the caption the package sent, as 64 lowercase hex characters; facet stores it and passes it to the read-back, and never computes or compares it. Omitted when the package returns none
   "sources": [                        // the assets the post carried
     {"path": "card.png", "id": "sha256:…", "generated": false}
   ],
@@ -275,7 +283,12 @@ count matches, so facet never reports `published` for a post the network
 holds as a draft or private. When the receipt carries a `target`, the
 read-back must point at the same target, so a later `facet check` fails a
 repost, quote, or reshare that no longer points where it was sent. A receipt
-without a `target` reads back exactly as before. `unknown` is also a valid
+without a `target` reads back exactly as before. When the receipt carries a
+`caption_sha256`, the read-back request carries it in `post` too, and facet
+never compares it: the package owns the hash. The package computes it as the
+SHA-256 of the UTF-8 bytes of the caption after converting CRLF to LF and
+stripping its surrounding whitespace. A receipt without it reads back exactly
+as before. `unknown` is also a valid
 read-back state when the network forbids read-back: it passes when the
 receipt's `run` state was `unknown` too, and fails verification otherwise.
 `--no-verify` is refused for an outward capability with `invalid_input`
