@@ -4,8 +4,15 @@
 every run holds it shared, and removing, cleaning, pulling or updating takes
 it exclusively. ``<home>/state/run.lock`` serializes heavy (``exclusive``)
 work: only a non-dry run of an ``exclusive`` package takes it exclusively,
-so light runs and dry runs start without waiting. The kernel releases a
-``flock`` when its process dies, so a crash never leaves a lock stuck.
+so light runs and dry runs start without waiting. ``<home>/state/install.lock``
+serializes first-time installs: a pull of a package with no environment yet,
+and the model fetch of that same install. ``hold_install`` takes ``state/lock``
+shared and ``install.lock`` exclusively, so an install never waits behind a
+render, and a render never waits behind an install it does not use. A
+rebuild of an installed, stale environment still takes ``state/lock``
+exclusively, because a running job may be using that folder. The kernel
+releases a ``flock`` when its process dies, so a crash never leaves a lock
+stuck.
 
 Each lock file is opened ``O_CREAT | O_RDWR`` and never truncated by a
 waiter. A facet of the previous version shares ``state/lock`` during an
@@ -72,10 +79,32 @@ def hold(
 
 
 @contextlib.contextmanager
+def hold_install(
+    purpose: str,
+    wait: bool = True,
+    timeout_s: float = 3600.0,
+) -> Iterator[None]:
+    """Hold ``state/lock`` shared and ``state/install.lock`` exclusively.
+
+    Only a first-time install or model fetch takes this: nothing a running
+    job uses is touched, so the install need not wait for renders. The
+    caller re-checks, under the lock, whether a concurrent installer already
+    did the work. One shared deadline bounds both waits together.
+    """
+    home = Home.from_env()
+    deadline = _deadline(timeout_s)
+    state = _LockFile(home.lock_file, home.lock_json, home.run_lock_json)
+    install = _LockFile(home.install_lock_file, home.install_lock_json)
+    with ExitStack() as stack:
+        stack.enter_context(_hold_file(state, "shared", purpose, wait, deadline))
+        stack.enter_context(_hold_file(install, "exclusive", purpose, wait, deadline))
+        yield
+
+
+@contextlib.contextmanager
 def hold_run(
     purpose: str,
     exclusive: bool,
-    ephemeral: bool,
     wait: bool = True,
     timeout_s: float = 3600.0,
 ) -> Iterator[None]:
@@ -83,10 +112,8 @@ def hold_run(
 
     An exclusive, non-dry run takes ``run.lock`` exclusively first, so two
     exclusive runs never overlap while light runs and dry runs proceed. Then
-    the run takes ``state/lock`` — exclusively when its ephemeral install
-    will be removed under the same lock, shared otherwise — so nothing can
-    install over, remove, update or clean the environment it is using. One
-    shared deadline bounds both waits together.
+    the run takes ``state/lock`` shared, so nothing can remove, update or
+    clean the environment it is using. One shared deadline bounds both waits.
     """
     home = Home.from_env()
     deadline = _deadline(timeout_s)
@@ -95,9 +122,7 @@ def hold_run(
     with ExitStack() as stack:
         if exclusive:
             stack.enter_context(_hold_file(run, "exclusive", purpose, wait, deadline))
-        stack.enter_context(
-            _hold_file(state, "exclusive" if ephemeral else "shared", purpose, wait, deadline)
-        )
+        stack.enter_context(_hold_file(state, "shared", purpose, wait, deadline))
         yield
 
 

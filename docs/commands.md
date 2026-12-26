@@ -46,9 +46,15 @@ and `--wait-timeout SECONDS` (default 3600); while waiting, facet prints
 one line to stderr naming the holder — except `pull` and `update`, which
 keep that line for their run log and print it with `-v`/`--verbose`.
 Two locks share the work: `state/lock` guards environments and
-`state/run.lock` serializes exclusive runs. Every `facet run` holds
-`state/lock` (shared, or exclusive with `--ephemeral`), so `update`,
-`pull`, `remove` and `clean` wait while any run is using an environment.
+`state/run.lock` serializes exclusive runs, and `state/install.lock`
+serializes first-time installs. Every `facet run` holds `state/lock`
+shared, so `update`, `pull`, `remove` and `clean` wait while any run is
+using an environment. A first-time install (a package with no environment
+yet, and the model fetch that belongs to it) takes `state/install.lock` and
+`state/lock` shared, so it does not wait behind a render that uses another
+package. An `--ephemeral` run removes its environment at the end only if
+nothing holds `state/lock`; otherwise the environment is recorded and the
+next `pull`, `update`, `remove` or `clean` removes it.
 Only a non-dry `facet run` of a package with `requirements.exclusive`
 (the default) also takes `state/run.lock` exclusively, so light runs
 and every `--dry-run` start while an exclusive run is in progress;

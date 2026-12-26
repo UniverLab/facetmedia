@@ -278,21 +278,19 @@ EXIT_LOCK_BUSY = 6
 RunHolderStart = Callable[[str, bool, bool], tuple[mp.Process, Any]]
 
 
-def _hold_run(purpose: str, exclusive: bool, ephemeral: bool, ready: Any, release: Any) -> None:
+def _hold_run(purpose: str, exclusive: bool, ready: Any, release: Any) -> None:
     """Hold the run locks in a child until the parent releases them."""
     try:
-        with hold_run(purpose, exclusive, ephemeral, wait=True, timeout_s=JOIN_S):
+        with hold_run(purpose, exclusive, wait=True, timeout_s=JOIN_S):
             ready.put(("held", os.getpid()))
             release.wait(JOIN_S * 6)
     except FacetError as exc:
         ready.put(("busy", exc.code))
 
 
-def _hold_run_briefly(
-    purpose: str, exclusive: bool, ephemeral: bool, ready: Any, hold_s: float
-) -> None:
+def _hold_run_briefly(purpose: str, exclusive: bool, ready: Any, hold_s: float) -> None:
     """Hold the run locks for ``hold_s`` seconds, then exit and free them."""
-    with hold_run(purpose, exclusive, ephemeral, wait=True, timeout_s=JOIN_S):
+    with hold_run(purpose, exclusive, wait=True, timeout_s=JOIN_S):
         ready.put(("held", os.getpid()))
         time.sleep(hold_s)
 
@@ -302,12 +300,10 @@ def run_holder() -> Iterator[RunHolderStart]:
     """Start run-lock holders in real child processes; clean them up."""
     started: list[tuple[mp.Process, Any]] = []
 
-    def start(purpose: str, exclusive: bool, ephemeral: bool) -> tuple[mp.Process, Any]:
+    def start(purpose: str, exclusive: bool) -> tuple[mp.Process, Any]:
         ready: Any = CTX.Queue()
         release: Any = CTX.Event()
-        proc = CTX.Process(
-            target=_hold_run, args=(purpose, exclusive, ephemeral, ready, release), daemon=True
-        )
+        proc = CTX.Process(target=_hold_run, args=(purpose, exclusive, ready, release), daemon=True)
         proc.start()
         started.append((proc, release))
         status, pid = ready.get(timeout=JOIN_S)
@@ -405,7 +401,7 @@ def test_light_run_starts_while_an_exclusive_run_is_held(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A light run of an installed package finishes while an exclusive run holds on."""
-    _proc, release = run_holder("cloning voicestudio", True, False)
+    _proc, release = run_holder("cloning voicestudio", True)
     assert echo_home.is_dir()
     piece = tmp_path / "piece.toml"
     piece.write_text('[inputs]\ntext = "hello"\nrepeat = 2\n', encoding="utf-8")
@@ -424,7 +420,7 @@ def test_dry_run_starts_while_an_exclusive_run_is_held(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A ``--dry-run`` finishes while an exclusive run holds on; it touches nothing."""
-    _proc, release = run_holder("cloning voicestudio", True, False)
+    _proc, release = run_holder("cloning voicestudio", True)
     assert outward_home.is_dir()
     (tmp_path / "card.png").write_bytes(b"pixels")
     piece = tmp_path / "talk.toml"
@@ -455,7 +451,7 @@ def test_dry_run_of_an_exclusive_package_skips_the_run_lock(
     run_holder: RunHolderStart, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A dry run of an exclusive package takes no run lock: it starts while one is held."""
-    _proc, release = run_holder("cloning voicestudio", True, False)
+    _proc, release = run_holder("cloning voicestudio", True)
     try:
         monkeypatch.setattr(run_module, "_produce", lambda job: ([], 0, []))
         package = types.SimpleNamespace(
@@ -497,7 +493,7 @@ def test_remove_refuses_while_an_exclusive_run_is_held(
     run_holder: RunHolderStart, echo_home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """``remove --no-wait`` fails with ``lock_busy`` (exit 6), naming the run."""
-    proc, release = run_holder("installing termsy", True, False)
+    proc, release = run_holder("installing termsy", True)
     assert echo_home.is_dir()
     try:
         code = main(["remove", "echo", "--no-wait", "--json"])
@@ -515,7 +511,7 @@ def test_clean_refuses_while_an_exclusive_run_is_held(
     run_holder: RunHolderStart, echo_home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """``clean --no-wait`` fails with ``lock_busy`` (exit 6), naming the run."""
-    proc, release = run_holder("installing termsy", True, False)
+    proc, release = run_holder("installing termsy", True)
     assert echo_home.is_dir()
     try:
         code = main(["clean", "--no-wait", "--json"])
@@ -533,7 +529,7 @@ def test_remove_waits_for_a_light_run_using_the_environment(
     run_holder: RunHolderStart,
 ) -> None:
     """Nobody removes an environment while even a light run is using it."""
-    _proc, release = run_holder("light echo run", False, False)
+    _proc, release = run_holder("light echo run", False)
     with (
         pytest.raises(FacetError) as exc_info,
         hold("exclusive", "facet remove", wait=False, timeout_s=0.0),
@@ -550,7 +546,7 @@ def test_two_exclusive_runs_never_overlap() -> None:
     ready: Any = CTX.Queue()
     proc = CTX.Process(
         target=_hold_run_briefly,
-        args=("first exclusive", True, False, ready, HOLD_S),
+        args=("first exclusive", True, ready, HOLD_S),
         daemon=True,
     )
     proc.start()
@@ -558,7 +554,7 @@ def test_two_exclusive_runs_never_overlap() -> None:
         status, _pid = ready.get(timeout=JOIN_S)
         assert status == "held"
         started = time.monotonic()
-        with hold_run("second exclusive", True, False, wait=True, timeout_s=JOIN_S):
+        with hold_run("second exclusive", True, wait=True, timeout_s=JOIN_S):
             pass
         waited = time.monotonic() - started
     finally:
@@ -570,11 +566,11 @@ def test_exclusive_run_lock_times_out_naming_the_holder(
     run_holder: RunHolderStart, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A timed-out exclusive run names its holder once, then proceeds when free."""
-    proc, release = run_holder("cloning voicestudio", True, False)
+    proc, release = run_holder("cloning voicestudio", True)
     started = time.monotonic()
     with (
         pytest.raises(FacetError) as exc_info,
-        hold_run("second exclusive", True, False, wait=True, timeout_s=SHORT_WAIT_S),
+        hold_run("second exclusive", True, wait=True, timeout_s=SHORT_WAIT_S),
     ):
         pass
     waited = time.monotonic() - started
@@ -586,7 +582,7 @@ def test_exclusive_run_lock_times_out_naming_the_holder(
     assert "waiting for the facet lock" in err
     assert err.count("waiting for the facet lock") == 1, "the waiting line prints once"
     release.set()
-    with hold_run("second exclusive", True, False, wait=True, timeout_s=JOIN_S):
+    with hold_run("second exclusive", True, wait=True, timeout_s=JOIN_S):
         pass
     assert not Home.from_env().run_lock_json.exists(), "the new holder cleaned up"
 
@@ -603,7 +599,7 @@ def test_stale_run_lock_json_is_ignored_and_dropped() -> None:
             "since": "2020-01-01T00:00:00Z",
         },
     )
-    with hold_run("real work", True, False, wait=False, timeout_s=0.0):
+    with hold_run("real work", True, wait=False, timeout_s=0.0):
         pass
     assert not home.run_lock_json.exists()
 
@@ -613,7 +609,7 @@ def test_sigkill_of_an_exclusive_run_frees_both_locks() -> None:
     ready: Any = CTX.Queue()
     release: Any = CTX.Event()
     proc = CTX.Process(
-        target=_hold_run, args=("stuck exclusive", True, True, ready, release), daemon=True
+        target=_hold_run, args=("stuck exclusive", True, ready, release), daemon=True
     )
     proc.start()
     try:
@@ -622,7 +618,7 @@ def test_sigkill_of_an_exclusive_run_frees_both_locks() -> None:
         proc.kill()  # SIGKILL: the holder's cleanup never runs
         proc.join(timeout=JOIN_S)
         assert not proc.is_alive()
-        with hold_run("after the crash", True, True, wait=False, timeout_s=0.0):
+        with hold_run("after the crash", True, wait=False, timeout_s=0.0):
             pass  # the kernel dropped the dead process's flocks
     finally:
         if proc.is_alive():
@@ -633,21 +629,17 @@ def test_sigkill_of_an_exclusive_run_frees_both_locks() -> None:
     assert not home.lock_json.exists(), "the new holder cleaned up"
 
 
-def test_ephemeral_run_blocks_remove_and_light_runs(run_holder: RunHolderStart) -> None:
-    """An ephemeral run holds ``state/lock`` exclusively until its removal lands."""
-    _proc, release = run_holder("ephemeral termsy", False, True)
+def test_ephemeral_run_blocks_remove_but_not_light_runs(run_holder: RunHolderStart) -> None:
+    """An ephemeral run holds ``state/lock`` shared: removal waits, light runs proceed."""
+    _proc, release = run_holder("ephemeral termsy", False)
     with (
         pytest.raises(FacetError) as remove_info,
         hold("exclusive", "facet remove", wait=False, timeout_s=0.0),
     ):
         pass
     assert remove_info.value.code == "lock_busy"
-    with (
-        pytest.raises(FacetError) as light_info,
-        hold("shared", "facet check", wait=False, timeout_s=0.0),
-    ):
+    with hold("shared", "facet check", wait=False, timeout_s=0.0):
         pass
-    assert light_info.value.code == "lock_busy"
     release.set()
     with hold("exclusive", "facet remove", wait=True, timeout_s=JOIN_S):
         pass

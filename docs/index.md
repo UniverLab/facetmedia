@@ -113,13 +113,19 @@ FACET_HOME=/data/facet`. The directory is created on first use:
 └── tmp/                 # scratch, same filesystem, for atomic renames
 ```
 
-Environments are persistent and safe to keep: two locks share the work.
-`state/lock` guards environments — every run holds it (shared, or
-exclusive for `--ephemeral`), so `update`, `pull`, `remove` and `clean`
-wait while a run is using one. `state/run.lock` serializes heavy runs:
-only a non-dry run under an exclusive manifest takes it exclusively, so
-light runs and `--dry-run` previews start without waiting while one
-runs. A crashed job leaves no stuck lock; the kernel holds both.
+Environments are persistent and safe to keep: three locks share the work.
+`state/lock` guards environments — every run holds it shared, so
+`update`, `pull`, `remove` and `clean` wait while a run is using one.
+`state/run.lock` serializes heavy runs: only a non-dry run under an
+exclusive manifest takes it exclusively, so light runs and `--dry-run`
+previews start without waiting while one runs. `state/install.lock`
+serializes first-time installs: a package with no environment yet, and
+the model fetch that belongs to it, take it together with a shared
+`state/lock`, so they do not wait behind a render that uses another
+package. An `--ephemeral` environment is removed at the end of its run
+when nothing holds `state/lock`; otherwise the next `remove`, `clean`,
+`update` or `pull` removes it. A crashed job leaves no stuck lock; the
+kernel holds all three.
 `facet remove` and `facet clean` are how disk comes back when you
 want it back, with one exception: a package's own data under
 `data/<package>/` — the state a package keeps between runs — survives both,
