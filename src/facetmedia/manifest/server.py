@@ -14,13 +14,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
+from facetmedia.manifest.server_amd import read_amd
 from facetmedia.registry_types import Server, Source
 
 if TYPE_CHECKING:
     from facetmedia.manifest import RegistryLoader
 
 SERVER_KEYS: Final[frozenset[str]] = frozenset(
-    {"repo", "rev", "requirements", "launch", "health_url", "timeout_s", "env"}
+    {"repo", "rev", "requirements", "launch", "health_url", "timeout_s", "env", "amd"}
 )
 SOURCE_KEYS: Final[frozenset[str]] = frozenset({"repo", "rev"})
 #: The manifest's port token, substituted with the free port facet picked.
@@ -88,6 +89,7 @@ def read_server(
     if timeout_s is not None and timeout_s <= 0:
         loader.add(file, "engine.server.timeout_s", "value")
     env = read_env(loader, table, file)
+    amd = read_amd(loader, table, file)
     if len(loader.problems) != before:
         return None
     return Server(
@@ -98,6 +100,7 @@ def read_server(
         health_url=values["health_url"],
         timeout_s=timeout_s or DEFAULT_TIMEOUT_S,
         env=env,
+        amd=amd,
     )
 
 

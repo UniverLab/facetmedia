@@ -158,6 +158,8 @@ entry = "runner.py"   # relative to the package directory for every engine but b
 ```toml
 [requirements]
 gpu = false           # default false
+gpu_vendors = ["nvidia"] # default ["nvidia"]; "nvidia" and/or "amd", needs gpu = true
+experimental_vendors = [] # default []; vendors from gpu_vendors the package has not run on yet
 ram_gb = 2            # default 0
 vram_gb = 0           # default 0; needs gpu = true when above 0
 disk_gb = 1.2         # default 0
@@ -172,6 +174,25 @@ check prints, and `exclusive = false` is what lets a run start without
 waiting for an exclusive run and overlap with other light runs. `vram_gb`
 above 0 needs `gpu = true`; `doctor`, `pull` and `run` refuse a machine
 whose GPU reports less VRAM than the package needs.
+
+`gpu_vendors` names the GPU vendors the package runs on. The default is
+`["nvidia"]`; an empty list, an unknown vendor, or a list on a package with
+`gpu = false` is a manifest error that names the package and the key. The
+package runs on the card with the most memory among the cards whose vendor
+it lists, NVIDIA first on a tie. Only when the machine has no card of a
+listed vendor is the package refused: the plan skips it, and `doctor` and
+`run` refuse it with `<package> does not support AMD GPUs yet (it supports:
+nvidia)`, where `AMD` is the vendor of the machine's largest card.
+
+`experimental_vendors` lists vendors from `gpu_vendors` on which the package
+has not been run yet. Each value must appear in `gpu_vendors`, and the key needs
+`gpu = true`; otherwise it is a manifest error that names the package and the
+key. When the card facet would use is of a listed vendor, `facet pull --plan`,
+`facet doctor <package>` and `facet run` print a warning such as `<package> is
+experimental on AMD GPUs: it has not been run on this card yet`. The warning
+never refuses: exit codes do not change, and `--json` carries the same text in
+`warnings`. A machine of any other vendor, or a package without the key, prints
+nothing new.
 
 ### Tier groups
 
@@ -881,6 +902,50 @@ server's base URL (the scheme, host and port of `health_url`, no path), and
 always kills the server's whole process group afterwards. A launch that never
 turns healthy fails `runner_failed` with its last output lines. The client
 reads `FACET_SERVER_URL`; it never starts, stops or holds the tool.
+
+### AMD GPUs
+
+`requirements.txt` names `torch` without a version, so on Linux it installs
+the CUDA build, which cannot see a Radeon card. A package that runs on AMD
+declares a second, vendor-specific build with `[engine.server.amd]`:
+
+```toml
+[requirements]
+gpu = true
+gpu_vendors = ["nvidia", "amd"]
+
+[engine.server.amd]
+lock = "amd.lock"                          # a pip requirements file in the package folder
+index_url = "https://download.pytorch.org/whl/rocm6.2"   # the extra index with the ROCm wheels
+```
+
+Both keys are required, `index_url` must be https, and the table is valid
+only with `gpu = true` and `"amd"` in `gpu_vendors`. `facet registry validate`
+rejects any other combination, and rejects a `lock` that is missing, that
+leaves the package folder, or whose requirement lines are not all pinned with
+`==` and carry a `--hash=sha256:` entry.
+
+When the machine's chosen GPU is AMD and the package declares this table,
+`facet pull` builds the server venv from the lock instead of the checkout's
+requirements file: `uv pip install --require-hashes --no-deps` with
+`--index-strategy unsafe-best-match` and `--extra-index-url <index_url>`.
+PyPI stays the default index, the hashes in the lock are the protection, and
+the pins for `torch` (`+rocm` builds) resolve from the extra index. On an
+NVIDIA or CPU machine nothing changes. The completion marker of an AMD build
+also records the vendor, the lock's sha256 and the index, so a machine that
+changes vendor, or a lock that changes, rebuilds the server venv.
+
+Produce the lock on a machine with the ROCm index, once, and commit it:
+
+```sh
+uv pip compile amd.in --generate-hashes --index-strategy unsafe-best-match \
+  --extra-index-url https://download.pytorch.org/whl/rocm6.2 -o amd.lock
+```
+
+On an AMD machine a package that does not list `amd` is refused with
+`<package> does not support AMD GPUs yet (it supports: ...)`. A package that lists `amd` but has
+no `[engine.server.amd]` is refused with `<package> has no [engine.server.amd]
+for AMD GPUs yet`.
 
 ## Source engine
 

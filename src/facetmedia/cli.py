@@ -529,6 +529,8 @@ def _announce_doctor(data: dict[str, object], depth: str) -> None:
         if section.get("experimental") is True:
             mark += ", experimental"
         print(f"{name} ({mark}):")
+        for text in section.get("warnings") or []:
+            print(f"warning: {text}", file=sys.stderr)
         readiness = section.get("readiness")
         if isinstance(readiness, dict):
             _announce_checks(readiness)

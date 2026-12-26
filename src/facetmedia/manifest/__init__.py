@@ -26,8 +26,10 @@ from facetmedia.manifest.model import read_models
 from facetmedia.manifest.node import read_node
 from facetmedia.manifest.own_flow import read_own_flow_input
 from facetmedia.manifest.preview_tool import read_preview_tool
+from facetmedia.manifest.requirements import read_requirements
 from facetmedia.manifest.secret import read_secrets
 from facetmedia.manifest.server import read_server, read_source
+from facetmedia.manifest.server_amd import check_requirements as check_server_amd
 from facetmedia.registry_types import (
     CAPABILITY_KINDS,
     DEFAULT_INVOCATION_TEMPLATE,
@@ -222,18 +224,6 @@ _ENGINE_KEYS: Final[frozenset[str]] = frozenset(
 )
 _ENGINE_TYPES: Final[frozenset[str]] = frozenset({"python-env", "node", "host-app", "binary"})
 _TRANSPORT_KEYS: Final[frozenset[str]] = frozenset({"type", "entry", "invocation_template"})
-_REQUIREMENT_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "gpu",
-        "ram_gb",
-        "vram_gb",
-        "disk_gb",
-        "exclusive",
-        "platforms",
-        "host_libs",
-        "host_hint",
-    }
-)
 _LICENSE_KEYS: Final[frozenset[str]] = frozenset({"subject", "spdx"})
 _CAPABILITY_KEYS: Final[frozenset[str]] = frozenset(
     {
@@ -477,6 +467,7 @@ class RegistryLoader:
             data, file, transport_type, template
         )
         requirements = self.requirements(data, file)
+        check_server_amd(self, data, file, requirements)
         licenses = self.licenses(data.get("licenses"), file)
         models = read_models(self, data.get("models"), file)
         secrets = read_secrets(self, data.get("secrets"), file)
@@ -679,24 +670,7 @@ class RegistryLoader:
         return transport_type or "", entry, template or DEFAULT_INVOCATION_TEMPLATE
 
     def requirements(self, data: Mapping[str, Any], file: str) -> Requirements:
-        table = self.table(data, "requirements", file, "", required=True)
-        if table is None:
-            return Requirements()
-        self.unknown(table, _REQUIREMENT_KEYS, file, "requirements.")
-        gpu = self.boolean(table, "gpu", file, "requirements.", default=False)
-        vram_gb = self.number(table, "vram_gb", file, "requirements.") or 0.0
-        if vram_gb > 0 and not gpu:
-            self.add(file, "requirements.vram_gb", "value")
-        return Requirements(
-            gpu=gpu,
-            ram_gb=self.number(table, "ram_gb", file, "requirements.") or 0.0,
-            vram_gb=vram_gb,
-            disk_gb=self.number(table, "disk_gb", file, "requirements.") or 0.0,
-            exclusive=self.boolean(table, "exclusive", file, "requirements.", default=True),
-            platforms=self.string_list(table, "platforms", file, "requirements.") or ("linux",),
-            host_libs=self.string_list(table, "host_libs", file, "requirements."),
-            host_hint=self.string(table, "host_hint", file, "requirements.", required=False) or "",
-        )
+        return read_requirements(self, data, file)
 
     def licenses(self, raw: object, file: str) -> tuple[License, ...]:
         if raw is None:

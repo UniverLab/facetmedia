@@ -22,6 +22,8 @@ from facetmedia import __version__
 from facetmedia.contract import FacetError
 
 PROTOCOL_VERSION: Final[int] = 1
+#: GPU vendors a package can list in ``[requirements] gpu_vendors``.
+GPU_VENDORS: Final[tuple[str, ...]] = ("nvidia", "amd")
 DEFAULT_INVOCATION_TEMPLATE: Final[str] = (
     "{{python}} -I -u {{entry}} {{verb}} --input {{input}} --result {{result}}"
 )
@@ -103,6 +105,8 @@ class Requirements:
     """What a package needs from the machine and the lock."""
 
     gpu: bool = False
+    gpu_vendors: tuple[str, ...] = ("nvidia",)
+    experimental_vendors: tuple[str, ...] = ()
     ram_gb: float = 0.0
     vram_gb: float = 0.0
     disk_gb: float = 0.0
@@ -193,6 +197,14 @@ class FFmpeg:
 
 
 @dataclass(frozen=True)
+class AmdBuild:
+    """The AMD build of a server: its hashed lock and the extra index that serves ROCm."""
+
+    lock: str
+    index_url: str
+
+
+@dataclass(frozen=True)
 class Server:
     """The repo-based tool a package declares in ``[engine.server]``."""
 
@@ -203,6 +215,7 @@ class Server:
     health_url: str
     timeout_s: int = 120
     env: tuple[tuple[str, str], ...] = ()
+    amd: AmdBuild | None = None
 
 
 @dataclass(frozen=True)

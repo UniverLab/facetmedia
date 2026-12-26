@@ -26,10 +26,11 @@ from facetmedia import config, env, lock, locked, probes, secrets, theme
 from facetmedia.contract import FacetError, emit, ok
 from facetmedia.home import Home
 from facetmedia.introspect import announce_skipped
+from facetmedia.probes_experimental import plan_notices
 from facetmedia.progress import Progress, announce_failure, one_line
 from facetmedia.pull_summary import PullSummary
 from facetmedia.registry import load_active_registry, recorded_snapshot, snapshot_line
-from facetmedia.registry_types import FACETS, Package, Registry
+from facetmedia.registry_types import FACETS, GPU_VENDORS, Package, Registry
 
 if TYPE_CHECKING:
     import argparse
@@ -47,6 +48,7 @@ class Machine:
     cpu: bool
     gpu_mib: int | None
     ram_gb: float | None
+    gpus: tuple[probes.Gpu, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -185,7 +187,12 @@ def _unique(packages: list[Package]) -> list[Package]:
 
 def build_plan(packages: list[Package], home: Home, cpu: bool, tier: str | None) -> list[PlanEntry]:
     """Decide every package, then settle each ``tier_group`` to one member."""
-    machine = Machine(cpu=cpu, gpu_mib=probes.gpu_total_mib(), ram_gb=probes.mem_total_gb())
+    machine = Machine(
+        cpu=cpu,
+        gpu_mib=probes.gpu_total_mib(),
+        ram_gb=probes.mem_total_gb(),
+        gpus=tuple(probes.gpus()),
+    )
     entries = [decide(package, home, machine) for package in packages]
     return apply_tiers(entries, tier or "")
 
@@ -235,14 +242,39 @@ def requirement_reason(package: Package, machine: Machine, home: Home) -> str:
         return f"does not support this platform ({sys.platform})"
     if machine.cpu and requirements.gpu:
         return "needs a GPU and --cpu was given"
-    if requirements.gpu and machine.gpu_mib is None:
-        return "needs an NVIDIA GPU"
-    have_vram = (machine.gpu_mib or 0) / MIB_PER_GB
+    gpu_mib = machine.gpu_mib
+    if requirements.gpu:
+        refusal, gpu_mib = _gpu_fit(package, machine)
+        if refusal:
+            return refusal
+    have_vram = (gpu_mib or 0) / MIB_PER_GB
     if requirements.vram_gb > have_vram:
         return f"needs {requirements.vram_gb:g} GB VRAM, this machine has {have_vram:.2f} GB"
     if machine.ram_gb is not None and requirements.ram_gb > machine.ram_gb:
         return f"needs {requirements.ram_gb:g} GB RAM, this machine has {machine.ram_gb:.2f} GB"
     return _host_app_problem(package, home)
+
+
+def _gpu_fit(package: Package, machine: Machine) -> tuple[str, int | None]:
+    """``(refusal, total MiB of the GPU this package uses)`` for a GPU package.
+
+    With the cards known, the package uses the largest card among the vendors
+    it supports; with none of them present, the refusal names the vendor rule.
+    Without the card list the legacy NVIDIA reading decides alone.
+    """
+    if not machine.gpus:
+        if machine.gpu_mib is None:
+            return "needs an NVIDIA GPU", None
+        return "", machine.gpu_mib
+    vendors = package.requirements.gpu_vendors
+    card = probes.pick(machine.gpus, vendors)
+    if card is not None:
+        return env.server_amd.missing_build(package, card.vendor) or "", card.total_mib
+    machine_card = probes.pick(machine.gpus, GPU_VENDORS)
+    refusal = probes.vendor_refusal(
+        package.name, vendors, None if machine_card is None else machine_card.vendor
+    )
+    return refusal or "", None
 
 
 def _host_app_problem(package: Package, home: Home) -> str:
@@ -477,9 +509,15 @@ def _planned_pull(
     )
     plan_data = [entry.as_dict() for entry in entries]
     if bool(getattr(args, "plan", False)):
+        notices = plan_notices(selected)
         if not args.json:
             _print_plan(entries)
-        emit(ok(_with_registry({"plan": plan_data}, snap)), args.json)
+            for notice in notices:
+                print(notice, file=sys.stderr)
+        data: dict[str, object] = {"plan": plan_data}
+        if notices:
+            data["warnings"] = notices
+        emit(ok(_with_registry(data, snap)), args.json)
         return 0
     if not any(entry.install for entry in entries):
         raise _nothing_fits(args, entries, plan_data)

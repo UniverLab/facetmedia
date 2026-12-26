@@ -153,6 +153,9 @@ def use_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def set_machine(monkeypatch: pytest.MonkeyPatch, gpu_mib: int | None, ram_gb: float | None) -> None:
     monkeypatch.setattr(plan.probes, "gpu_total_mib", lambda: gpu_mib)
+    # The plan also reads every card; keep that list in step with the fake total.
+    cards = [] if gpu_mib is None else [plan.probes.Gpu("nvidia", "Fake GPU", gpu_mib, 0)]
+    monkeypatch.setattr(plan.probes, "gpus", lambda: cards)
     monkeypatch.setattr(plan.probes, "mem_total_gb", lambda: ram_gb)
 
 

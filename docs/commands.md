@@ -169,9 +169,10 @@ install 2 packages? [default: no] y
 ```
 
 Each package gets one line with its include or skip reason, decided in this
-order: the platform, `--cpu` against a GPU package, a missing NVIDIA GPU,
-declared VRAM and RAM, a missing host application (with the exact `facet
-config set <key> <path>` fix), and finally its tier group. A package whose
+order: the platform, `--cpu` against a GPU package, a missing GPU or one
+whose vendor the package does not support, declared VRAM and RAM, a missing
+host application (with the exact `facet config set <key> <path>` fix), and
+finally its tier group. A package whose
 models need acceptance still installs: its reason reads `fits this
 machine, N flow(s) locked` (singular for one) and the locked flows print
 below the plan with their unlock commands. When no package
@@ -208,6 +209,13 @@ above) when one is recorded, plus `experimental: true` when the package is
 experimental (omitted otherwise) and the notice `<name> <version> is
 experimental: no stability guarantee; verbs and output may change` in text;
 `--yes` changes nothing there, and never accepts a licence.
+
+When a package lists `experimental_vendors` and the card facet would use is of
+one of those vendors, `pull --plan` prints a warning line such as `<name> is
+experimental on AMD GPUs: it has not been run on this card yet`, and its
+`--json` envelope carries the same text in `warnings`. The warning never
+refuses: exit codes do not change, and a package without the key, or a machine
+of another vendor, prints nothing new.
 
 Every pull first says which registry snapshot its plan read, as one line
 before the plan: `registry snapshot <7 characters of the commit>, fetched
@@ -830,12 +838,13 @@ verified runtime the host cannot execute is not pull-fixable. An installed
 `python-env` or `node` package whose files changed in the registry since
 the pull reports under `installed` as `the package's files changed in the
 registry since it was installed`, with the fix `facet pull <package>`.
-None of these gates a run by itself. The `gpu` check asks `nvidia-smi`: the
-binary on `PATH`, or, on WSL2, the driver's own
-`/usr/lib/wsl/lib/nvidia-smi`
-when `PATH` misses it, so a host whose driver keeps the binary off `PATH`
-still reports the GPU's name, total and used VRAM instead of `none`, and a
-package that requires a GPU no longer refuses for want of one it has. A
+None of these gates a run by itself. The `gpu` check reads two sources: the
+NVIDIA `nvidia-smi` binary on `PATH` (or, on WSL2, the driver's own
+`/usr/lib/wsl/lib/nvidia-smi` when `PATH` misses it), and the amdgpu sysfs
+under `/sys/class/drm`. `doctor` and the plan read the same two sources, so a
+host whose driver keeps the binary off `PATH` still reports the GPU's name,
+total and used VRAM instead of `none`, and a package that requires a GPU no
+longer refuses for want of one it has. A
 backend-owned model (`backend = true`,
 served by the backend,
 never fetched) needs no download: the `models` check stays ok and notes
@@ -896,6 +905,11 @@ ffmpeg (installed):
 An experimental package's heading reads `<name> (installed, experimental):`
 or `<name> (not installed, experimental):`, and its `--json` section
 carries `experimental: true` (omitted when false).
+
+When the package lists `experimental_vendors` and the card facet would use is
+of one of those vendors, its section prints the warning `<package> is
+experimental on AMD GPUs: it has not been run on this card yet` (in `--json`,
+the same text in `warnings`). It never changes the exit code.
 
 Every failing line carries `→ fix: <command>`. Exit codes, in order of the
 first failing class: `0` healthy; `5` `machine_cannot` (a facet check, a
@@ -999,6 +1013,12 @@ package), `--timeout SECONDS` (kill the runner's process group),
 `--ephemeral` (install for this run, remove the environment after),
 `--dry-run` and `--yes` (outward and paid capabilities only, see below), and
 `-v`/`--verbose`.
+
+When the package lists `experimental_vendors` and the card facet would use is
+of one of those vendors, `facet run` prints the warning `<package> is
+experimental on AMD GPUs: it has not been run on this card yet` on stderr,
+and its `--json` envelope carries the same text in `warnings`. The run goes on:
+the warning never refuses and never changes the exit code.
 
 ### A paid capability
 
