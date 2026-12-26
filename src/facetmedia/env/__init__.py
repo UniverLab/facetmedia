@@ -37,6 +37,7 @@ from facetmedia.contract import FacetError
 from facetmedia.env import binary as env_binary
 from facetmedia.env import browser as env_browser
 from facetmedia.env import ffmpeg as env_ffmpeg
+from facetmedia.env import server_amd
 from facetmedia.env.binary import binary_dir, binary_present, binary_problem
 from facetmedia.env.browser import browser_dir, browser_executable, browser_present
 from facetmedia.env.download import (
@@ -827,15 +828,9 @@ def server_present(package: Package, home: Home) -> bool:
     target = server_dir(package, home)
     try:
         marker = (target / COMPLETE).read_text(encoding="utf-8")
-        digest = _sha256(target / server.requirements)
+        return marker.strip() == server_amd.marker(package, server, target)
     except OSError:
         return False
-    return marker.strip() == _server_fingerprint(server, digest)
-
-
-def _server_fingerprint(server: Server, requirements_sha256: str) -> str:
-    """The pinned rev plus the bytes of the tool's own requirements file."""
-    return f"{server.rev}\n{requirements_sha256}"
 
 
 def _fetch_server(package: Package, home: Home) -> None:
@@ -854,8 +849,7 @@ def _fetch_server(package: Package, home: Home) -> None:
     except BaseException:
         shutil.rmtree(target, ignore_errors=True)
         raise
-    digest = _sha256(target / server.requirements)
-    atomic_write_text(target / COMPLETE, _server_fingerprint(server, digest), home.tmp_dir)
+    atomic_write_text(target / COMPLETE, server_amd.marker(package, server, target), home.tmp_dir)
 
 
 def git_checkout(target: Path, repo: str, rev: str, env_vars: dict[str, str]) -> None:
@@ -893,7 +887,10 @@ def _git(cwd: Path, argv: list[str], env_vars: dict[str, str]) -> None:
 
 def _server_build(home: Home, target: Path, package: Package, server: Server) -> None:
     """Create the venv with the manifest's pinned python and install requirements."""
-    if Path(server.requirements).name == "uv.lock":
+    server_amd.refuse(package)
+    if (build := server_amd.amd_build(package)) is not None:
+        server_amd.install(home, target, package, build, _stream_output)
+    elif Path(server.requirements).name == "uv.lock":
         _server_sync(home, target, package)
     else:
         _server_pip_install(home, target, package, server)

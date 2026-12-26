@@ -29,6 +29,7 @@ from facetmedia.manifest.own_flow import read_own_flow_input
 from facetmedia.manifest.preview_tool import read_preview_tool
 from facetmedia.manifest.secret import read_secrets
 from facetmedia.manifest.server import read_server, read_source
+from facetmedia.manifest.server_amd import check_requirements as check_server_amd
 from facetmedia.registry_types import (
     CAPABILITY_KINDS,
     DEFAULT_INVOCATION_TEMPLATE,
@@ -479,6 +480,7 @@ class RegistryLoader:
             data, file, transport_type, template
         )
         requirements = self.requirements(data, file)
+        check_server_amd(self, data, file, requirements)
         licenses = self.licenses(data.get("licenses"), file)
         models = read_models(self, data.get("models"), file)
         secrets = read_secrets(self, data.get("secrets"), file)

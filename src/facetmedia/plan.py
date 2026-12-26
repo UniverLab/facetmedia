@@ -268,7 +268,7 @@ def _gpu_fit(package: Package, machine: Machine) -> tuple[str, int | None]:
     vendors = package.requirements.gpu_vendors
     card = probes.pick(machine.gpus, vendors)
     if card is not None:
-        return "", card.total_mib
+        return env.server_amd.missing_build(package, card.vendor) or "", card.total_mib
     machine_card = probes.pick(machine.gpus, GPU_VENDORS)
     refusal = probes.vendor_refusal(
         package.name, vendors, None if machine_card is None else machine_card.vendor

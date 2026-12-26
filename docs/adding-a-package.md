@@ -892,6 +892,50 @@ always kills the server's whole process group afterwards. A launch that never
 turns healthy fails `runner_failed` with its last output lines. The client
 reads `FACET_SERVER_URL`; it never starts, stops or holds the tool.
 
+### AMD GPUs
+
+`requirements.txt` names `torch` without a version, so on Linux it installs
+the CUDA build, which cannot see a Radeon card. A package that runs on AMD
+declares a second, vendor-specific build with `[engine.server.amd]`:
+
+```toml
+[requirements]
+gpu = true
+gpu_vendors = ["nvidia", "amd"]
+
+[engine.server.amd]
+lock = "amd.lock"                          # a pip requirements file in the package folder
+index_url = "https://download.pytorch.org/whl/rocm6.2"   # the extra index with the ROCm wheels
+```
+
+Both keys are required, `index_url` must be https, and the table is valid
+only with `gpu = true` and `"amd"` in `gpu_vendors`. `facet registry validate`
+rejects any other combination, and rejects a `lock` that is missing, that
+leaves the package folder, or whose requirement lines are not all pinned with
+`==` and carry a `--hash=sha256:` entry.
+
+When the machine's chosen GPU is AMD and the package declares this table,
+`facet pull` builds the server venv from the lock instead of the checkout's
+requirements file: `uv pip install --require-hashes --no-deps` with
+`--index-strategy unsafe-best-match` and `--extra-index-url <index_url>`.
+PyPI stays the default index, the hashes in the lock are the protection, and
+the pins for `torch` (`+rocm` builds) resolve from the extra index. On an
+NVIDIA or CPU machine nothing changes. The completion marker of an AMD build
+also records the vendor, the lock's sha256 and the index, so a machine that
+changes vendor, or a lock that changes, rebuilds the server venv.
+
+Produce the lock on a machine with the ROCm index, once, and commit it:
+
+```sh
+uv pip compile amd.in --generate-hashes --index-strategy unsafe-best-match \
+  --extra-index-url https://download.pytorch.org/whl/rocm6.2 -o amd.lock
+```
+
+On an AMD machine a package that does not list `amd` is refused with
+`<package> does not support AMD GPUs yet`. A package that lists `amd` but has
+no `[engine.server.amd]` is refused with `<package> has no [engine.server.amd]
+for AMD GPUs yet`.
+
 ## Source engine
 
 Some tools ship Python code that is not pip-installable and serves no API:

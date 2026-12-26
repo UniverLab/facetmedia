@@ -196,6 +196,14 @@ class FFmpeg:
 
 
 @dataclass(frozen=True)
+class AmdBuild:
+    """The AMD build of a server: its hashed lock and the extra index that serves ROCm."""
+
+    lock: str
+    index_url: str
+
+
+@dataclass(frozen=True)
 class Server:
     """The repo-based tool a package declares in ``[engine.server]``."""
 
@@ -206,6 +214,7 @@ class Server:
     health_url: str
     timeout_s: int = 120
     env: tuple[tuple[str, str], ...] = ()
+    amd: AmdBuild | None = None
 
 
 @dataclass(frozen=True)
