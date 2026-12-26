@@ -1186,12 +1186,14 @@ with its recorded `<metric> <measured> (threshold <T>)` reason and states
 warning line per failed asset with the same reason, text output appends the
 reason to the failed asset's line when the record carries metrics before `out <dir>`, and the exit code is
 3; `facet example --run` inherits the same envelope. Lock:
-every run holds `state/lock` (shared, or exclusive with `--ephemeral`,
-whose cleanup on failure waits on `state/lock` and warns instead of
-failing if it stays busy) so `update`, `pull`, `remove` and `clean`
-wait while it runs; a non-dry run of an `exclusive` package also
-takes `state/run.lock` exclusively to serialize against other exclusive
-runs, while light runs and every `--dry-run` start without waiting.
+every run holds `state/lock` shared, so `update`, `pull`, `remove` and
+`clean` wait while it runs; a first-time install takes `state/install.lock`
+and does not wait behind a render. An `--ephemeral` environment is removed
+at the end of the run only when nothing holds `state/lock`; otherwise it is
+recorded and the next `remove`, `clean`, `update` or `pull` removes it, and
+the run still returns its result at once. A non-dry run of an `exclusive`
+package also takes `state/run.lock` exclusively to serialize against other
+exclusive runs, while light runs and every `--dry-run` start without waiting.
 
 Exit codes: `0` every asset passed; `3` an asset was made but failed its
 check; `2` bad arguments, an invalid piece, an unknown capability, a runner
