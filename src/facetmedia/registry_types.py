@@ -410,16 +410,25 @@ def flow_models_for(package: Package, capability: Capability, value: object) -> 
     return [by_id[mid] for mid in wanted if mid in by_id]
 
 
+def _last_segment(text: str) -> str | None:
+    """The last non-empty segment of ``text`` split on ``/`` or ``\\``, if any."""
+    parts = [part for part in text.replace("\\", "/").split("/") if part]
+    return parts[-1] if parts else None
+
+
 def own_flow_models(package: Package, capability: Capability, path: str) -> list[Model]:
     """The manifest models the flow file at ``path`` loads, in manifest order.
 
-    An unreadable file, one that is not JSON, or one whose document is not
-    an object is refused before anything is gated: the gate never guesses
-    from the default flow.
+    A name with sub-folders, written with either separator, matches by its
+    last segment, as the manifest's ``path`` does.  An unreadable file, one
+    that is not JSON, or one whose document is not an object is refused
+    before anything is gated: the gate never guesses from the default flow.
     """
     document = _read_document(path, capability)
-    names = set(_strings(document))
-    loaded = [model for model in package.models if model.path and Path(model.path).name in names]
+    names = {seg for text in _strings(document) if (seg := _last_segment(text)) is not None}
+    loaded = [
+        model for model in package.models if model.path and _last_segment(model.path) in names
+    ]
     kept = _one_declaration_per_file(loaded)
     return [model for model in loaded if model.id in kept]
 
