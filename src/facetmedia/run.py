@@ -49,6 +49,7 @@ from facetmedia.check_errors import verification_error
 from facetmedia.contract import FacetError
 from facetmedia.home import Home, log_file
 from facetmedia.lock import hold, hold_run
+from facetmedia.probes_experimental import plan_notices
 from facetmedia.progress import Progress, one_line
 from facetmedia.pull_summary import PullSummary
 from facetmedia.registry import Capability, Field, Package, load_active_registry
@@ -319,6 +320,7 @@ def _require_machine(package: Package, run_id: str, *, dry_run: bool = False) ->
             raise
         return []
     errors = [error for error in errors if error.code != "license_not_accepted"]
+    warnings = [*warnings, *plan_notices([package])]
     for warning in warnings:
         _warn(warning)
         logger.info("%s", warning)

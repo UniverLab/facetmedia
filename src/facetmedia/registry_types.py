@@ -106,6 +106,7 @@ class Requirements:
 
     gpu: bool = False
     gpu_vendors: tuple[str, ...] = ("nvidia",)
+    experimental_vendors: tuple[str, ...] = ()
     ram_gb: float = 0.0
     vram_gb: float = 0.0
     disk_gb: float = 0.0

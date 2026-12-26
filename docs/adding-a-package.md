@@ -159,6 +159,7 @@ entry = "runner.py"   # relative to the package directory for every engine but b
 [requirements]
 gpu = false           # default false
 gpu_vendors = ["nvidia"] # default ["nvidia"]; "nvidia" and/or "amd", needs gpu = true
+experimental_vendors = [] # default []; vendors from gpu_vendors the package has not run on yet
 ram_gb = 2            # default 0
 vram_gb = 0           # default 0; needs gpu = true when above 0
 disk_gb = 1.2         # default 0
@@ -182,6 +183,16 @@ it lists, NVIDIA first on a tie. Only when the machine has no card of a
 listed vendor is the package refused: the plan skips it, and `doctor` and
 `run` refuse it with `<package> does not support AMD GPUs yet (it supports:
 nvidia)`, where `AMD` is the vendor of the machine's largest card.
+
+`experimental_vendors` lists vendors from `gpu_vendors` on which the package
+has not been run yet. Each value must appear in `gpu_vendors`, and the key needs
+`gpu = true`; otherwise it is a manifest error that names the package and the
+key. When the card facet would use is of a listed vendor, `facet pull --plan`,
+`facet doctor <package>` and `facet run` print a warning such as `<package> is
+experimental on AMD GPUs: it has not been run on this card yet`. The warning
+never refuses: exit codes do not change, and `--json` carries the same text in
+`warnings`. A machine of any other vendor, or a package without the key, prints
+nothing new.
 
 ### Tier groups
 

@@ -26,6 +26,7 @@ from facetmedia import config, env, lock, locked, probes, secrets, theme
 from facetmedia.contract import FacetError, emit, ok
 from facetmedia.home import Home
 from facetmedia.introspect import announce_skipped
+from facetmedia.probes_experimental import plan_notices
 from facetmedia.progress import Progress, announce_failure, one_line
 from facetmedia.pull_summary import PullSummary
 from facetmedia.registry import load_active_registry, recorded_snapshot, snapshot_line
@@ -508,9 +509,15 @@ def _planned_pull(
     )
     plan_data = [entry.as_dict() for entry in entries]
     if bool(getattr(args, "plan", False)):
+        notices = plan_notices(selected)
         if not args.json:
             _print_plan(entries)
-        emit(ok(_with_registry({"plan": plan_data}, snap)), args.json)
+            for notice in notices:
+                print(notice, file=sys.stderr)
+        data: dict[str, object] = {"plan": plan_data}
+        if notices:
+            data["warnings"] = notices
+        emit(ok(_with_registry(data, snap)), args.json)
         return 0
     if not any(entry.install for entry in entries):
         raise _nothing_fits(args, entries, plan_data)

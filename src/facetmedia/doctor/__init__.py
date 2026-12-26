@@ -50,6 +50,7 @@ from facetmedia.probes import (
     tree_bytes,
     vendor_refusal,
 )
+from facetmedia.probes_experimental import plan_notices
 from facetmedia.registry import (
     Model,
     Package,
@@ -865,7 +866,7 @@ def _package_section(
         or readiness["ffmpeg"]["ok"] is not True
         or readiness["node"]["ok"] is not True
         or readiness["shared_modules"]["ok"] is not True,
-        warnings=list(warnings),
+        warnings=[*warnings, *plan_notices([package])],
         experimental=package.experimental,
     )
 

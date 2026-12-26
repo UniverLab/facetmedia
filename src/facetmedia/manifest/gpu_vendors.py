@@ -34,3 +34,30 @@ def parse(
     if not gpu or not raw or any(item not in GPU_VENDORS for item in raw):
         add(file, key, "value")
     return tuple(raw) or DEFAULT_VENDORS
+
+
+EXPERIMENTAL_KEY: Final[str] = "experimental_vendors"
+
+
+def parse_experimental(
+    table: Mapping[str, Any],
+    file: str,
+    gpu: bool,
+    vendors: tuple[str, ...],
+    add: Callable[[str, str, str], None],
+) -> tuple[str, ...]:
+    """The vendors a package is experimental on; ``()`` when the key is absent.
+
+    Each value must be one of ``vendors`` (the package's ``gpu_vendors``), and
+    the package must ask for a GPU at all.
+    """
+    raw = table.get(EXPERIMENTAL_KEY)
+    if raw is None:
+        return ()
+    key = f"requirements.{EXPERIMENTAL_KEY}"
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        add(file, key, "type")
+        return ()
+    if not gpu or any(item not in vendors for item in raw):
+        add(file, key, "value")
+    return tuple(raw)
