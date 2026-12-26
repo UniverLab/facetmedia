@@ -46,9 +46,15 @@ and `--wait-timeout SECONDS` (default 3600); while waiting, facet prints
 one line to stderr naming the holder — except `pull` and `update`, which
 keep that line for their run log and print it with `-v`/`--verbose`.
 Two locks share the work: `state/lock` guards environments and
-`state/run.lock` serializes exclusive runs. Every `facet run` holds
-`state/lock` (shared, or exclusive with `--ephemeral`), so `update`,
-`pull`, `remove` and `clean` wait while any run is using an environment.
+`state/run.lock` serializes exclusive runs, and `state/install.lock`
+serializes first-time installs. Every `facet run` holds `state/lock`
+shared, so `update`, `pull`, `remove` and `clean` wait while any run is
+using an environment. A first-time install (a package with no environment
+yet, and the model fetch that belongs to it) takes `state/install.lock` and
+`state/lock` shared, so it does not wait behind a render that uses another
+package. An `--ephemeral` run removes its environment at the end only if
+nothing holds `state/lock`; otherwise the environment is recorded and the
+next `pull`, `update`, `remove` or `clean` removes it.
 Only a non-dry `facet run` of a package with `requirements.exclusive`
 (the default) also takes `state/run.lock` exclusively, so light runs
 and every `--dry-run` start while an exclusive run is in progress;
@@ -844,7 +850,10 @@ NVIDIA `nvidia-smi` binary on `PATH` (or, on WSL2, the driver's own
 under `/sys/class/drm`. `doctor` and the plan read the same two sources, so a
 host whose driver keeps the binary off `PATH` still reports the GPU's name,
 total and used VRAM instead of `none`, and a package that requires a GPU no
-longer refuses for want of one it has. A
+longer refuses for want of one it has. The plan reads the GPU only when a
+package in it needs one. A probe that gets no answer from `nvidia-smi` within two
+seconds reads as no NVIDIA GPU for the rest of that command, and the command does
+not wait for the driver to finish. A
 backend-owned model (`backend = true`,
 served by the backend,
 never fetched) needs no download: the `models` check stays ok and notes
@@ -1177,12 +1186,14 @@ with its recorded `<metric> <measured> (threshold <T>)` reason and states
 warning line per failed asset with the same reason, text output appends the
 reason to the failed asset's line when the record carries metrics before `out <dir>`, and the exit code is
 3; `facet example --run` inherits the same envelope. Lock:
-every run holds `state/lock` (shared, or exclusive with `--ephemeral`,
-whose cleanup on failure waits on `state/lock` and warns instead of
-failing if it stays busy) so `update`, `pull`, `remove` and `clean`
-wait while it runs; a non-dry run of an `exclusive` package also
-takes `state/run.lock` exclusively to serialize against other exclusive
-runs, while light runs and every `--dry-run` start without waiting.
+every run holds `state/lock` shared, so `update`, `pull`, `remove` and
+`clean` wait while it runs; a first-time install takes `state/install.lock`
+and does not wait behind a render. An `--ephemeral` environment is removed
+at the end of the run only when nothing holds `state/lock`; otherwise it is
+recorded and the next `remove`, `clean`, `update` or `pull` removes it, and
+the run still returns its result at once. A non-dry run of an `exclusive`
+package also takes `state/run.lock` exclusively to serialize against other
+exclusive runs, while light runs and every `--dry-run` start without waiting.
 
 Exit codes: `0` every asset passed; `3` an asset was made but failed its
 check; `2` bad arguments, an invalid piece, an unknown capability, a runner

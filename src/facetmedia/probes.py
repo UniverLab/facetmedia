@@ -7,6 +7,7 @@ file-size cap.  ``facetmedia.env`` imports them through ``doctor`` — never cop
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import re
@@ -22,6 +23,8 @@ from facetmedia.registry_types import GPU_VENDORS, Package
 
 NO_HOST_LIBS_HINT: Final[str] = "facet never installs host libraries"
 NVIDIA_SMI_TIMEOUT_S: Final[float] = 2.0
+#: Latch set once an ``nvidia-smi`` child could not be reaped; later probes then skip it.
+_NVIDIA_HUNG: dict[str, bool] = {"hung": False}
 NVIDIA_SMI: Final[str] = "nvidia-smi"
 WSL_LIB_PATH: Final[Path] = Path("/usr/lib/wsl/lib")
 WSL_SMI_NAME: Final[str] = NVIDIA_SMI
@@ -275,29 +278,51 @@ def _nvidia_text() -> str | None:
     """The raw ``nvidia-smi`` CSV, or ``None`` when there is none.
 
     Falls back to the WSL2 driver path (``/usr/lib/wsl/lib/nvidia-smi``)
-    when ``nvidia-smi`` is not on PATH.
+    when ``nvidia-smi`` is not on PATH.  Once a call timed out, no later
+    call spawns ``nvidia-smi`` again in this process.
     """
+    if _NVIDIA_HUNG["hung"]:
+        return None
     resolved = _resolve_smi()
     if resolved is None:
         return None
+    return _run_smi(resolved)
+
+
+def _run_smi(resolved: str) -> str | None:
+    """Run ``nvidia-smi`` at ``resolved``, never waiting past its timeout."""
     try:
-        completed = subprocess.run(
-            [
-                resolved,
-                "--query-gpu=name,memory.total,memory.used",
-                "--format=csv,noheader",
-            ],
-            capture_output=True,
+        process = subprocess.Popen(
+            [resolved, "--query-gpu=name,memory.total,memory.used", "--format=csv,noheader"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             text=True,
-            check=False,
-            timeout=NVIDIA_SMI_TIMEOUT_S,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError:
         return None
-    if completed.returncode != 0:
+    try:
+        stdout, _ = process.communicate(timeout=NVIDIA_SMI_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        _abandon(process)
         return None
-    text = completed.stdout.strip()
+    if process.returncode != 0:
+        return None
+    text = (stdout or "").strip()
     return text or None
+
+
+def _abandon(process: subprocess.Popen[str]) -> None:
+    """Kill a hung probe and mark the probe hung; never wait for the child.
+
+    A child in uninterruptible sleep never exits, so ``wait()`` would block
+    forever: the parent kills it, closes its own pipe and walks away.
+    """
+    _NVIDIA_HUNG["hung"] = True
+    with contextlib.suppress(OSError):
+        process.kill()
+    if process.stdout is not None:
+        with contextlib.suppress(OSError):
+            process.stdout.close()
 
 
 def total_mib(info: str | None) -> int | None:

@@ -22,7 +22,7 @@ import questionary
 from rich.markup import escape
 from rich.table import Table
 
-from facetmedia import config, env, lock, locked, probes, secrets, theme
+from facetmedia import config, env, lock, locked, probes, prune, secrets, theme
 from facetmedia.contract import FacetError, emit, ok
 from facetmedia.home import Home
 from facetmedia.introspect import announce_skipped
@@ -185,13 +185,19 @@ def _unique(packages: list[Package]) -> list[Package]:
     return found
 
 
+def needs_gpu(packages: list[Package]) -> bool:
+    """True when some package needs a GPU, so the GPU probe must run."""
+    return any(p.requirements.gpu for p in packages)
+
+
 def build_plan(packages: list[Package], home: Home, cpu: bool, tier: str | None) -> list[PlanEntry]:
     """Decide every package, then settle each ``tier_group`` to one member."""
+    probe = needs_gpu(packages)
     machine = Machine(
         cpu=cpu,
-        gpu_mib=probes.gpu_total_mib(),
+        gpu_mib=probes.gpu_total_mib() if probe else None,
         ram_gb=probes.mem_total_gb(),
-        gpus=tuple(probes.gpus()),
+        gpus=tuple(probes.gpus()) if probe else (),
     )
     entries = [decide(package, home, machine) for package in packages]
     return apply_tiers(entries, tier or "")
@@ -385,6 +391,7 @@ def handle_pull(args: argparse.Namespace) -> int:
             wait = bool(getattr(args, "wait", True))
             timeout_s = float(getattr(args, "wait_timeout", 3600.0))
             with lock.hold("exclusive", "facet pull", wait, timeout_s):
+                prune.drain_env_leftovers(home)
                 return _planned_pull(args, home, selected, reporter, confirmed=True)
     selected = resolve(registry, names, packages)
     legacy = legacy_package(args, selected, names)
@@ -392,6 +399,7 @@ def handle_pull(args: argparse.Namespace) -> int:
     wait = bool(getattr(args, "wait", True))
     timeout_s = float(getattr(args, "wait_timeout", 3600.0))
     with lock.hold("exclusive", "facet pull", wait, timeout_s):
+        prune.drain_env_leftovers(home)
         if legacy is not None:
             return _legacy_pull(args, home, legacy, reporter)
         return _planned_pull(args, home, selected, reporter)

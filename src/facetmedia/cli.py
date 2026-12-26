@@ -339,7 +339,9 @@ def _handle_update(args: argparse.Namespace) -> int:
     ref_source = _ref_source(args)
     try:
         with lock.hold("exclusive", "facet update", *_lock_params(args)):
-            data = update.update_registry(Home.from_env(), ref, ref_source=ref_source)
+            home = Home.from_env()
+            prune.drain_env_leftovers(home)
+            data = update.update_registry(home, ref, ref_source=ref_source)
     except FacetError:
         progress.announce_failure(getattr(args, "run_id", ""))
         raise
@@ -562,8 +564,10 @@ def _handle_rm(args: argparse.Namespace) -> int:
     """Exclusive: delete a package's environments, and with ``--models`` its models."""
     with lock.hold("exclusive", "facet remove", *_lock_params(args)):
         active = load_active_registry() if args.models else None
+        home = Home.from_env()
+        prune.drain_env_leftovers(home)
         data = prune.rm_package(
-            Home.from_env(),
+            home,
             args.package,
             with_models=bool(args.models),
             registry=active,

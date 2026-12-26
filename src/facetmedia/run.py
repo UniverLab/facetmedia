@@ -17,7 +17,6 @@ import logging
 import os
 import shutil
 import sys
-import time
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -33,7 +32,6 @@ from facetmedia import (
     locked,
     placement,
     post,
-    prune,
     record,
     runner,
     schema,
@@ -48,10 +46,14 @@ from facetmedia.check_errors import failure_reason as _failure_reason
 from facetmedia.check_errors import verification_error
 from facetmedia.contract import FacetError
 from facetmedia.home import Home, log_file
-from facetmedia.lock import hold, hold_run
+from facetmedia.lock import hold_run
+from facetmedia.lock_install import (
+    drop_ephemeral,
+    ensure_installed,
+    ensure_required_models,
+    lock_params,
+)
 from facetmedia.probes_experimental import plan_notices
-from facetmedia.progress import Progress, one_line
-from facetmedia.pull_summary import PullSummary
 from facetmedia.registry import Capability, Field, Package, load_active_registry
 from facetmedia.registry_types import Model
 from facetmedia.registry_types import required_models as _required_models
@@ -117,12 +119,15 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
     if not bool(getattr(args, "dry_run", False)):
         secrets.require_ready(home, package)
     ephemeral = _ephemeral(args, package, home)
-    pulled, downloaded = _ensure_installed(args, package, run_id)
+    # A first-time install is one whose environment folder did not exist yet;
+    # its model fetch belongs to the same install and shares its lock.
+    first = not home.env_dir(package.name, package.version).exists()
+    pulled, downloaded = ensure_installed(args, package, run_id, first)
     try:
         inputs = _piece_inputs(capability, piece, piece_dir)
         required = _required_models(package, capability, inputs, piece.get("inputs", {}))
         accepted = tuple(licenses.require(required))
-        downloaded += _ensure_required_models(args, package, home, required, dry_run)
+        downloaded += ensure_required_models(args, package, home, required, dry_run, first)
         paths = _input_paths(capability, inputs)
         input_entries = {
             str(Path(os.path.abspath(path))): record.input_entry(path, out_dir) for path in paths
@@ -155,11 +160,7 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
         # holds the lock instead of deleting under a live run. When the lock
         # was taken, ``_run_locked`` already removed it under that lock and
         # this second call is a no-op.
-        if ephemeral:
-            wait, wait_timeout = _lock_params(args)
-            prune.rm_env_locked(home, package.name, package.version, wait, wait_timeout)
-        else:
-            _drop_ephemeral(home, package, ephemeral)
+        drop_ephemeral(home, package, ephemeral)
         raise
     data.update(
         {
@@ -235,26 +236,28 @@ def _run_locked(
     an environment that is about to disappear.
     """
     need_run = job.package.requirements.exclusive and not job.dry_run
-    wait, wait_timeout = _lock_params(args)
-    with hold_run("facet run", need_run, ephemeral, wait, wait_timeout):
-        try:
-            if job.capability.outward:
-                return _produce_outward(args, job)
-            if job.capability.paid:
-                return _produce_paid(args, job)
-            records, exit_code, warnings = _produce(job)
-            data: dict[str, object] = {}
-            if warnings:
-                data["renewal_warnings"] = warnings
-            return records, exit_code, data
-        finally:
-            _drop_ephemeral(job.home, job.package, ephemeral)
+    wait, wait_timeout = lock_params(args)
+    try:
+        with hold_run("facet run", need_run, wait, wait_timeout):
+            return _produce_any(args, job)
+    finally:
+        # After the shared lock is released: the removal never waits on this run.
+        drop_ephemeral(job.home, job.package, ephemeral)
 
 
-def _drop_ephemeral(home: Home, package: Package, ephemeral: bool) -> None:
-    """Remove the environment this run installed; a no-op for every other run."""
-    if ephemeral:
-        prune.rm_env(home, package.name, package.version)
+def _produce_any(
+    args: argparse.Namespace, job: RunJob
+) -> tuple[list[dict[str, object]] | None, int, dict[str, object]]:
+    """The run's branch for its capability, under the run's locks."""
+    if job.capability.outward:
+        return _produce_outward(args, job)
+    if job.capability.paid:
+        return _produce_paid(args, job)
+    records, exit_code, warnings = _produce(job)
+    data: dict[str, object] = {}
+    if warnings:
+        data["renewal_warnings"] = warnings
+    return records, exit_code, data
 
 
 # --- before the lock: the piece, the capability, the package, the licence.
@@ -337,69 +340,6 @@ def _warn(text: str) -> None:
     print(text, file=sys.stderr)
 
 
-def _ensure_installed(args: argparse.Namespace, package: Package, run_id: str) -> tuple[bool, int]:
-    """Pull the package when needed; ``--no-pull`` refuses an absent or stale env.
-
-    The install draws ``facet pull``'s lines: the package's header, its live
-    phases, then the one line with its name, version, size and time.
-    """
-    home = Home.from_env()
-    if env.is_installed(package, home) and not env.package_stale(package, home):
-        return False, 0
-    if not args.pull:
-        raise _not_installed_error(package, home)
-    wait, wait_timeout = _lock_params(args)
-    reporter = _reporter(args)
-    summary = PullSummary(reporter)
-    sends = not bool(getattr(args, "dry_run", False))
-    with hold("exclusive", "facet run pull", wait, wait_timeout):
-        began = time.monotonic()
-        summary.begin(package.name, package.version)
-        try:
-            report = env.pull(package, home, run_id=run_id, progress=reporter, send_token=sends)
-        except FacetError as error:
-            summary.failed(package.name, package.version, time.monotonic() - began, one_line(error))
-            raise
-        downloaded = report.get("downloaded_bytes", 0)
-        size = downloaded if isinstance(downloaded, int) else 0
-        summary.collapse(package.name, package.version, size, time.monotonic() - began)
-    return True, size
-
-
-def _ensure_required_models(
-    args: argparse.Namespace, package: Package, home: Home, required: Sequence[Model], dry: bool
-) -> int:
-    """Fetch any required model the pull left locked, under the exclusive lock."""
-    if all(env.model_present(model, home, False) for model in required):
-        return 0
-    wait, wait_timeout = _lock_params(args)
-    with hold("exclusive", "facet run models", wait, wait_timeout):
-        return env.ensure_models(package, home, required, send_token=not dry)
-
-
-def _reporter(args: argparse.Namespace) -> Progress | None:
-    """The progress line the CLI configured, or ``None`` for a direct call."""
-    reporter = getattr(args, "progress", None)
-    return reporter if isinstance(reporter, Progress) else None
-
-
-def _not_installed_error(package: Package, home: Home) -> FacetError:
-    """The ``--no-pull`` refusal: absent, or changed since it was installed."""
-    if env.package_stale(package, home):
-        return FacetError(
-            "not_installed",
-            f"{package.name} {package.version} changed in the registry since it was installed",
-            hint=f"run facet pull {package.name}, or drop --no-pull",
-            details={"package": package.name, "version": package.version},
-        )
-    return FacetError(
-        "not_installed",
-        f"{package.name} {package.version} is not installed",
-        hint="run facet pull, or drop --no-pull",
-        details={"package": package.name, "version": package.version},
-    )
-
-
 def _piece_inputs(
     capability: Capability, piece: Mapping[str, Any], piece_dir: Path
 ) -> dict[str, Any]:
@@ -435,11 +375,6 @@ def _field_paths(fields: tuple[Field, ...], values: Mapping[str, Any]) -> tuple[
                 if isinstance(item, dict):
                     found.extend(_field_paths(field.items, item))
     return tuple(found)
-
-
-def _lock_params(args: argparse.Namespace) -> tuple[bool, float]:
-    """``(wait, timeout_s)`` for a lock this verb takes (set by the CLI)."""
-    return bool(getattr(args, "wait", True)), float(getattr(args, "wait_timeout", 3600.0))
 
 
 # --- under the lock: run, verify, place, record.

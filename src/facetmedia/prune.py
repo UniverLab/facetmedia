@@ -154,6 +154,38 @@ def record_leftover(home: Home, path: Path) -> None:
     atomic_write_json(state, [*listed, absolute], home.tmp_dir)
 
 
+def forget_leftover(home: Home, path: Path) -> None:
+    """Drop ``path`` from ``state/leftovers.json``; a path not listed is a no-op."""
+    state = home.state_file(LEFTOVERS)
+    listed = _leftover_paths(state)
+    absolute = str(path.resolve())
+    if absolute not in listed:
+        return
+    atomic_write_json(state, [item for item in listed if item != absolute], home.tmp_dir)
+
+
+def drain_env_leftovers(home: Home) -> None:
+    """Remove the environments an ephemeral run deferred; call under ``state/lock`` exclusively.
+
+    Only environment folders ``envs/<name>/<version>`` are removed; the kept
+    ``.facet-tmp`` leftovers stay for ``facet clean``. The record keeps every
+    entry that was not removed.
+    """
+    state = home.state_file(LEFTOVERS)
+    listed = _leftover_paths(state)
+    if not listed:
+        return
+    envs = home.envs_dir.resolve()
+    kept: list[str] = []
+    for item in listed:
+        path = Path(item)
+        if path.parent.parent != envs:
+            kept.append(item)
+            continue
+        rm_env(home, path.parent.name, path.name)
+    atomic_write_json(state, kept, home.tmp_dir)
+
+
 def _leftover_paths(state: Path) -> list[str]:
     """The absolute paths ``state/leftovers.json`` lists; ``[]`` when absent."""
     listed: object = read_json(state, [])

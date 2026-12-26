@@ -202,6 +202,14 @@ class Home:
         return self._root / "state" / "run.lock.json"
 
     @property
+    def install_lock_file(self) -> Path:
+        return self._root / "state" / "install.lock"
+
+    @property
+    def install_lock_json(self) -> Path:
+        return self._root / "state" / "install.lock.json"
+
+    @property
     def logs_dir(self) -> Path:
         return self._root / "logs"
 
