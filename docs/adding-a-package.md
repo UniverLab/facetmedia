@@ -177,13 +177,11 @@ whose GPU reports less VRAM than the package needs.
 `gpu_vendors` names the GPU vendors the package runs on. The default is
 `["nvidia"]`; an empty list, an unknown vendor, or a list on a package with
 `gpu = false` is a manifest error that names the package and the key. The
-machine's GPU is the card with the most memory, NVIDIA first on a tie; when
-that card's vendor is not in `gpu_vendors`, the plan skips the package, and
-`doctor` and `run` refuse it, with the reason
-`<package> does not support AMD GPUs yet (it supports: nvidia)` (the vendor
-names are the machine's and the package's). A package whose `gpu_vendors`
-lists the machine's vendor runs on that card, even when another card in the
-machine has more memory.
+package runs on the card with the most memory among the cards whose vendor
+it lists, NVIDIA first on a tie. Only when the machine has no card of a
+listed vendor is the package refused: the plan skips it, and `doctor` and
+`run` refuse it with `<package> does not support AMD GPUs yet (it supports:
+nvidia)`, where `AMD` is the vendor of the machine's largest card.
 
 ### Tier groups
 

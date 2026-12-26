@@ -170,9 +170,9 @@ install 2 packages? [default: no] y
 
 Each package gets one line with its include or skip reason, decided in this
 order: the platform, `--cpu` against a GPU package, a missing GPU or one
-whose vendor the package does not support,
-declared VRAM and RAM, a missing host application (with the exact `facet
-config set <key> <path>` fix), and finally its tier group. A package whose
+whose vendor the package does not support, declared VRAM and RAM, a missing
+host application (with the exact `facet config set <key> <path>` fix), and
+finally its tier group. A package whose
 models need acceptance still installs: its reason reads `fits this
 machine, N flow(s) locked` (singular for one) and the locked flows print
 below the plan with their unlock commands. When no package
