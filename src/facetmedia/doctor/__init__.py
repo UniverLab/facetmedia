@@ -40,12 +40,15 @@ from facetmedia.doctor.section import PackageSection
 from facetmedia.home import Home, require_linux
 from facetmedia.probes import (
     NO_HOST_LIBS_HINT,
+    gpu_for,
     gpu_info,
+    gpu_vendor,
     host_lib_error,
     mem_available_gb,
     mem_total_gb,
     total_mib,
     tree_bytes,
+    vendor_refusal,
 )
 from facetmedia.registry import (
     Model,
@@ -324,18 +327,16 @@ def _gpu(package: Package) -> Check:
     info = gpu_info()
     if not package.requirements.gpu:
         return Check(True, info if info is not None else "none")
+    refused = _vendor_refused(package, info)
+    if refused is not None:
+        return refused
     if info is None:
-        error = FacetError(
-            "machine_cannot",
-            f"{package.name} needs a GPU but nvidia-smi reports none",
-            details={"gpu": "none"},
-        )
-        return Check(
-            False,
-            error.message,
-            f"{package.name} needs an NVIDIA GPU with drivers",
-            error,
-        )
+        return _no_gpu_check(package)
+    return _vram_check(package, _supported_line(package, info))
+
+
+def _vram_check(package: Package, info: str) -> Check:
+    """The GPU's total memory against the package's ``vram_gb``."""
     needs = package.requirements.vram_gb
     if needs <= 0:
         return Check(True, info)
@@ -634,6 +635,36 @@ def _orphans_check(home: Home) -> Check:
         "facet clean",
         severity="warning",
     )
+
+
+def _no_gpu_check(package: Package) -> Check:
+    error = FacetError(
+        "machine_cannot",
+        f"{package.name} needs a GPU but nvidia-smi reports none",
+        details={"gpu": "none"},
+    )
+    return Check(False, error.message, f"{package.name} needs an NVIDIA GPU with drivers", error)
+
+
+def _vendor_refused(package: Package, info: str | None) -> Check | None:
+    """A failed check when the machine has only GPUs ``package`` does not support."""
+    requirements = package.requirements
+    if gpu_for(requirements.gpu_vendors) is not None:
+        return None
+    refusal = vendor_refusal(package.name, requirements.gpu_vendors, gpu_vendor())
+    if refusal is None:
+        return None
+    error = FacetError("machine_cannot", refusal, details={"gpu": info or "none"})
+    supported = ", ".join(requirements.gpu_vendors)
+    return Check(False, refusal, f"{package.name} runs only on {supported} GPUs", error)
+
+
+def _supported_line(package: Package, info: str) -> str:
+    """The line of the largest card ``package`` supports, when it is not the machine's GPU."""
+    card = gpu_for(package.requirements.gpu_vendors)
+    if card is None or card.vendor == gpu_vendor():
+        return info
+    return card.line()
 
 
 def _gpu_present_check() -> Check:

@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import shutil
 import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 from facetmedia.contract import FacetError
-from facetmedia.registry_types import Package
+from facetmedia.registry_types import GPU_VENDORS, Package
 
 NO_HOST_LIBS_HINT: Final[str] = "facet never installs host libraries"
 NVIDIA_SMI_TIMEOUT_S: Final[float] = 2.0
@@ -27,6 +30,40 @@ WSL_VERSION_MARKER: Final[str] = "microsoft"
 WSL_VERSION_SOURCE: Final[Path] = Path("/proc/version")
 #: Index of the total-memory column in ``gpu_info()`` CSV lines.
 TOTAL_COLUMN: Final[int] = 1
+NVIDIA: Final[str] = "nvidia"
+AMD: Final[str] = "amd"
+#: The kernel's DRM class; each ``card<N>`` holds a ``device`` link to the PCI device.
+SYSFS_ROOT: Final[Path] = Path("/sys/class/drm")
+PCI_IDS_PATHS: Final[tuple[Path, ...]] = (
+    Path("/usr/share/hwdata/pci.ids"),
+    Path("/usr/share/misc/pci.ids"),
+)
+CARD_RE: Final[re.Pattern[str]] = re.compile(r"^card[0-9]+$")
+AMD_VENDOR_ID: Final[str] = "0x1002"
+AMD_PCI_VENDOR: Final[str] = "1002"
+#: Below this an AMD part is integrated graphics and is never a GPU for facet.
+AMD_MIN_BYTES: Final[int] = 4 * 2**30
+MIB_BYTES: Final[int] = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Gpu:
+    """One GPU the probes found: its vendor, name and memory in MiB."""
+
+    vendor: str
+    name: str
+    total_mib: int
+    used_mib: int
+
+    @property
+    def free_mib(self) -> int:
+        """Memory not in use, never negative."""
+        return max(self.total_mib - self.used_mib, 0)
+
+    def line(self) -> str:
+        """The ``name, total MiB, used MiB`` shape ``gpu_info()`` reports."""
+        name = self.name.replace(",", ";")
+        return f"{name}, {self.total_mib} MiB, {self.used_mib} MiB"
 
 
 def mem_total_gb() -> float | None:
@@ -92,7 +129,150 @@ def _resolve_smi() -> str | None:
 
 
 def gpu_info() -> str | None:
-    """One line per GPU from ``nvidia-smi``, or ``None`` when there is none.
+    """The machine's GPU in ``name, total MiB, used MiB`` lines, or ``None``.
+
+    NVIDIA lines come from ``nvidia-smi`` exactly as before.  The chosen GPU
+    is the one with the most memory, NVIDIA first on a tie; when that is an
+    AMD card its single line is returned instead.
+    """
+    text = _nvidia_text()
+    chosen = pick(_gpus_from(text), GPU_VENDORS)
+    if chosen is None or chosen.vendor == NVIDIA:
+        return text
+    return chosen.line()
+
+
+def gpus() -> list[Gpu]:
+    """Every GPU the probes can see: NVIDIA first, then AMD in card order."""
+    return _gpus_from(_nvidia_text())
+
+
+def gpu_for(vendors: tuple[str, ...]) -> Gpu | None:
+    """The largest GPU among ``vendors``, NVIDIA first on a tie, or ``None``."""
+    return pick(gpus(), vendors)
+
+
+def gpu_vendor() -> str | None:
+    """The vendor of the machine's chosen GPU, or ``None`` when there is none."""
+    chosen = pick(gpus(), GPU_VENDORS)
+    return None if chosen is None else chosen.vendor
+
+
+def pick(found: Sequence[Gpu], vendors: tuple[str, ...]) -> Gpu | None:
+    """The GPU with the most total memory among ``vendors``; NVIDIA wins a tie."""
+    eligible = [gpu for gpu in found if gpu.vendor in vendors]
+    if not eligible:
+        return None
+    return max(eligible, key=lambda gpu: (gpu.total_mib, gpu.vendor == NVIDIA))
+
+
+def vendor_refusal(name: str, vendors: tuple[str, ...], machine_vendor: str | None) -> str | None:
+    """Why ``name`` cannot run on this machine's GPU, or ``None`` when it can."""
+    if machine_vendor is None or machine_vendor in vendors:
+        return None
+    supports = ", ".join(vendors)
+    return f"{name} does not support {machine_vendor.upper()} GPUs yet (it supports: {supports})"
+
+
+def _gpus_from(nvidia_text: str | None) -> list[Gpu]:
+    return [*_nvidia_gpus(nvidia_text), *_amd_gpus()]
+
+
+def _nvidia_gpus(text: str | None) -> list[Gpu]:
+    found: list[Gpu] = []
+    for line in (text or "").splitlines():
+        fields = [field.strip() for field in line.split(",")]
+        if len(fields) < TOTAL_COLUMN + 2:
+            continue
+        try:
+            total = int(fields[TOTAL_COLUMN].split()[0])
+            used = int(fields[TOTAL_COLUMN + 1].split()[0])
+        except (IndexError, ValueError):
+            continue
+        found.append(Gpu(NVIDIA, fields[0], total, used))
+    return found
+
+
+def _amd_gpus() -> list[Gpu]:
+    try:
+        entries = sorted(SYSFS_ROOT.iterdir())
+    except OSError:
+        return []
+    found: list[Gpu] = []
+    for entry in entries:
+        if CARD_RE.match(entry.name) is None:
+            continue
+        card = _amd_card(entry / "device")
+        if card is not None:
+            found.append(card)
+    return found
+
+
+def _amd_card(device: Path) -> Gpu | None:
+    """The amdgpu card at ``device``, or ``None`` when it is not a discrete AMD GPU."""
+    if _read_text(device / "vendor") != AMD_VENDOR_ID:
+        return None
+    total = _read_int(device / "mem_info_vram_total")
+    if total is None or total < AMD_MIN_BYTES:
+        return None
+    used = _read_int(device / "mem_info_vram_used") or 0
+    return Gpu(AMD, _amd_name(device), total // MIB_BYTES, used // MIB_BYTES)
+
+
+def _amd_name(device: Path) -> str:
+    product = _read_text(device / "product_name")
+    if product:
+        return product
+    device_id = (_read_text(device / "device") or "").lower().removeprefix("0x")
+    marketing = _pci_name(device_id) if device_id else None
+    return marketing or f"AMD GPU 0x{device_id}"
+
+
+def _pci_name(device_id: str) -> str | None:
+    """The marketing name of an AMD device id from the first installed pci.ids."""
+    for path in PCI_IDS_PATHS:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        return _pci_lookup(text, device_id)
+    return None
+
+
+def _pci_lookup(text: str, device_id: str) -> str | None:
+    in_amd = False
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        if not line.startswith("\t"):
+            in_amd = line.startswith(f"{AMD_PCI_VENDOR}  ")
+            continue
+        if in_amd and not line.startswith("\t\t"):
+            ident, _, name = line.strip().partition("  ")
+            if ident == device_id:
+                return name.strip() or None
+    return None
+
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _read_int(path: Path) -> int | None:
+    text = _read_text(path)
+    if text is None:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _nvidia_text() -> str | None:
+    """The raw ``nvidia-smi`` CSV, or ``None`` when there is none.
 
     Falls back to the WSL2 driver path (``/usr/lib/wsl/lib/nvidia-smi``)
     when ``nvidia-smi`` is not on PATH.

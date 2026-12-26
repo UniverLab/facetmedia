@@ -111,9 +111,17 @@ WSLENV_PATH_VARS: Final[tuple[str, ...]] = (
     "FACET_BIN",
     "PLAYWRIGHT_BROWSERS_PATH",
 )
+#: Hidden for a ``gpu = false`` package: the NVIDIA and the ROCm/HIP device lists.
+GPU_HIDING_VARS: Final[tuple[str, ...]] = (
+    "CUDA_VISIBLE_DEVICES",
+    "HIP_VISIBLE_DEVICES",
+    "ROCR_VISIBLE_DEVICES",
+)
 WSLENV_PLAIN_VARS: Final[tuple[str, ...]] = (
     "FACET_SERVER_URL",
     "CUDA_VISIBLE_DEVICES",
+    "HIP_VISIBLE_DEVICES",
+    "ROCR_VISIBLE_DEVICES",
 )
 
 
@@ -412,7 +420,8 @@ def runner_env(
         env_vars["FACET_FFPROBE"] = str(bin_dir / "ffprobe")
         env_vars["PATH"] = str(bin_dir) + os.pathsep + env_vars.get("PATH", "")
     if not package.requirements.gpu:
-        env_vars["CUDA_VISIBLE_DEVICES"] = ""
+        for name in GPU_HIDING_VARS:
+            env_vars[name] = ""
     env_vars["PYTHONUNBUFFERED"] = "1"
     return env_vars
 

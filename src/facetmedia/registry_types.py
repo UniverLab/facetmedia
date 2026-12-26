@@ -22,6 +22,8 @@ from facetmedia import __version__
 from facetmedia.contract import FacetError
 
 PROTOCOL_VERSION: Final[int] = 1
+#: GPU vendors a package can list in ``[requirements] gpu_vendors``.
+GPU_VENDORS: Final[tuple[str, ...]] = ("nvidia", "amd")
 DEFAULT_INVOCATION_TEMPLATE: Final[str] = (
     "{{python}} -I -u {{entry}} {{verb}} --input {{input}} --result {{result}}"
 )
@@ -103,6 +105,7 @@ class Requirements:
     """What a package needs from the machine and the lock."""
 
     gpu: bool = False
+    gpu_vendors: tuple[str, ...] = ("nvidia",)
     ram_gb: float = 0.0
     vram_gb: float = 0.0
     disk_gb: float = 0.0

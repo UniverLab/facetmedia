@@ -158,6 +158,7 @@ entry = "runner.py"   # relative to the package directory for every engine but b
 ```toml
 [requirements]
 gpu = false           # default false
+gpu_vendors = ["nvidia"] # default ["nvidia"]; "nvidia" and/or "amd", needs gpu = true
 ram_gb = 2            # default 0
 vram_gb = 0           # default 0; needs gpu = true when above 0
 disk_gb = 1.2         # default 0
@@ -172,6 +173,17 @@ check prints, and `exclusive = false` is what lets a run start without
 waiting for an exclusive run and overlap with other light runs. `vram_gb`
 above 0 needs `gpu = true`; `doctor`, `pull` and `run` refuse a machine
 whose GPU reports less VRAM than the package needs.
+
+`gpu_vendors` names the GPU vendors the package runs on. The default is
+`["nvidia"]`; an empty list, an unknown vendor, or a list on a package with
+`gpu = false` is a manifest error that names the package and the key. The
+machine's GPU is the card with the most memory, NVIDIA first on a tie; when
+that card's vendor is not in `gpu_vendors`, the plan skips the package, and
+`doctor` and `run` refuse it, with the reason
+`<package> does not support AMD GPUs yet (it supports: nvidia)` (the vendor
+names are the machine's and the package's). A package whose `gpu_vendors`
+lists the machine's vendor runs on that card, even when another card in the
+machine has more memory.
 
 ### Tier groups
 

@@ -16,6 +16,7 @@ from typing import Any, Final
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+from facetmedia.manifest import gpu_vendors
 from facetmedia.manifest.binary import read_binary
 from facetmedia.manifest.compat import leaves_out
 from facetmedia.manifest.ffmpeg import read_ffmpeg
@@ -225,6 +226,7 @@ _TRANSPORT_KEYS: Final[frozenset[str]] = frozenset({"type", "entry", "invocation
 _REQUIREMENT_KEYS: Final[frozenset[str]] = frozenset(
     {
         "gpu",
+        "gpu_vendors",
         "ram_gb",
         "vram_gb",
         "disk_gb",
@@ -689,6 +691,7 @@ class RegistryLoader:
             self.add(file, "requirements.vram_gb", "value")
         return Requirements(
             gpu=gpu,
+            gpu_vendors=gpu_vendors.parse(table, file, gpu, self.add),
             ram_gb=self.number(table, "ram_gb", file, "requirements.") or 0.0,
             vram_gb=vram_gb,
             disk_gb=self.number(table, "disk_gb", file, "requirements.") or 0.0,
