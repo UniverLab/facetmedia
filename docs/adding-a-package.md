@@ -932,7 +932,7 @@ uv pip compile amd.in --generate-hashes --index-strategy unsafe-best-match \
 ```
 
 On an AMD machine a package that does not list `amd` is refused with
-`<package> does not support AMD GPUs yet`. A package that lists `amd` but has
+`<package> does not support AMD GPUs yet (it supports: ...)`. A package that lists `amd` but has
 no `[engine.server.amd]` is refused with `<package> has no [engine.server.amd]
 for AMD GPUs yet`.
 
