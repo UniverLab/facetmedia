@@ -210,6 +210,13 @@ experimental (omitted otherwise) and the notice `<name> <version> is
 experimental: no stability guarantee; verbs and output may change` in text;
 `--yes` changes nothing there, and never accepts a licence.
 
+When a package lists `experimental_vendors` and the card facet would use is of
+one of those vendors, `pull --plan` prints a warning line such as `<name> is
+experimental on AMD GPUs: it has not been run on this card yet`, and its
+`--json` envelope carries the same text in `warnings`. The warning never
+refuses: exit codes do not change, and a package without the key, or a machine
+of another vendor, prints nothing new.
+
 Every pull first says which registry snapshot its plan read, as one line
 before the plan: `registry snapshot <7 characters of the commit>, fetched
 <YYYY-MM-DD>.`, the date being the UTC day the snapshot file was last written (by
@@ -899,6 +906,11 @@ An experimental package's heading reads `<name> (installed, experimental):`
 or `<name> (not installed, experimental):`, and its `--json` section
 carries `experimental: true` (omitted when false).
 
+When the package lists `experimental_vendors` and the card facet would use is
+of one of those vendors, its section prints the warning `<package> is
+experimental on AMD GPUs: it has not been run on this card yet` (in `--json`,
+the same text in `warnings`). It never changes the exit code.
+
 Every failing line carries `→ fix: <command>`. Exit codes, in order of the
 first failing class: `0` healthy; `5` `machine_cannot` (a facet check, a
 readiness check, or a package doctor check); `4` `license_not_accepted`;
@@ -1001,6 +1013,12 @@ package), `--timeout SECONDS` (kill the runner's process group),
 `--ephemeral` (install for this run, remove the environment after),
 `--dry-run` and `--yes` (outward and paid capabilities only, see below), and
 `-v`/`--verbose`.
+
+When the package lists `experimental_vendors` and the card facet would use is
+of one of those vendors, `facet run` prints the warning `<package> is
+experimental on AMD GPUs: it has not been run on this card yet` on stderr,
+and its `--json` envelope carries the same text in `warnings`. The run goes on:
+the warning never refuses and never changes the exit code.
 
 ### A paid capability
 
