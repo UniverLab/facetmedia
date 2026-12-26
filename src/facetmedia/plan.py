@@ -185,13 +185,19 @@ def _unique(packages: list[Package]) -> list[Package]:
     return found
 
 
+def needs_gpu(packages: list[Package]) -> bool:
+    """True when some package needs a GPU, so the GPU probe must run."""
+    return any(p.requirements.gpu for p in packages)
+
+
 def build_plan(packages: list[Package], home: Home, cpu: bool, tier: str | None) -> list[PlanEntry]:
     """Decide every package, then settle each ``tier_group`` to one member."""
+    probe = needs_gpu(packages)
     machine = Machine(
         cpu=cpu,
-        gpu_mib=probes.gpu_total_mib(),
+        gpu_mib=probes.gpu_total_mib() if probe else None,
         ram_gb=probes.mem_total_gb(),
-        gpus=tuple(probes.gpus()),
+        gpus=tuple(probes.gpus()) if probe else (),
     )
     entries = [decide(package, home, machine) for package in packages]
     return apply_tiers(entries, tier or "")

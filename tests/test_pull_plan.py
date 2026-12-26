@@ -987,3 +987,37 @@ def test_experimental_needs_no_extra_confirmation_by_itself(
     _make_models_present(monkeypatch, set())
     assert main(["pull", "text"]) == 0
     assert calls == ["solo"]
+
+
+def _raise_probe(*_args: object) -> None:
+    raise AssertionError("a plan of gpu = false packages must not probe the GPU")
+
+
+def test_cpu_only_plan_never_probes_the_gpu(use_registry, monkeypatch, capsys) -> None:
+    use_registry(["cpuonly"], Spec(gpu=False))
+    monkeypatch.setattr(plan.probes, "gpu_total_mib", _raise_probe)
+    monkeypatch.setattr(plan.probes, "gpus", _raise_probe)
+    monkeypatch.setattr(plan.probes, "mem_total_gb", lambda: 64.0)
+    pin_roomy_disk(monkeypatch)
+    _code, _envelope, entries = plan_of(capsys, "pull", IMAGE, "--plan")
+    assert entries[0]["install"] is True
+
+
+def test_cpu_only_plan_reports_no_gpu(use_registry, monkeypatch) -> None:
+    use_registry(["cpuonly"], Spec(gpu=False))
+    seen: list[plan.Machine] = []
+    decide = plan.decide
+
+    def spy(package, home, machine):
+        seen.append(machine)
+        return decide(package, home, machine)
+
+    monkeypatch.setattr(plan.probes, "gpu_total_mib", lambda: 8192)
+    monkeypatch.setattr(plan.probes, "gpus", lambda: [plan.probes.Gpu("nvidia", "Fake", 8192, 0)])
+    monkeypatch.setattr(plan.probes, "mem_total_gb", lambda: 64.0)
+    monkeypatch.setattr(plan, "decide", spy)
+    pin_roomy_disk(monkeypatch)
+    packages = list(load_registry(Path(os.environ["FACET_REGISTRY"])).packages.values())
+    plan.build_plan(packages, Home(Path(os.environ["FACET_REGISTRY"]).parent / "home"), False, None)
+    assert seen[0].gpu_mib is None
+    assert seen[0].gpus == ()
