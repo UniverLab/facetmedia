@@ -1014,9 +1014,12 @@ changed in the registry since the pull.
 The verb that makes things: `facet run <capability> <piece.toml | ->`.
 A piece is a TOML file such as `facet example <capability> <folder>`
 copies and prints the command for, or hand-written; `-` reads the piece
-as JSON on stdin instead. It pulls the package if needed, validates the
-piece against the capability's inputs, runs the tool in the package's own
-environment, verifies every asset, and writes the records.
+as JSON on stdin instead. It validates the
+piece against the capability's inputs first — before any pull, install or
+gate, so an invalid piece is refused with `invalid_input` (exit 2) and
+nothing is installed — then pulls the package if needed, runs the tool in
+the package's own environment, verifies every asset, and writes the
+records.
 
 Flags: `--out DIR` (default: the piece's directory), `--no-verify`,
 `--no-pull` (fail `not_installed` instead of pulling an absent or changed
