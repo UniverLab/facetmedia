@@ -25,7 +25,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Final, NamedTuple, Protocol, TypeGuard
+from typing import IO, TYPE_CHECKING, Final, Literal, NamedTuple, Protocol, TypeGuard
 
 from facetmedia import __version__
 from facetmedia import secrets as facet_secrets
@@ -50,6 +50,14 @@ REFUSED: Final[tuple[int, ...]] = (401, 403)
 MASK: Final[str] = "***"
 #: The shortest run of token characters that is masked in error text.
 MASK_MIN: Final[int] = 6
+
+
+Framing = Literal["file", "length", "chunked", "close"]
+
+
+class _Body(NamedTuple):
+    framing: Framing
+    declared: int | None
 
 
 class Access(NamedTuple):
@@ -261,16 +269,53 @@ def _stream_to_part(
     digest = hashlib.sha256()
     size = 0
     with _opened(url, token) as source, part.open("wb") as sink:
-        total = _content_length(source)
-        if on_total is not None and total is not None:
-            on_total(total)
-        while chunk := source.read(CHUNK_BYTES):
+        body = _framing(source)
+        if on_total is not None and body.declared is not None:
+            on_total(body.declared)
+        while chunk := _read_piece(source, body, size):
             digest.update(chunk)
             size += len(chunk)
             sink.write(chunk)
             if on_bytes is not None:
                 on_bytes(len(chunk))
+        if body.framing == "length" and body.declared is not None and size < body.declared:
+            raise _cut(body, size)
     return digest.hexdigest(), size
+
+
+def _framing(source: object) -> _Body:
+    """How the response body ends: chunked wins over Content-Length."""
+    headers = getattr(source, "headers", None)
+    if headers is None:
+        return _Body("file", None)
+    raw = headers.get("Transfer-Encoding")
+    if raw is not None and "chunked" in raw.lower():
+        return _Body("chunked", None)
+    declared = _content_length(source)
+    if declared is not None:
+        return _Body("length", declared)
+    return _Body("close", None)
+
+
+def _cut(body: _Body, received: int) -> OSError:
+    """The retryable error for a body cut short."""
+    if body.framing == "length":
+        return OSError(f"connection closed after {received} of {body.declared} bytes")
+    return OSError(f"connection closed after {received} bytes of a chunked body")
+
+
+def _read_piece(source: _Readable, body: _Body, received: int) -> bytes:
+    """One read, converting a cut body to the retryable ``OSError``."""
+    try:
+        return source.read(CHUNK_BYTES)
+    except http.client.IncompleteRead as exc:
+        if body.framing in ("length", "chunked"):
+            raise _cut(body, received + len(exc.partial)) from exc
+        raise
+    except (http.client.HTTPException, ValueError) as exc:
+        if body.framing == "chunked":
+            raise _cut(body, received) from exc
+        raise
 
 
 def _content_length(source: object) -> int | None:
