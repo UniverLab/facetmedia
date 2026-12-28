@@ -46,6 +46,8 @@ from facetmedia.probes import (
     host_lib_error,
     mem_available_gb,
     mem_total_gb,
+    nvidia_no_answer_msg,
+    nvidia_unanswered,
     total_mib,
     tree_bytes,
     vendor_refusal,
@@ -639,11 +641,12 @@ def _orphans_check(home: Home) -> Check:
 
 
 def _no_gpu_check(package: Package) -> Check:
-    error = FacetError(
-        "machine_cannot",
-        f"{package.name} needs a GPU but nvidia-smi reports none",
-        details={"gpu": "none"},
-    )
+    # gpu_info() in _gpu() has just probed; an unanswered nvidia-smi is not a missing GPU.
+    if nvidia_unanswered():
+        message = nvidia_no_answer_msg()
+    else:
+        message = f"{package.name} needs a GPU but nvidia-smi reports none"
+    error = FacetError("machine_cannot", message, details={"gpu": "none"})
     return Check(False, error.message, f"{package.name} needs an NVIDIA GPU with drivers", error)
 
 

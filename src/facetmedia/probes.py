@@ -13,6 +13,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,8 +25,8 @@ from facetmedia.registry_types import GPU_VENDORS, Package
 
 NO_HOST_LIBS_HINT: Final[str] = "facet never installs host libraries"
 NVIDIA_SMI_TIMEOUT_S: Final[float] = 2.0
-#: Latch set once an ``nvidia-smi`` child could not be reaped; later probes then skip it.
-_NVIDIA_HUNG: dict[str, bool] = {"hung": False}
+#: After an ``nvidia-smi`` timeout, later probes wait this long before spawning it again.
+NVIDIA_COOLDOWN_S: Final[float] = 60.0
 NVIDIA_SMI: Final[str] = "nvidia-smi"
 WSL_LIB_PATH: Final[Path] = Path("/usr/lib/wsl/lib")
 WSL_SMI_NAME: Final[str] = NVIDIA_SMI
@@ -274,19 +276,83 @@ def _read_int(path: Path) -> int | None:
         return None
 
 
+def _now() -> float:
+    """The monotonic clock the ``nvidia-smi`` cool-down reads; tests replace it."""
+    return time.monotonic()
+
+
+@dataclass
+class _NvidiaState:
+    """What the probe keeps between calls: the last timeout and whether a child is running."""
+
+    last_timeout: float | None = None
+    in_flight: bool = False
+
+
+_NVIDIA_STATE = _NvidiaState()
+#: Held only to read or set ``_NVIDIA_STATE``, never while a child is spawned or awaited.
+_NVIDIA_LOCK = threading.Lock()
+
+
+def nvidia_unanswered() -> bool:
+    """True while an ``nvidia-smi`` probe is running or its last timeout is still cooling down."""
+    with _NVIDIA_LOCK:
+        return _NVIDIA_STATE.in_flight or _cooling_down()
+
+
+def nvidia_no_answer_msg() -> str:
+    """The message for a GPU that ``nvidia-smi`` has not answered for yet, not a missing GPU."""
+    return (
+        "nvidia-smi gave no usable answer yet (a probe is running or it did not answer "
+        f"within {NVIDIA_SMI_TIMEOUT_S:g} seconds; facet asks again after "
+        f"{NVIDIA_COOLDOWN_S:g} seconds)"
+    )
+
+
+def _cooling_down() -> bool:
+    """Whether the last timeout is under ``NVIDIA_COOLDOWN_S`` old; the caller holds the lock."""
+    last = _NVIDIA_STATE.last_timeout
+    return last is not None and _now() - last < NVIDIA_COOLDOWN_S
+
+
 def _nvidia_text() -> str | None:
     """The raw ``nvidia-smi`` CSV, or ``None`` when there is none.
 
     Falls back to the WSL2 driver path (``/usr/lib/wsl/lib/nvidia-smi``)
-    when ``nvidia-smi`` is not on PATH.  Once a call timed out, no later
-    call spawns ``nvidia-smi`` again in this process.
+    when ``nvidia-smi`` is not on PATH.  During the cool-down after a timeout,
+    and while another thread's probe is running, returns ``None`` without spawning.
     """
-    if _NVIDIA_HUNG["hung"]:
-        return None
     resolved = _resolve_smi()
-    if resolved is None:
+    if resolved is None or not _claim_attempt():
         return None
-    return _run_smi(resolved)
+    try:
+        return _run_smi(resolved)
+    finally:
+        _release_attempt()
+
+
+def _claim_attempt() -> bool:
+    """Mark a probe as running when none is and the cool-down is over."""
+    with _NVIDIA_LOCK:
+        if _NVIDIA_STATE.in_flight or _cooling_down():
+            return False
+        _NVIDIA_STATE.in_flight = True
+        return True
+
+
+def _release_attempt() -> None:
+    with _NVIDIA_LOCK:
+        _NVIDIA_STATE.in_flight = False
+
+
+def _record_timeout() -> None:
+    with _NVIDIA_LOCK:
+        _NVIDIA_STATE.last_timeout = _now()
+
+
+def _record_answer() -> None:
+    with _NVIDIA_LOCK:
+        _NVIDIA_STATE.last_timeout = None
 
 
 def _run_smi(resolved: str) -> str | None:
@@ -304,20 +370,21 @@ def _run_smi(resolved: str) -> str | None:
         stdout, _ = process.communicate(timeout=NVIDIA_SMI_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         _abandon(process)
+        _record_timeout()
         return None
     if process.returncode != 0:
         return None
+    _record_answer()
     text = (stdout or "").strip()
     return text or None
 
 
 def _abandon(process: subprocess.Popen[str]) -> None:
-    """Kill a hung probe and mark the probe hung; never wait for the child.
+    """Kill a hung probe; never wait for the child.
 
     A child in uninterruptible sleep never exits, so ``wait()`` would block
     forever: the parent kills it, closes its own pipe and walks away.
     """
-    _NVIDIA_HUNG["hung"] = True
     with contextlib.suppress(OSError):
         process.kill()
     if process.stdout is not None:
