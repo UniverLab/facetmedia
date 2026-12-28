@@ -51,6 +51,7 @@ from facetmedia.probes import (
     total_mib,
     tree_bytes,
     vendor_refusal,
+    vram_fits,
 )
 from facetmedia.probes_experimental import plan_notices
 from facetmedia.registry import (
@@ -356,7 +357,7 @@ def _vram_check(package: Package, info: str) -> Check:
             f"{package.name} needs {needs} GB of VRAM",
             error,
         )
-    if total < needs * 1024:
+    if not vram_fits(total, needs):
         available = round(total / 1024, 3)
         error = FacetError(
             "machine_cannot",

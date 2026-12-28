@@ -49,6 +49,8 @@ AMD_PCI_VENDOR: Final[str] = "1002"
 #: Below this an AMD part is integrated graphics and is never a GPU for facet.
 AMD_MIN_BYTES: Final[int] = 4 * 2**30
 MIB_BYTES: Final[int] = 1024 * 1024
+#: A card satisfies ``vram_gb`` at this share of the nominal size (see ``vram_fits``).
+VRAM_TOLERANCE: Final[float] = 0.97
 
 
 @dataclass(frozen=True)
@@ -416,6 +418,20 @@ def total_mib(info: str | None) -> int | None:
 def gpu_total_mib() -> int | None:
     """Largest GPU total memory in MiB, or ``None`` when there is no GPU."""
     return total_mib(gpu_info())
+
+
+def vram_fits(reported_mib: int | None, needs_gb: float) -> bool:
+    """Whether a card's reported total satisfies a package's ``vram_gb``.
+
+    ``vram_gb`` is the card's commercial size, not a GiB count: a 24 GB card
+    reports about 24560 MiB, so the card passes at ``VRAM_TOLERANCE`` of the
+    nominal size. ``needs_gb <= 0`` always passes.
+    """
+    if needs_gb <= 0:
+        return True
+    if reported_mib is None or reported_mib <= 0:
+        return False
+    return reported_mib >= needs_gb * 1024 * VRAM_TOLERANCE
 
 
 def host_lib_error(package: Package) -> FacetError | None:
