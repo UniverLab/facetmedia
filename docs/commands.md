@@ -852,8 +852,10 @@ host whose driver keeps the binary off `PATH` still reports the GPU's name,
 total and used VRAM instead of `none`, and a package that requires a GPU no
 longer refuses for want of one it has. The plan reads the GPU only when a
 package in it needs one. A probe that gets no answer from `nvidia-smi` within two
-seconds reads as no usable answer yet, not as no NVIDIA GPU, for sixty seconds,
-and the command does not wait for the driver to finish. A
+seconds reads as no usable answer yet, not as no NVIDIA GPU. For the next sixty
+seconds `doctor` and the plan say `nvidia-smi gave no usable answer yet` (with the
+two limits) instead of saying the GPU is missing, and the command does not wait
+for the driver to finish. A
 backend-owned model (`backend = true`,
 served by the backend,
 never fetched) needs no download: the `models` check stays ok and notes
