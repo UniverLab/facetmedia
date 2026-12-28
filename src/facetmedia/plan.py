@@ -254,11 +254,19 @@ def requirement_reason(package: Package, machine: Machine, home: Home) -> str:
         if refusal:
             return refusal
     have_vram = (gpu_mib or 0) / MIB_PER_GB
-    if requirements.vram_gb > have_vram:
+    if not probes.vram_fits(gpu_mib, requirements.vram_gb):
         return f"needs {requirements.vram_gb:g} GB VRAM, this machine has {have_vram:.2f} GB"
     if machine.ram_gb is not None and requirements.ram_gb > machine.ram_gb:
         return f"needs {requirements.ram_gb:g} GB RAM, this machine has {machine.ram_gb:.2f} GB"
     return _host_app_problem(package, home)
+
+
+def _no_gpu_refusal() -> str:
+    """Why a GPU package has no card: nvidia-smi may not have answered yet, or there is none."""
+    probes.gpus()  # a normal probe call; cheap while the cool-down runs
+    if probes.nvidia_unanswered():
+        return probes.nvidia_no_answer_msg()
+    return "needs an NVIDIA GPU"
 
 
 def _gpu_fit(package: Package, machine: Machine) -> tuple[str, int | None]:
@@ -270,7 +278,7 @@ def _gpu_fit(package: Package, machine: Machine) -> tuple[str, int | None]:
     """
     if not machine.gpus:
         if machine.gpu_mib is None:
-            return "needs an NVIDIA GPU", None
+            return _no_gpu_refusal(), None
         return "", machine.gpu_mib
     vendors = package.requirements.gpu_vendors
     card = probes.pick(machine.gpus, vendors)

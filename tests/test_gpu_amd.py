@@ -307,3 +307,28 @@ def test_runner_env_leaves_gpu_visible_for_a_gpu_package(tmp_path: Path) -> None
     env_vars = runner.runner_env(Home(tmp_path), _package(gpu=True))
     assert "HIP_VISIBLE_DEVICES" not in env_vars
     assert "ROCR_VISIBLE_DEVICES" not in env_vars
+
+
+def test_plan_accepts_commercial_size_card_for_a_24_gb_package() -> None:
+    cards = (probes_module.Gpu("amd", AMD_RX_NAME, 24560, 0),)
+    machine = plan.Machine(cpu=False, gpu_mib=24560, ram_gb=64.0, gpus=cards)
+    package = _package(gpu=True, gpu_vendors=("amd",), vram_gb=24.0)
+    assert plan.requirement_reason(package, machine, Home(Path("/tmp/unused"))) == ""
+
+
+def test_plan_refuses_a_card_below_the_commercial_size_with_its_real_figure() -> None:
+    cards = (probes_module.Gpu("amd", AMD_RX_NAME, 22528, 0),)
+    machine = plan.Machine(cpu=False, gpu_mib=22528, ram_gb=64.0, gpus=cards)
+    package = _package(gpu=True, gpu_vendors=("amd",), vram_gb=24.0)
+    reason = plan.requirement_reason(package, machine, Home(Path("/tmp/unused")))
+    assert reason == "needs 24 GB VRAM, this machine has 22.00 GB"
+
+
+def test_doctor_vram_check_uses_the_commercial_size_rule() -> None:
+    package = _package(gpu=True, gpu_vendors=("amd",), vram_gb=24.0)
+    passing = doctor_module._vram_check(package, "Radeon RX 7900 XTX, 24560 MiB, 0 MiB")
+    assert passing.ok is True
+    refused = doctor_module._vram_check(package, "Radeon RX 7900 XTX, 22528 MiB, 0 MiB")
+    assert refused.ok is False
+    assert refused.error is not None
+    assert refused.error.details["available_gb"] == round(22528 / 1024, 3)

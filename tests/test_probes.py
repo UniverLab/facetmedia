@@ -6,6 +6,8 @@ import os
 import stat
 from pathlib import Path
 
+import pytest
+
 import facetmedia.probes as probes_module
 
 SINGLE_GPU_MIB = 8151
@@ -97,3 +99,38 @@ def test_gpu_total_mib_unparsable_line_is_none(monkeypatch) -> None:
 def test_gpu_total_mib_no_gpu_is_none(monkeypatch) -> None:
     monkeypatch.setattr(probes_module, "gpu_info", lambda: None)
     assert probes_module.gpu_total_mib() is None
+
+
+@pytest.mark.parametrize(
+    ("reported_mib", "needs_gb"),
+    [
+        (24560, 24),
+        (24564, 24),
+        (16376, 16),
+        (8151, 8),
+        (24576, 24),
+    ],
+)
+def test_vram_fits_accepts_commercial_size_cards(reported_mib: int, needs_gb: float) -> None:
+    assert probes_module.vram_fits(reported_mib, needs_gb) is True
+
+
+@pytest.mark.parametrize(
+    ("reported_mib", "needs_gb"),
+    [
+        (22528, 24),
+        (8151, 16),
+    ],
+)
+def test_vram_fits_refuses_cards_below_the_tolerance(reported_mib: int, needs_gb: float) -> None:
+    assert probes_module.vram_fits(reported_mib, needs_gb) is False
+
+
+def test_vram_fits_zero_need_passes_even_without_a_reading() -> None:
+    assert probes_module.vram_fits(None, 0) is True
+    assert probes_module.vram_fits(0, 0) is True
+
+
+def test_vram_fits_missing_reading_fails_when_vram_is_needed() -> None:
+    assert probes_module.vram_fits(None, 8) is False
+    assert probes_module.vram_fits(0, 8) is False

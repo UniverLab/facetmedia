@@ -109,6 +109,9 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
     # pull or anything else that would run a package.
     if capability.outward and not bool(getattr(args, "dry_run", False)):
         post.refuse_existing(out_dir, receipt_name)
+    # Validation needs only the registry entry and the piece, so it runs
+    # before any pull, build or gate.
+    inputs = _piece_inputs(capability, piece, piece_dir)
     dry_run = bool(getattr(args, "dry_run", False))
     gate_warnings = _require_machine(package, run_id, dry_run=dry_run)
     home = Home.from_env()
@@ -124,7 +127,6 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
     first = not home.env_dir(package.name, package.version).exists()
     pulled, downloaded = ensure_installed(args, package, run_id, first)
     try:
-        inputs = _piece_inputs(capability, piece, piece_dir)
         required = _required_models(package, capability, inputs, piece.get("inputs", {}))
         accepted = tuple(licenses.require(required))
         downloaded += ensure_required_models(args, package, home, required, dry_run, first)

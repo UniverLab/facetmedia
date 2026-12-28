@@ -173,7 +173,10 @@ facet never installs host libraries; `host_hint` is what the readiness
 check prints, and `exclusive = false` is what lets a run start without
 waiting for an exclusive run and overlap with other light runs. `vram_gb`
 above 0 needs `gpu = true`; `doctor`, `pull` and `run` refuse a machine
-whose GPU reports less VRAM than the package needs.
+whose GPU reports less VRAM than the package needs. `vram_gb` is the card's
+commercial size, not a GiB count: a card passes when it reports at least 97 %
+of `vram_gb` × 1024 MiB, so a 24 GB card (about 24560 MiB) satisfies
+`vram_gb = 24`. The same rule applies to NVIDIA and AMD cards.
 
 `gpu_vendors` names the GPU vendors the package runs on. The default is
 `["nvidia"]`; an empty list, an unknown vendor, or a list on a package with
