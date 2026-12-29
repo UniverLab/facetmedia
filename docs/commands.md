@@ -877,8 +877,9 @@ for the driver to finish. A
 backend-owned model (`backend = true`,
 served by the backend,
 never fetched) needs no download: the `models` check stays ok and notes
-`backend-owned: <id>`, while a missing acceptance still fails the
-`licenses` check with `license_not_accepted` (exit 4).
+`backend-owned: <id>`, while a missing acceptance is a warning on the
+`licenses` check with its `facet license accept <model>` command (exit 4
+comes only from a run that uses the model).
 
 ```console
 $ facet doctor
