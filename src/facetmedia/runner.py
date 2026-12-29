@@ -196,11 +196,12 @@ def _host_app_argv(
     app = package.host_app
     if app is None:
         raise RuntimeError(f"{package.name}: host_app is not declared")
-    problem = config.host_app_problem(app, home)
-    resolved = config.resolve(home, app)
+    resolved, problem = config.host_app_check(app, home)
     if problem is not None or resolved is None:
         message = problem.message if problem is not None else f"{app.app} not found"
         raise FacetError("machine_cannot", message, hint=problem.fix if problem else None)
+    if resolved.location.startswith("Windows install"):
+        print(f"! {config.host_app_found_text(app, resolved)}", file=sys.stderr)
     entry = _host_arg(str(package.directory / package.entry), resolved.path)
     replacements = (
         ("{{verb}}", verb),

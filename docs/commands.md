@@ -570,7 +570,15 @@ The file is written atomically, and stdout carries only the JSON envelope.
 - `facet config list` — every known key, its application and its value.
 
 Resolution tries the config key, then the package's environment variable
-(`BLENDER_EXE` / `FREECAD_EXE`), then `PATH`.
+(`BLENDER_EXE` / `FREECAD_EXE`), then `PATH`. Under WSL it finally searches
+the app's standard Windows install folders under `/mnt/c` — Blender in
+`Program Files/Blender Foundation/Blender <version>/blender.exe`, FreeCAD in
+`Program Files/FreeCAD <version>/bin/` (`freecadcmd.exe`, then `FreeCAD.exe`)
+— probing each folder and picking the highest version that meets the
+package's minimum. A hit prints as
+`blender 5.2.0 at /mnt/c/.../blender.exe (Windows install Blender 5.2)`.
+Config, env and `PATH` keep priority and are never overridden; outside WSL
+nothing new is searched.
 
 ```console
 $ facet config set blender.path "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe" --json

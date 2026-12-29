@@ -37,10 +37,12 @@ def engine_installed_check(package: Package, home: Home) -> Check | None:
     app = package.host_app
     if app is None:
         return doctor_node.installed_check(package, home)
-    problem = config.host_app_problem(app, home)
-    if problem is None:
-        return Check(True, f"{app.app} {app.min_version}+ found")
-    return Check(False, problem.message, problem.fix)
+    path, problem = config.host_app_check(app, home)
+    if problem is not None:
+        return Check(False, problem.message, problem.fix)
+    if path is None:
+        raise RuntimeError(f"{package.name}: host_app resolved without a path")
+    return Check(True, config.host_app_found_text(app, path))
 
 
 def engine_package_doctor(
@@ -69,9 +71,11 @@ def app_doctor(
     app = package.host_app
     if app is None:
         raise RuntimeError(f"{package.name}: host_app is not declared")
-    problem = config.host_app_problem(app, home)
+    path, problem = config.host_app_check(app, home)
+    if problem is None and path is not None:
+        return [_entry(True, config.host_app_found_text(app, path), "")], None, []
     if problem is None:
-        return [_entry(True, f"{app.app} {app.min_version}+ found", "")], None, []
+        raise RuntimeError(f"{package.name}: host_app resolved without a path")
     error = FacetError("machine_cannot", problem.message, hint=problem.fix, details=problem.details)
     return [_entry(False, problem.message, problem.fix)], error, []
 

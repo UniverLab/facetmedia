@@ -50,7 +50,7 @@ under `data.facets` (`{"text": {"label": "Text", "i18n": {"es": {"label":
 ## Run
 
 `facet describe` prints `piece_example`: the capability's bundled example piece, or a minimal valid one when it ships none — the starting point for a piece file. `facet run` pulls the package when needed, runs it isolated, and writes the asset plus its record.
-Read the record, not only the asset.
+Read the record, not only the asset. On WSL, facet finds a Windows Blender or FreeCAD install on its own, after the config key, env var and `PATH`: Blender in `Program Files/Blender Foundation/Blender <version>/blender.exe`, FreeCAD in `Program Files/FreeCAD <version>/bin/` under `/mnt/c`; highest compatible wins, `facet config set` overrides.
 
 Every verb with `--json` prints one envelope on stdout:
 

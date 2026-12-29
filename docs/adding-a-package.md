@@ -1174,7 +1174,12 @@ order:
 1. the config key's value in `<home>/config.toml`, written by
    `facet config set blender.path /path/to/blender`;
 2. the `env` variable, the lab's existing convention;
-3. `PATH` (`blender`; for FreeCAD, `freecadcmd` then `freecad`).
+3. `PATH` (`blender`; for FreeCAD, `freecadcmd` then `freecad`);
+4. under WSL only, the standard Windows install folders under `/mnt/c`:
+   Blender in `Program Files/Blender Foundation/Blender <version>/blender.exe`,
+   FreeCAD in `Program Files/FreeCAD <version>/bin/` (`freecadcmd.exe`, then
+   `FreeCAD.exe`). Each folder found is probed and the highest version meeting
+   `min_version` wins; unknown versions are never chosen.
 
 `facet pull` downloads nothing and builds no environment: it resolves the
 binary, probes `<binary> --version`, and compares the first dotted version
@@ -1186,6 +1191,13 @@ found version, the minimum, and where it found the binary:
 ```text
 blender 4.0+ not found (config blender.path, env BLENDER_EXE, PATH all empty); fix: facet config set blender.path /path/to/blender
 blender 3.1 found, needs 4.0+ (config blender.path); fix: facet config set blender.path /path/to/blender
+```
+
+When the Windows folders hold only too-old copies, the failure names each
+folder with its version and keeps the same fix:
+
+```text
+blender 4.0+ not found (config blender.path, env BLENDER_EXE, PATH all empty; Windows installs: Blender 3.1 3.1.0, Blender 3.6 3.6.0; need 4.0+); fix: facet config set blender.path /path/to/blender
 ```
 
 `facet doctor` reports the same failure with the

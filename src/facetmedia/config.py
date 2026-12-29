@@ -3,7 +3,8 @@
 facet never installs Blender or FreeCAD, and never guesses: a host-app
 package names a dotted config key (``blender.path``), a person stores the
 binary's location there, and the resolver tries the config file, then the
-lab's environment variable, then ``PATH``.  A key that no host-app package in
+lab's environment variable, then ``PATH``.  Under WSL it finally searches the
+app's standard Windows install folders under ``/mnt/c``.  A key that no host-app package in
 the active registry declares is refused, so a typo fails loudly instead of
 being ignored.
 
@@ -29,10 +30,15 @@ from facetmedia.registry_types import HostApp, Registry
 
 __all__ = [
     "CONFIG_NAME",
+    "WINDOWS_INSTALLS",
+    "WINDOWS_ROOT",
     "HostAppPath",
     "HostAppProblem",
+    "WindowsCandidate",
     "config_file",
     "get_value",
+    "host_app_check",
+    "host_app_found_text",
     "host_app_installed",
     "host_app_problem",
     "known_apps",
@@ -50,6 +56,14 @@ PATH_NAMES: Final[dict[str, tuple[str, ...]]] = {
     "blender": ("blender",),
     "freecad": ("freecadcmd", "freecad"),
 }
+#: The Windows drive WSL mounts at: the root of the standard install folders.
+WINDOWS_ROOT: Final[Path] = Path("/mnt/c")
+#: The standard Windows install folders per host application: each row is a
+#: glob under ``WINDOWS_ROOT`` and the binary names tried in order inside it.
+WINDOWS_INSTALLS: Final[dict[str, tuple[str, tuple[str, ...]]]] = {
+    "blender": ("Program Files/Blender Foundation/Blender *", ("blender.exe",)),
+    "freecad": ("Program Files/FreeCAD */bin", ("freecadcmd.exe", "FreeCAD.exe")),
+}
 #: Components a version comparison pads to: 4.0 and 4.0.0 are the same version.
 VERSION_PARTS: Final[int] = 3
 
@@ -60,6 +74,16 @@ class HostAppPath:
 
     path: str
     location: str
+    version: str = ""
+
+
+@dataclass(frozen=True)
+class WindowsCandidate:
+    """One Windows install-folder hit: the folder, the binary, its probe."""
+
+    folder: str
+    path: str
+    version: str | None
 
 
 @dataclass(frozen=True)
@@ -180,19 +204,138 @@ def list_values(home: Home, registry: Registry) -> dict[str, object]:
     }
 
 
-def resolve(home: Home, app: HostApp) -> HostAppPath | None:
-    """The binary and its source: config key, then env var, then ``PATH``."""
+def _under_wsl() -> bool:
+    """Whether facet runs inside WSL: the interop device or a Microsoft kernel."""
+    if Path("/proc/sys/fs/binfmt_misc/WSLInterop").exists():
+        return True
+    try:
+        version = Path("/proc/version").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return "microsoft" in version.lower()
+
+
+def _windows_search(app: HostApp) -> tuple[HostAppPath | None, list[WindowsCandidate]]:
+    """The best Windows install-folder hit, plus every hit for the failure text."""
+    row = WINDOWS_INSTALLS.get(app.app)
+    if row is None:
+        return None, []
+    pattern, exe_names = row
+    candidates: list[WindowsCandidate] = []
+    for directory in sorted(WINDOWS_ROOT.glob(pattern)):
+        for exe in exe_names:
+            binary = directory / exe
+            if binary.is_file():
+                if directory.name.lower() == "bin":
+                    folder = directory.parent.name
+                else:
+                    folder = directory.name
+                candidates.append(WindowsCandidate(folder, str(binary), probe_version(str(binary))))
+                break
+    best: HostAppPath | None = None
+    best_version: tuple[int, ...] = ()
+    for candidate in candidates:
+        if candidate.version is None:
+            continue
+        parsed = _version_tuple(candidate.version)
+        if parsed < _version_tuple(app.min_version):
+            continue
+        if best is None or parsed > best_version:
+            best_version = parsed
+            best = HostAppPath(
+                candidate.path, f"Windows install {candidate.folder}", candidate.version
+            )
+    return best, candidates
+
+
+def _locate(home: Home, app: HostApp) -> tuple[HostAppPath | None, list[WindowsCandidate]]:
+    """The binary and its source, plus the Windows hits when nothing resolved."""
     configured = read_values(home).get(app.config_key, "")
     if configured:
-        return HostAppPath(configured, f"config {app.config_key}")
+        return HostAppPath(configured, f"config {app.config_key}"), []
     from_env = os.environ.get(app.env, "")
     if from_env:
-        return HostAppPath(from_env, f"env {app.env}")
+        return HostAppPath(from_env, f"env {app.env}"), []
     for name in PATH_NAMES.get(app.app, (app.app,)):
         found = shutil.which(name)
         if found:
-            return HostAppPath(found, "PATH")
-    return None
+            return HostAppPath(found, "PATH"), []
+    if not _under_wsl():
+        return None, []
+    return _windows_search(app)
+
+
+def resolve(home: Home, app: HostApp) -> HostAppPath | None:
+    """The binary and its source: config key, then env var, then ``PATH``.
+
+    Under WSL, the app's standard Windows install folders under ``/mnt/c``
+    are searched last; anywhere else nothing new is searched.
+    """
+    resolved, _ = _locate(home, app)
+    return resolved
+
+
+def host_app_check(app: HostApp, home: Home) -> tuple[HostAppPath | None, HostAppProblem | None]:
+    """The resolved binary or its exact failure, located exactly once.
+
+    A Windows install hit already carries its probed version; every other
+    source is probed here, so callers never probe twice.
+    """
+    fix = f"facet config set {app.config_key} /path/to/{app.app}"
+    resolved, candidates = _locate(home, app)
+    if resolved is None:
+        if candidates:
+            installs = ", ".join(
+                f"{candidate.folder} {candidate.version or 'unknown'}" for candidate in candidates
+            )
+            message = (
+                f"{app.app} {app.min_version}+ not found "
+                f"(config {app.config_key}, env {app.env}, PATH all empty; "
+                f"Windows installs: {installs}; need {app.min_version}+); fix: {fix}"
+            )
+            details: dict[str, object] = {
+                "app": app.app,
+                "locations": "windows",
+                "candidates": [
+                    {"folder": candidate.folder, "version": candidate.version}
+                    for candidate in candidates
+                ],
+            }
+            return None, HostAppProblem(message, fix, details)
+        message = (
+            f"{app.app} {app.min_version}+ not found "
+            f"(config {app.config_key}, env {app.env}, PATH all empty); fix: {fix}"
+        )
+        return None, HostAppProblem(message, fix, {"app": app.app, "locations": "none"})
+    version = resolved.version or probe_version(resolved.path)
+    if version is None:
+        message = f"{app.app} {app.min_version}+ not found ({resolved.location}); fix: {fix}"
+        return None, HostAppProblem(message, fix, {"app": app.app, "path": resolved.path})
+    if _version_tuple(version) < _version_tuple(app.min_version):
+        message = (
+            f"{app.app} {version} found, needs {app.min_version}+ ({resolved.location}); fix: {fix}"
+        )
+        return (
+            None,
+            HostAppProblem(
+                message,
+                fix,
+                {
+                    "app": app.app,
+                    "path": resolved.path,
+                    "found": version,
+                    "needs": app.min_version,
+                },
+            ),
+        )
+    return HostAppPath(resolved.path, resolved.location, version), None
+
+
+def host_app_found_text(app: HostApp, resolved: HostAppPath) -> str:
+    """The success line: a Windows install names the binary and its version."""
+    if resolved.location.startswith("Windows install"):
+        return f"{app.app} {resolved.version} at {resolved.path} ({resolved.location})"
+    return f"{app.app} {app.min_version}+ found"
 
 
 def host_app_installed(app: HostApp, home: Home) -> bool:
@@ -202,28 +345,8 @@ def host_app_installed(app: HostApp, home: Home) -> bool:
 
 def host_app_problem(app: HostApp, home: Home) -> HostAppProblem | None:
     """``None`` when the host app is usable, else the exact failure and its fix."""
-    fix = f"facet config set {app.config_key} /path/to/{app.app}"
-    resolved = resolve(home, app)
-    if resolved is None:
-        message = (
-            f"{app.app} {app.min_version}+ not found "
-            f"(config {app.config_key}, env {app.env}, PATH all empty); fix: {fix}"
-        )
-        return HostAppProblem(message, fix, {"app": app.app, "locations": "none"})
-    version = probe_version(resolved.path)
-    if version is None:
-        message = f"{app.app} {app.min_version}+ not found ({resolved.location}); fix: {fix}"
-        return HostAppProblem(message, fix, {"app": app.app, "path": resolved.path})
-    if _version_tuple(version) < _version_tuple(app.min_version):
-        message = (
-            f"{app.app} {version} found, needs {app.min_version}+ ({resolved.location}); fix: {fix}"
-        )
-        return HostAppProblem(
-            message,
-            fix,
-            {"app": app.app, "path": resolved.path, "found": version, "needs": app.min_version},
-        )
-    return None
+    _, problem = host_app_check(app, home)
+    return problem
 
 
 def probe_version(binary: str) -> str | None:
