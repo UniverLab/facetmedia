@@ -947,6 +947,13 @@ first failing class: `0` healthy; `5` `machine_cannot` (a facet check, a
 readiness check, or a package doctor check); `4` `license_not_accepted`;
 `7` `not_installed`; `9` `runner_failed` (a doctor verb crashed).
 
+A model whose licence is not accepted yet is a warning, not a failure. Its
+`licenses` and `models` rows pass and name the model with the exact
+`facet license accept <model>` command, and the same text appears in
+`warnings`. So a package whose only gap is a pending licence exits `0`
+(or `7` if it is not installed). The run that uses the model still refuses
+with `license_not_accepted` (exit 4) until it is accepted.
+
 Each facet check carries a `severity`: `error` for every check except
 `orphans`, which is `warning` when it lists orphaned environments, servers
 or models (fix `facet clean`); a warning never changes the exit code. With

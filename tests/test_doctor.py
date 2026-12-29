@@ -599,7 +599,7 @@ def test_doctor_unreadable_meminfo_fails_with_exit_5(
     assert "MemTotal" in entry["detail"]
 
 
-def test_doctor_license_gate_maps_to_exit_4_with_the_accept_fix(
+def test_doctor_pending_licence_is_a_warning_not_an_exit_4_failure(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -609,11 +609,21 @@ def test_doctor_license_gate_maps_to_exit_4_with_the_accept_fix(
 
     code = main(["doctor", "termsy.make", "--json"])
     data = _data(_envelope(capsys))
-    assert code == EXIT_LICENSE_NOT_ACCEPTED
+    # The pending licence no longer fails the doctor; the package is simply
+    # not installed yet, which is the only failure left.
+    assert code == EXIT_NOT_INSTALLED
+    assert code != EXIT_LICENSE_NOT_ACCEPTED
     entry = data["packages"]["termsy"]["readiness"]["licenses"]
-    assert entry["ok"] is False
-    assert entry["detail"] == "termsy-weights (CC-BY-NC-4.0): not accepted"
-    assert entry["fix"] == "facet license accept termsy-weights"
+    assert entry["ok"] is True
+    assert entry["detail"] == (
+        "termsy-weights (CC-BY-NC-4.0): not accepted; pending: "
+        "termsy-weights (CC-BY-NC-4.0): facet license accept termsy-weights"
+    )
+    assert entry["fix"] == ""
+    assert (
+        "model termsy-weights (CC-BY-NC-4.0) pending licence acceptance: "
+        "facet license accept termsy-weights"
+    ) in data["packages"]["termsy"]["warnings"]
 
 
 def test_doctor_missing_model_reports_needs_pull_with_the_pull_fix(
@@ -1107,11 +1117,18 @@ def test_human_output_marks_each_check_and_indents_the_fix(
     _fresh_home(monkeypatch, tmp_path, shared_python)
 
     code = main(["doctor", "termsy.make"])
-    out = capsys.readouterr().out
-    assert code == EXIT_LICENSE_NOT_ACCEPTED
+    captured = capsys.readouterr()
+    out = captured.out
+    assert code == EXIT_NOT_INSTALLED
     assert "✓ python: python" in out
-    assert "✗ licenses: termsy-weights (CC-BY-NC-4.0): not accepted" in out
-    assert "    → fix: facet license accept termsy-weights" in out
+    assert (
+        "✓ licenses: termsy-weights (CC-BY-NC-4.0): not accepted; pending: "
+        "termsy-weights (CC-BY-NC-4.0): facet license accept termsy-weights"
+    ) in out
+    assert (
+        "warning: model termsy-weights (CC-BY-NC-4.0) pending licence acceptance: "
+        "facet license accept termsy-weights"
+    ) in captured.err
     assert "✗ installed:" in out
     assert "    → fix: facet pull termsy" in out
 
