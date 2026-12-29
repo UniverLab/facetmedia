@@ -854,11 +854,21 @@ same three sources, so a host whose driver keeps the binary off `PATH` still
 reports the GPU's name, total and used VRAM instead of `none`, and a package
 that requires a GPU no longer refuses for want of one it has. A card found
 through the WSL2 route reports its name with a ` (WSL2)` suffix and zero used
-VRAM. For such an AMD card the package's server and runner get `HSA_ENABLE_DXG_DETECTION=1`,
-`ROCPROFILER_REGISTER_ENABLED=0` and the library directories added to `LD_LIBRARY_PATH`.
-`doctor` and `facet pull` refuse before any download when `librocdxg.so`, `libatomic.so.1`,
-`/dev/dxg` or `libdxcore.so` is missing, and name the fix: install the package once as the
-machine owner, or unpack it into a folder and point `FACET_ROCDXG_LIB` at it. The plan reads the GPU only when a
+VRAM. For an AMD card found through WSL2 the package's server and runner get
+`HSA_ENABLE_DXG_DETECTION=1` and `ROCPROFILER_REGISTER_ENABLED=0`, and `LD_LIBRARY_PATH`
+keeps its value and appends the directories named by `FACET_ROCDXG_LIB` (a list
+separated by colons, when set), `/opt/rocm/lib` and `/usr/lib/wsl/lib`, the ones that
+exist. Any other machine gets its environment unchanged. `doctor` and `facet pull`
+refuse before any download when `librocdxg.so` or `libatomic.so.1` cannot be found,
+or when `/dev/dxg` or `libdxcore.so` is missing or unreadable, and name the fix:
+for `librocdxg.so`, the machine owner runs `wget https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb && sudo dpkg -i rocdxg-roct_1.2.2_amd64.deb`,
+or, without root, unpacks that `.deb` with `dpkg -x` into a folder and sets
+`FACET_ROCDXG_LIB` to its `opt/rocm/lib`; for `libatomic.so.1`, the machine owner runs
+`sudo apt install libatomic1`, or, without root, runs `apt-get download libatomic1`,
+unpacks it with `dpkg -x` into a folder and adds its `usr/lib/x86_64-linux-gnu` to
+`FACET_ROCDXG_LIB`; for the device and `libdxcore.so`, run `wsl --update` in Windows
+and update the AMD driver. facet never downloads, installs or uses `sudo` for these
+libraries. The plan reads the GPU only when a
 package in it needs one. A probe that gets no answer from `nvidia-smi` within two
 seconds reads as no usable answer yet, not as no NVIDIA GPU. For the next sixty
 seconds `doctor` and the plan say `nvidia-smi gave no usable answer yet` (with the

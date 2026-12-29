@@ -950,6 +950,13 @@ On an AMD machine a package that does not list `amd` is refused with
 no `[engine.server.amd]` is refused with `<package> has no [engine.server.amd]
 for AMD GPUs yet`.
 
+On WSL2 with an AMD card, the server and the runner also get `HSA_ENABLE_DXG_DETECTION=1`
+and `ROCPROFILER_REGISTER_ENABLED=0`, and their library path gains the ROCm and WSL
+library directories. The package's own code does not need to set either variable. The
+machine's requirements (`librocdxg.so`, `libatomic.so.1`, `/dev/dxg`, `libdxcore.so`)
+are checked by `doctor` and `facet pull` before any download; see
+[commands](commands.md).
+
 ## Source engine
 
 Some tools ship Python code that is not pip-installable and serves no API:
