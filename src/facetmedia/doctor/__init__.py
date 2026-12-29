@@ -393,7 +393,11 @@ def _wsl_amd_libs(package: Package) -> Check:
     error = server_amd.check_wsl_amd_libs()
     if error is not None:
         return Check(False, error.message, "", error)
-    return Check(True, "librocdxg, libdxcore, libatomic and /dev/dxg are present")
+    detail = "librocdxg, libdxcore, libatomic and /dev/dxg are present"
+    note = server_amd.launch_note(package)
+    if note:
+        detail += "; " + note
+    return Check(True, detail)
 
 
 def _installed(package: Package, home: Home) -> Check:

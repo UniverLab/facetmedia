@@ -666,7 +666,8 @@ def _launch_server(
     server = inv.package.server
     if server is None:
         raise RuntimeError(f"{inv.package.name}: server is not declared")
-    argv = [_substitute(token, ((PORT_TOKEN, str(port)),)) for token in server.launch]
+    tokens = (*server.launch, *server_amd.extra_launch(inv.package))
+    argv = [_substitute(token, ((PORT_TOKEN, str(port)),)) for token in tokens]
     checkout = env_module.server_dir(inv.package, inv.home)
     env_vars = _server_env(inv, port)
     logger.info("server: %s (cwd %s)", " ".join(argv), checkout)

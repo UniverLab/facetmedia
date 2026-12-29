@@ -149,6 +149,22 @@ def is_wsl_amd(package: Package) -> bool:
     return card is not None and card.vendor == AMD and card.wsl
 
 
+def extra_launch(package: Package) -> tuple[str, ...]:
+    """The WSL2 AMD extra launch arguments, or ``()`` on any other machine."""
+    server = package.server
+    if server is None or not is_wsl_amd(package):
+        return ()
+    return server.wsl_launch_extra
+
+
+def launch_note(package: Package) -> str:
+    """One line naming the extra launch arguments, or ``""`` when none apply."""
+    extra = extra_launch(package)
+    if not extra:
+        return ""
+    return "the server starts with extra arguments: " + " ".join(extra)
+
+
 def lib_dirs() -> list[str]:
     """The existing library directories the WSL2 AMD runtime searches, in order.
 
