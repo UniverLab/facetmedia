@@ -63,6 +63,7 @@ class PlanEntry:
     forced: bool = False
     locked_flows: tuple[dict[str, Any], ...] = ()
     commercial_caps: tuple[dict[str, str], ...] = ()
+    launch: str = ""
 
     @property
     def name(self) -> str:
@@ -217,6 +218,7 @@ def decide(package: Package, home: Home, machine: Machine) -> PlanEntry:
         commercial_caps=tuple(
             locked.commercial_caps(package.models, locked.accepted_map(package.models))
         ),
+        launch=env.server_amd.launch_note(package),
     )
     reason = requirement_reason(package, machine, home)
     if reason:
@@ -598,6 +600,9 @@ def confirm_prompt(count: int) -> str:
 def _print_plan(entries: list[PlanEntry]) -> None:
     if theme.styled():
         theme.console().print(_plan_table(entries))
+        for entry in entries:
+            if entry.launch:
+                theme.console().print(entry.launch)
         _print_locked(entries)
         return
     for entry in entries:
@@ -608,6 +613,9 @@ def _print_plan(entries: list[PlanEntry]) -> None:
             f"models {_models_text(entry.model_download_bytes)}  "
             f"{state}: {entry.reason}{experimental}"
         )
+    for entry in entries:
+        if entry.launch:
+            print(entry.launch)
     _print_locked(entries)
 
 

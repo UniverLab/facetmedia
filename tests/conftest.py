@@ -11,6 +11,7 @@ from typing import Any, NoReturn
 import pytest
 import uv
 
+from facetmedia import probes_wsl
 from facetmedia.home import Home
 from tests.registry_server import FakeGitHub
 
@@ -326,6 +327,17 @@ def _facet_home_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shared_pyth
     # No test may reach the network by accident: the update check is off unless
     # a test deletes this variable to exercise it against a fake server.
     monkeypatch.setenv("FACET_NO_UPDATE_CHECK", "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_wsl_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neutralise the WSL2 display-adapter route for every test.
+
+    This lab box is WSL2 with a real GPU, so without this the probes would
+    spawn the DXCore child in tests that fake an empty sysfs tree. The
+    route's own tests live in tests/test_probes_wsl.py and call around this.
+    """
+    monkeypatch.setattr(probes_wsl, "adapters", lambda: [])
 
 
 @pytest.fixture

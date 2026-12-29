@@ -950,6 +950,30 @@ On an AMD machine a package that does not list `amd` is refused with
 no `[engine.server.amd]` is refused with `<package> has no [engine.server.amd]
 for AMD GPUs yet`.
 
+On WSL2 with an AMD card, the server and the runner also get `HSA_ENABLE_DXG_DETECTION=1`
+and `ROCPROFILER_REGISTER_ENABLED=0`, and their library path gains the ROCm and WSL
+library directories. The package's own code does not need to set either variable. The
+machine's requirements (`librocdxg.so`, `libatomic.so.1`, `/dev/dxg`, `libdxcore.so`)
+are checked by `doctor` and `facet pull` before any download; see
+[commands](commands.md).
+
+Under WSL2 an AMD card can hang instead of reporting out of memory, so the
+server may need to start leaving VRAM unused. A package says so with an
+optional `wsl_launch_extra` list on `[engine.server]`:
+
+```toml
+[engine.server]
+wsl_launch_extra = ["--reserve-vram", "20"]   # optional, defaults to []
+```
+
+The entries are appended after `launch` only when the chosen GPU is an AMD
+card reported through WSL2; on any other machine the launch argv is
+unchanged. The `{{port}}` token is substituted in these entries too.
+`facet registry validate` rejects a non-list or non-string entries, and the
+list is read at every start, so editing it applies at the next start without
+rebuilding. `facet pull --plan` and `doctor` name the extra arguments when
+they apply.
+
 ## Source engine
 
 Some tools ship Python code that is not pip-installable and serves no API:

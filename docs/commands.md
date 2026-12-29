@@ -844,13 +844,31 @@ verified runtime the host cannot execute is not pull-fixable. An installed
 `python-env` or `node` package whose files changed in the registry since
 the pull reports under `installed` as `the package's files changed in the
 registry since it was installed`, with the fix `facet pull <package>`.
-None of these gates a run by itself. The `gpu` check reads two sources: the
+None of these gates a run by itself. The `gpu` check reads three sources: the
 NVIDIA `nvidia-smi` binary on `PATH` (or, on WSL2, the driver's own
-`/usr/lib/wsl/lib/nvidia-smi` when `PATH` misses it), and the amdgpu sysfs
-under `/sys/class/drm`. `doctor` and the plan read the same two sources, so a
-host whose driver keeps the binary off `PATH` still reports the GPU's name,
-total and used VRAM instead of `none`, and a package that requires a GPU no
-longer refuses for want of one it has. The plan reads the GPU only when a
+`/usr/lib/wsl/lib/nvidia-smi` when `PATH` misses it), the amdgpu sysfs
+under `/sys/class/drm`, and, on WSL2 only when sysfs finds no AMD card, the
+display adapters listed through `/usr/lib/wsl/lib/libdxcore.so` (falling back
+to the Windows display-adapter registry key). `doctor` and the plan read the
+same three sources, so a host whose driver keeps the binary off `PATH` still
+reports the GPU's name, total and used VRAM instead of `none`, and a package
+that requires a GPU no longer refuses for want of one it has. A card found
+through the WSL2 route reports its name with a ` (WSL2)` suffix and zero used
+VRAM. For an AMD card found through WSL2 the package's server and runner get
+`HSA_ENABLE_DXG_DETECTION=1` and `ROCPROFILER_REGISTER_ENABLED=0`, and `LD_LIBRARY_PATH`
+keeps its value and appends the directories named by `FACET_ROCDXG_LIB` (a list
+separated by colons, when set), `/opt/rocm/lib` and `/usr/lib/wsl/lib`, the ones that
+exist. Any other machine gets its environment unchanged. `doctor` and `facet pull`
+refuse before any download when `librocdxg.so` or `libatomic.so.1` cannot be found,
+or when `/dev/dxg` or `libdxcore.so` is missing or unreadable, and name the fix:
+for `librocdxg.so`, the machine owner runs `wget https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb && sudo dpkg -i rocdxg-roct_1.2.2_amd64.deb`,
+or, without root, unpacks that `.deb` with `dpkg -x` into a folder and sets
+`FACET_ROCDXG_LIB` to its `opt/rocm/lib`; for `libatomic.so.1`, the machine owner runs
+`sudo apt install libatomic1`, or, without root, runs `apt-get download libatomic1`,
+unpacks it with `dpkg -x` into a folder and adds its `usr/lib/x86_64-linux-gnu` to
+`FACET_ROCDXG_LIB`; for the device and `libdxcore.so`, run `wsl --update` in Windows
+and update the AMD driver. facet never downloads, installs or uses `sudo` for these
+libraries. The plan reads the GPU only when a
 package in it needs one. A probe that gets no answer from `nvidia-smi` within two
 seconds reads as no usable answer yet, not as no NVIDIA GPU. For the next sixty
 seconds `doctor` and the plan say `nvidia-smi gave no usable answer yet` (with the
@@ -884,6 +902,7 @@ ascii (installed):
   ✓ disk: free 635.44 GB, need 0.00 GB (1.01 GB already installed)
   ✓ gpu: none
   ✓ host_libs: the package needs no host libraries
+  ✓ wsl_amd_libs: not a WSL2 AMD package
   ✓ installed: installed at /tmp/opencode/facet-docs/envs/ascii/0.1.0
   ✓ licenses: no model requires acceptance
   ✓ secrets: no secrets declared
@@ -901,6 +920,7 @@ ffmpeg (installed):
   ✓ disk: free 635.43 GB, need 0.00 GB (1.01 GB already installed)
   ✓ gpu: none
   ✓ host_libs: the package needs no host libraries
+  ✓ wsl_amd_libs: not a WSL2 AMD package
   ✓ installed: installed at /tmp/opencode/facet-docs/envs/ffmpeg/0.1.0
   ✓ licenses: no model requires acceptance
   ✓ secrets: no secrets declared

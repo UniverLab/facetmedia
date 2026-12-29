@@ -216,6 +216,7 @@ class Server:
     timeout_s: int = 120
     env: tuple[tuple[str, str], ...] = ()
     amd: AmdBuild | None = None
+    wsl_launch_extra: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
