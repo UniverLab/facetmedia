@@ -354,19 +354,18 @@ def _with_artifacts(report: dict[str, object], artifact_bytes: int) -> dict[str,
 def _pull_host_app(
     package: Package, home: Home, env_dir: Path, started: float
 ) -> dict[str, object]:
-    """The ``host-app`` engine's pull: locate and verify, never install.
-
-    Nothing is downloaded and no environment is built; a direct call re-checks
-    what the preflight gate already reported.
-    """
+    """The ``host-app`` engine's pull: locate and verify, never install; a
+    direct call re-checks what the preflight gate already reported."""
     app = package.host_app
     if app is None:
         raise RuntimeError(f"{package.name}: host_app is not declared")
-    problem = config_module.host_app_problem(app, home)
+    path, problem = config_module.host_app_check(app, home)
     if problem is not None:
         raise FacetError(
             "machine_cannot", problem.message, hint=problem.fix, details=problem.details
         )
+    if path is not None and path.location.startswith("Windows install"):
+        print(config_module.host_app_found_text(app, path), file=sys.stderr)
     return {
         "package": package.name,
         "version": package.version,

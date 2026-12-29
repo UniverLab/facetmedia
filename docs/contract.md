@@ -250,6 +250,7 @@ real run and absent for a dry run:
   "posts": [{"id": "at://…", "url": "https://…"}],
   "target": "at://…",                  // optional: the post this post points at (a repost, quote, or reshare); omitted when the post points at nothing. posts[0].id stays the id of the sent post itself, never the target
   "caption_sha256": "…",               // optional: SHA-256 of the caption the package sent, as 64 lowercase hex characters; facet stores it and passes it to the read-back, and never computes or compares it. Omitted when the package returns none
+  "warnings": ["thumbnail upload failed"], // optional: the parts of the send that failed, as the runner's post.warnings named them, with secret values masked; omitted when there are none. A re-check keeps them in data.warnings
   "sources": [                        // the assets the post carried
     {"path": "card.png", "id": "sha256:…", "generated": false}
   ],

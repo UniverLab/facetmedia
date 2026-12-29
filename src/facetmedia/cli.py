@@ -433,6 +433,10 @@ def _announce_run(data: dict[str, object]) -> None:
             print("nothing sent")
         return
     print(f"out {data.get('out_dir')}")
+    if data.get("sent") is True and not processing:
+        published = post.published_summary(data)
+        if published is not None:
+            print(published)
     if processing:
         print("the upload is still being processed; run facet check on the receipt later")
 

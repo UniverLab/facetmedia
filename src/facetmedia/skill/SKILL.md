@@ -50,7 +50,7 @@ under `data.facets` (`{"text": {"label": "Text", "i18n": {"es": {"label":
 ## Run
 
 `facet describe` prints `piece_example`: the capability's bundled example piece, or a minimal valid one when it ships none — the starting point for a piece file. `facet run` pulls the package when needed, runs it isolated, and writes the asset plus its record.
-Read the record, not only the asset.
+Read the record, not only the asset. On WSL, facet finds a Windows Blender or FreeCAD install on its own, after the config key, env var and `PATH`: Blender in `Program Files/Blender Foundation/Blender <version>/blender.exe`, FreeCAD in `Program Files/FreeCAD <version>/bin/` under `/mnt/c`; highest compatible wins, `facet config set` overrides.
 
 Every verb with `--json` prints one envelope on stdout:
 
@@ -113,7 +113,7 @@ and the network may keep it as a draft or private. Follow these rules:
   private or `processing` post published. When a send or read-back answers
   `processing`, `verified_at` stays `null` and `facet check <receipt>`
   settles it later (`data.settled: false` with a `still processing` warning
-  for up to 24 hours, then `unknown` on timeout).
+  for up to 24 hours, then `unknown` on timeout). Name each receipt `warnings` item.
 - **Credentials are the person's.** Tell them what to create in the account
   and which `facet secret set <package> <name>` or `facet auth <package>` to run — in their own terminal (`facet auth` alone opens the guided single-choice menu, see **Auth** above). Never ask for a secret in the conversation and
   never pass one to `facet secret set` yourself; check with `facet doctor`.

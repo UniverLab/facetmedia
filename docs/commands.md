@@ -570,7 +570,15 @@ The file is written atomically, and stdout carries only the JSON envelope.
 - `facet config list` — every known key, its application and its value.
 
 Resolution tries the config key, then the package's environment variable
-(`BLENDER_EXE` / `FREECAD_EXE`), then `PATH`.
+(`BLENDER_EXE` / `FREECAD_EXE`), then `PATH`. Under WSL it finally searches
+the app's standard Windows install folders under `/mnt/c` — Blender in
+`Program Files/Blender Foundation/Blender <version>/blender.exe`, FreeCAD in
+`Program Files/FreeCAD <version>/bin/` (`freecadcmd.exe`, then `FreeCAD.exe`)
+— probing each folder and picking the highest version that meets the
+package's minimum. A hit prints as
+`blender 5.2.0 at /mnt/c/.../blender.exe (Windows install Blender 5.2)`.
+Config, env and `PATH` keep priority and are never overridden; outside WSL
+nothing new is searched.
 
 ```console
 $ facet config set blender.path "/mnt/c/Program Files/Blender Foundation/Blender 4.2/blender.exe" --json
@@ -1118,7 +1126,13 @@ The receipt names the network, the account, the post ids and URLs, the state
 the network answered (`published`, `draft`, `private`, `scheduled`,
 `processing`, or `unknown` when the network forbids read-back), the
 source assets with their record hashes, the cost as the runner reported it,
-and `sent_at`/`verified_at` as ISO 8601 in UTC. Verification reads the post
+and `sent_at`/`verified_at` as ISO 8601 in UTC. A part of the send that failed
+(a thumbnail, a playlist, a caption) is kept in the receipt's `warnings` list,
+present only when there is one. Each warning is printed to stderr as
+`! <warning>`, written to the run log, and listed in the send's `--json`
+`data.warnings`; secret values in the text are masked first. The summary line
+then reads `published with N warning(s)` instead of `published`, so a part
+that failed is never reported as a clean publish. Verification reads the post
 back: it passes only when the state and the media count match, so a post the
 network holds as a draft is never reported as published, while a network that
 forbids read-back passes when both `run` and `verify` answer `unknown`.

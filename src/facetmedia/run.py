@@ -610,9 +610,14 @@ def _send_and_place(
             details["warnings"] = _merged_warnings(warnings, details.get("warnings"))
             enriched = FacetError(enriched.code, enriched.message, enriched.hint, details)
         raise _salvaged(job, temp_dir, preview, outcome, carried, enriched) from None
+    post_warnings = _masked_post_warnings(job, facts)
+    facts["warnings"] = post_warnings
+    for text in post_warnings:
+        print(f"! {text}", file=sys.stderr)
+        logger.info("%s", text)
     sent_at = post.now()
     verdict, failure, read_back_warnings, measured = _read_back(inv, job, models, facts, carried)
-    all_warnings = [*warnings, *read_back_warnings]
+    all_warnings = [*warnings, *post_warnings, *read_back_warnings]
     if failure is None and "processing" in (facts["state"], measured.get("state")):
         receipt = post.processing_receipt(facts, carried, sent_at=sent_at)
         processing_verdict = VerifyResult(
@@ -640,6 +645,15 @@ def _send_and_place(
             err = FacetError(err.code, err.message, err.hint, details)
         raise err
     return records, all_warnings
+
+
+def _masked_post_warnings(job: RunJob, facts: Mapping[str, object]) -> list[str]:
+    """The run result's post warnings with every stored secret value masked."""
+    values = secrets.mask_values(job.home, job.package)
+    texts = facts.get("warnings")
+    if not isinstance(texts, list):
+        return []
+    return [secrets.mask(str(text), values) for text in texts]
 
 
 def _salvaged(

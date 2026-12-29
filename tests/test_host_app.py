@@ -286,6 +286,12 @@ def _error(envelope: dict[str, object]) -> dict[str, object]:
     return error
 
 
+@pytest.fixture(autouse=True)
+def _no_windows_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep these classic tests hermetic: no test here touches the Windows tree."""
+    monkeypatch.setattr(config_module, "_under_wsl", lambda: False)
+
+
 # --- validate: the host-app declaration and its rejections.
 
 

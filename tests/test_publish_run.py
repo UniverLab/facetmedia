@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 from collections.abc import Iterator
@@ -1340,3 +1341,150 @@ def test_check_settles_processing_receipt_and_keeps_the_caption_hash(
     assert after["state"] == "draft"
     assert after["caption_sha256"] == CAPTION_HASH
     assert verify_requests[-1]["post"]["caption_sha256"] == CAPTION_HASH
+
+
+# --- warnings a sent post carries: kept, printed, logged and masked.
+
+
+THUMBNAIL = "thumbnail upload failed"
+
+
+@pytest.fixture
+def warned(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """A send whose post reports one failed part, as the runner would."""
+    monkeypatch.setenv("FIXTURE_POST_WARNINGS", json.dumps([THUMBNAIL]))
+    return monkeypatch
+
+
+def _outcome(capsys: pytest.CaptureFixture[str]) -> tuple[dict[str, Any], str]:
+    """The ``--json`` envelope and the stderr of the same call."""
+    captured = capsys.readouterr()
+    envelope: Any = json.loads(captured.out)
+    assert isinstance(envelope, dict)
+    return envelope, captured.err
+
+
+def test_post_warnings_reach_the_receipt_stderr_envelope_and_log(
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    warned: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    caplog.set_level(logging.INFO, logger="facetmedia")
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    envelope, err = _outcome(capsys)
+    assert envelope["data"]["warnings"] == [THUMBNAIL]
+    assert f"! {THUMBNAIL}" in err
+    assert _receipt(out / "talk.post.json")["warnings"] == [THUMBNAIL]
+    assert any(record.getMessage() == THUMBNAIL for record in caplog.records)
+
+
+def test_a_human_send_says_published_with_the_warning_count(
+    capsys: pytest.CaptureFixture[str],
+    warned: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    assert _send(piece, tmp_path / "out", "--yes") == EXIT_OK
+    captured = capsys.readouterr()
+    assert f"! {THUMBNAIL}" in captured.err
+    assert "published with 1 warning(s)" in captured.out.splitlines()
+
+
+def test_a_send_without_warnings_is_unchanged(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes") == EXIT_OK
+    captured = capsys.readouterr()
+    assert "published" in captured.out.splitlines()
+    assert "warning" not in captured.err
+    assert "warnings" not in _receipt(out / "talk.post.json")
+
+
+def test_a_send_without_warnings_has_no_warnings_in_the_envelope(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    assert _send(piece, tmp_path / "out", "--yes", "--json") == EXIT_OK
+    envelope, _err = _outcome(capsys)
+    assert "warnings" not in envelope["data"]
+
+
+def test_a_secret_value_in_a_post_warning_is_masked_everywhere(
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    caplog.set_level(logging.INFO, logger="facetmedia")
+    monkeypatch.setenv("FIXTURE_POST_WARNINGS", json.dumps([f"login with {SECRET} failed"]))
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    envelope, err = _outcome(capsys)
+    masked = "login with *** failed"
+    assert envelope["data"]["warnings"] == [masked]
+    assert f"! {masked}" in err
+    assert _receipt(out / "talk.post.json")["warnings"] == [masked]
+    assert SECRET not in err
+    assert SECRET not in (out / "talk.post.json").read_text(encoding="utf-8")
+    assert all(SECRET not in record.getMessage() for record in caplog.records)
+    assert any(record.getMessage() == masked for record in caplog.records)
+
+
+def test_check_keeps_the_receipts_warnings(
+    capsys: pytest.CaptureFixture[str],
+    warned: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+) -> None:
+    out = tmp_path / "out"
+    assert _send(piece, out, "--yes", "--json") == EXIT_OK
+    capsys.readouterr()
+    assert main(["check", str(out / "talk.post.json"), "--json"]) == EXIT_OK
+    envelope, _err = _outcome(capsys)
+    assert envelope["data"]["warnings"] == [THUMBNAIL]
+    assert _receipt(out / "talk.post.json")["warnings"] == [THUMBNAIL]
+
+
+@pytest.mark.parametrize("bad", ["thumbnail failed", {"part": "thumbnail"}, [1], [None]])
+def test_a_malformed_post_warnings_value_is_refused(
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    facet_home: Path,
+    piece: Path,
+    bad: object,
+) -> None:
+    monkeypatch.setenv("FIXTURE_POST_WARNINGS", json.dumps(bad))
+    code = _send(piece, tmp_path / "out", "--yes", "--json")
+    envelope, _err = _outcome(capsys)
+    assert code == EXIT_RUNNER_FAILED
+    assert (
+        "the run result's post warnings are not a list of strings" in envelope["error"]["message"]
+    )
+
+
+def test_parse_post_keeps_a_list_of_warnings(tmp_path: Path) -> None:
+    result: dict[str, object] = {
+        "post": {
+            "network": "bluesky",
+            "account": "lab.test",
+            "state": "published",
+            "posts": [{"id": "at://x", "url": "https://example.test/x"}],
+            "warnings": [THUMBNAIL],
+        }
+    }
+    assert parse_post(result, tmp_path)["warnings"] == [THUMBNAIL]
