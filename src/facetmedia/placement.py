@@ -122,7 +122,7 @@ def record_spec(
         seed=asset.seed,
         inputs=tuple(asset.inputs),
         verification=_verification(verdicts.get(asset.file)),
-        license=license_section(job.package, job.accepted),
+        license=license_section(job.package, job.used, job.accepted),
         input_entries=job.input_entries,
     )
 
@@ -232,11 +232,11 @@ def _existing_result(out_dir: Path) -> FacetError:
 
 
 def license_section(
-    package: Package, accepted: Sequence[Mapping[str, object]]
+    package: Package, used: Sequence[Model], accepted: Sequence[Mapping[str, object]]
 ) -> dict[str, object]:
     return {
         "tools": [{"subject": lic.subject, "spdx": lic.spdx} for lic in package.licenses],
-        "models": [_model_license(model) for model in package.models],
+        "models": [_model_license(model) for model in used],
         "accepted": [dict(entry) for entry in accepted],
     }
 

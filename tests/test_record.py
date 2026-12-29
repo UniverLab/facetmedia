@@ -13,6 +13,7 @@ import pytest
 
 from facetmedia.contract import FacetError
 from facetmedia.home import Home
+from facetmedia.placement import license_section
 from facetmedia.record import (
     RecordSpec,
     asset_id,
@@ -24,6 +25,7 @@ from facetmedia.record import (
     verify_integrity,
     write_record,
 )
+from facetmedia.registry_types import License, Model, Package, Requirements
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 GOLDEN = Path(__file__).resolve().parent / "golden" / "record" / "intro.facet.json"
@@ -505,3 +507,107 @@ def test_relative_value_leaves_long_text_but_relativises_directory(
     assert isinstance(params, dict)
     assert params["long"] == long_text
     assert not Path(str(params["dir"])).is_absolute()
+
+
+def _licence_models() -> tuple[Model, Model]:
+    apache = Model(
+        id="a-model",
+        spdx="Apache-2.0",
+        commercial_use=True,
+        requires_acceptance=False,
+        bytes=8,
+        terms_url="https://example.com/a",
+    )
+    non_commercial = Model(
+        id="b-model",
+        spdx="CC-BY-NC-4.0",
+        commercial_use=False,
+        requires_acceptance=True,
+        bytes=9,
+        commercial_cap="non-commercial only",
+        terms_url="https://example.com/b",
+    )
+    return apache, non_commercial
+
+
+def _licence_package(directory: Path, models: tuple[Model, ...]) -> Package:
+    return Package(
+        name="duo",
+        version="0.1.0",
+        requires_facet=">=0.1",
+        protocol=1,
+        provider="test",
+        tool_name="duo",
+        description="two-model package",
+        facet="0.1.0",
+        engine_type="test",
+        python="3.12",
+        transport_type="test",
+        entry="run",
+        invocation_template="run",
+        requirements=Requirements(),
+        directory=directory,
+        licenses=(License(subject="duo", spdx="MIT"),),
+        models=models,
+    )
+
+
+def _stored_licence(asset_dir: Path, section: object) -> dict[str, object]:
+    assert isinstance(section, dict)
+    spec = dataclasses.replace(_spec(asset_dir), license=section)
+    stored = build_record(asset_dir / "intro.wav", spec, created=CREATED)
+    licence = stored["license"]
+    assert isinstance(licence, dict)
+    return licence
+
+
+def test_licence_lists_only_the_model_the_run_used(asset_dir: Path) -> None:
+    apache, non_commercial = _licence_models()
+    package = _licence_package(asset_dir, (apache, non_commercial))
+    accepted = [
+        {"model": "a-model", "spdx": "Apache-2.0", "by": "me", "at": CREATED, "method": "cli"}
+    ]
+    section = license_section(package, [apache], accepted)
+    assert section["models"] == [
+        {
+            "id": "a-model",
+            "spdx": "Apache-2.0",
+            "commercial_use": True,
+            "commercial_cap": "",
+            "requires_acceptance": False,
+            "terms_url": "https://example.com/a",
+        }
+    ]
+    assert section["accepted"] == accepted
+    ordered = license_section(package, [non_commercial, apache], [])
+    assert isinstance(ordered["models"], list)
+    assert [entry["id"] for entry in ordered["models"]] == ["b-model", "a-model"]
+    licence = _stored_licence(asset_dir, section)
+    assert isinstance(licence["models"], list)
+    assert [entry["id"] for entry in licence["models"]] == ["a-model"]
+    assert licence["commercial_use"] is True
+    assert licence["accepted"] == accepted
+
+
+def test_licence_lists_a_used_non_commercial_model(asset_dir: Path) -> None:
+    apache, non_commercial = _licence_models()
+    package = _licence_package(asset_dir, (apache, non_commercial))
+    accepted = [
+        {"model": "b-model", "spdx": "CC-BY-NC-4.0", "by": "me", "at": CREATED, "method": "cli"}
+    ]
+    section = license_section(package, [non_commercial], accepted)
+    licence = _stored_licence(asset_dir, section)
+    assert isinstance(licence["models"], list)
+    assert [entry["id"] for entry in licence["models"]] == ["b-model"]
+    assert licence["commercial_use"] is False
+    assert licence["accepted"] == accepted
+
+
+def test_licence_with_no_used_model_lists_no_model(asset_dir: Path) -> None:
+    apache, non_commercial = _licence_models()
+    package = _licence_package(asset_dir, (apache, non_commercial))
+    section = license_section(package, [], [])
+    licence = _stored_licence(asset_dir, section)
+    assert licence["models"] == []
+    assert licence["commercial_use"] is True
+    assert licence["accepted"] == []
