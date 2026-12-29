@@ -844,13 +844,17 @@ verified runtime the host cannot execute is not pull-fixable. An installed
 `python-env` or `node` package whose files changed in the registry since
 the pull reports under `installed` as `the package's files changed in the
 registry since it was installed`, with the fix `facet pull <package>`.
-None of these gates a run by itself. The `gpu` check reads two sources: the
+None of these gates a run by itself. The `gpu` check reads three sources: the
 NVIDIA `nvidia-smi` binary on `PATH` (or, on WSL2, the driver's own
-`/usr/lib/wsl/lib/nvidia-smi` when `PATH` misses it), and the amdgpu sysfs
-under `/sys/class/drm`. `doctor` and the plan read the same two sources, so a
-host whose driver keeps the binary off `PATH` still reports the GPU's name,
-total and used VRAM instead of `none`, and a package that requires a GPU no
-longer refuses for want of one it has. The plan reads the GPU only when a
+`/usr/lib/wsl/lib/nvidia-smi` when `PATH` misses it), the amdgpu sysfs
+under `/sys/class/drm`, and, on WSL2 only when sysfs finds no AMD card, the
+display adapters listed through `/usr/lib/wsl/lib/libdxcore.so` (falling back
+to the Windows display-adapter registry key). `doctor` and the plan read the
+same three sources, so a host whose driver keeps the binary off `PATH` still
+reports the GPU's name, total and used VRAM instead of `none`, and a package
+that requires a GPU no longer refuses for want of one it has. A card found
+through the WSL2 route reports its name with a ` (WSL2)` suffix and zero used
+VRAM. The plan reads the GPU only when a
 package in it needs one. A probe that gets no answer from `nvidia-smi` within two
 seconds reads as no usable answer yet, not as no NVIDIA GPU. For the next sixty
 seconds `doctor` and the plan say `nvidia-smi gave no usable answer yet` (with the

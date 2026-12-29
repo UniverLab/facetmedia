@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from facetmedia import probes_wsl
 from facetmedia.contract import FacetError
 from facetmedia.registry_types import GPU_VENDORS, Package
 
@@ -61,6 +62,8 @@ class Gpu:
     name: str
     total_mib: int
     used_mib: int
+    #: True when the card came from the WSL2 display-adapter route, not sysfs.
+    wsl: bool = False
 
     @property
     def free_mib(self) -> int:
@@ -70,6 +73,8 @@ class Gpu:
     def line(self) -> str:
         """The ``name, total MiB, used MiB`` shape ``gpu_info()`` reports."""
         name = self.name.replace(",", ";")
+        if self.wsl:
+            name = f"{name} (WSL2)"
         return f"{name}, {self.total_mib} MiB, {self.used_mib} MiB"
 
 
@@ -204,7 +209,7 @@ def _amd_gpus() -> list[Gpu]:
     try:
         entries = sorted(SYSFS_ROOT.iterdir())
     except OSError:
-        return []
+        entries = []
     found: list[Gpu] = []
     for entry in entries:
         if CARD_RE.match(entry.name) is None:
@@ -212,6 +217,24 @@ def _amd_gpus() -> list[Gpu]:
         card = _amd_card(entry / "device")
         if card is not None:
             found.append(card)
+    if not found and probes_wsl.is_wsl2():
+        found.extend(_wsl_amd_gpus())
+    return found
+
+
+def _wsl_amd_gpus() -> list[Gpu]:
+    """The discrete AMD display adapters WSL2 reports, or ``[]``.
+
+    Neither route reports used memory, so ``used_mib`` is 0; the card is
+    still reported either way.
+    """
+    found: list[Gpu] = []
+    for adapter in probes_wsl.adapters():
+        if adapter.vendor != int(AMD_VENDOR_ID, 16):
+            continue
+        if adapter.mem_bytes < AMD_MIN_BYTES:
+            continue
+        found.append(Gpu(AMD, adapter.name, adapter.mem_bytes // MIB_BYTES, 0, wsl=True))
     return found
 
 
