@@ -293,7 +293,8 @@ def _read_back_post(
         )
         outcome = runner.call(invocation, "verify", request)
         measured = post.parse_read_back(outcome.result, temp_dir)
-        warnings = list(outcome.warnings)
+        kept = receipt.get("warnings")
+        warnings = [*(kept if isinstance(kept, list) else []), *outcome.warnings]
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
     thresholds = dict(capability.thresholds) if capability is not None else {}

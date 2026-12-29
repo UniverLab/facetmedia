@@ -24,7 +24,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from facetmedia import home as home_module
 from facetmedia import record, runner
@@ -52,6 +52,7 @@ __all__ = [
     "post_refs",
     "post_section",
     "processing_receipt",
+    "published_summary",
     "receipt_caption_hash",
     "receipt_name",
     "receipt_path",
@@ -183,6 +184,26 @@ def receipt_target(receipt: Mapping[str, object]) -> str | None:
     return target if isinstance(target, str) and target else None
 
 
+def published_summary(data: Mapping[str, object]) -> str | None:
+    """The sent post's summary line: ``published``, or with the warnings it carries.
+
+    ``None`` when the run sent no post the network holds as published, so the
+    caller prints nothing for it (a processing upload has its own line).
+    """
+    out_dir = data.get("out_dir")
+    assets = data.get("assets")
+    for entry in assets if isinstance(assets, list) else []:
+        if not isinstance(entry, Mapping) or entry.get("kind") != RECEIPT_KIND:
+            continue
+        path = Path(str(out_dir), str(entry.get("path")))
+        receipt: Any = json.loads(path.read_text(encoding="utf-8"))
+        if receipt.get("state") != "published":
+            return None
+        count = len(receipt["warnings"]) if isinstance(receipt.get("warnings"), list) else 0
+        return "published" if count == 0 else f"published with {count} warning(s)"
+    return None
+
+
 def receipt_caption_hash(facts: Mapping[str, object]) -> str | None:
     """The caption hash when ``facts`` carries a valid one, else ``None``."""
     value = facts.get("caption_sha256")
@@ -216,6 +237,9 @@ def build_receipt(
     caption = receipt_caption_hash(facts)
     if caption is not None:
         receipt["caption_sha256"] = caption
+    warnings = _strings(facts.get("warnings"))
+    if warnings:
+        receipt["warnings"] = warnings
     return receipt
 
 
@@ -383,9 +407,9 @@ def parse_dry_run(result: Mapping[str, object], temp_dir: Path) -> dict[str, obj
     return {"posts": [_dry_post(item, temp_dir) for item in posts], "warnings": warnings}
 
 
-def _warnings(value: object, temp_dir: Path) -> list[str]:
+def _warnings(value: object, temp_dir: Path, what: str = "the dry-run warnings") -> list[str]:
     if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value):
-        raise _protocol(temp_dir, "the dry-run warnings are not a list of strings")
+        raise _protocol(temp_dir, f"{what} are not a list of strings")
     return list(value)
 
 
@@ -432,6 +456,9 @@ def parse_post(result: Mapping[str, object], temp_dir: Path) -> dict[str, object
         facts["target"] = target
     if "caption_sha256" in post:
         facts["caption_sha256"] = _caption_hash(post["caption_sha256"], temp_dir)
+    facts["warnings"] = _warnings(
+        post.get("warnings", []), temp_dir, "the run result's post warnings"
+    )
     return facts
 
 

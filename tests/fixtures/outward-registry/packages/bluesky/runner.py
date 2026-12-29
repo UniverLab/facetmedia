@@ -25,6 +25,8 @@ Every verb keeps facet's outward contract without touching a real account:
 a test can show facet called ``run`` exactly once and never retried it.
 ``FIXTURE_RENEW_DRY_RUN`` and ``FIXTURE_RENEW_RUN`` make that verb renew an
 undeclared secret, so a test can show the renewal warning survives the path.
+``FIXTURE_POST_WARNINGS`` is a JSON value that ``run`` puts in its ``post``
+object as ``warnings``, so a test can show a part that failed is kept.
 
 The credential is read through the SDK, so a run without
 ``FACET_SECRET_APP_PASSWORD`` fails the way a real package would.
@@ -107,6 +109,8 @@ def run(req: Request) -> dict[str, Any]:
     caption = os.environ.get("FIXTURE_POST_CAPTION_SHA256")
     if caption:
         post["caption_sha256"] = caption
+    if os.environ.get("FIXTURE_POST_WARNINGS"):
+        post["warnings"] = json.loads(os.environ["FIXTURE_POST_WARNINGS"])
     return {
         "tool": {"name": "bluesky", "version": "0.1.0"},
         "post": post,

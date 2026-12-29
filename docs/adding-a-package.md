@@ -730,6 +730,7 @@ and the package only speaks to its network. It declares three verbs:
               "state": "published",  # published|draft|private|scheduled|processing|unknown
               "posts": [{"id": post_id, "url": public_url}],
               "cost": {"amount": "0", "currency": "USD"},
+              "warnings": [],  # optional: parts of the send that failed (thumbnail, playlist, ...)
           },
       }
   ```
@@ -750,7 +751,12 @@ and the package only speaks to its network. It declares three verbs:
 The **receipt** facet writes is `<piece>.post.json`: `network`, `account`,
 `state`, `posts`, optional `target` (for a repost, quote, or reshare — never
 replacing `posts[0].id`), optional `caption_sha256`, `sources`, `cost`,
-`sent_at` and `verified_at`. A `run` may return `post.caption_sha256`: the
+`sent_at` and `verified_at`. A `run` may return `post.warnings`: a list of
+strings naming each part of the send that failed (a thumbnail, a playlist, a
+caption). facet keeps them in the receipt's optional `warnings`, prints each as
+`! <warning>`, logs it, and says `published with N warning(s)`; it masks stored
+secret values first, so the text never needs to hide them. Omit it, or send an
+empty list, when every part went through. A `run` may return `post.caption_sha256`: the
 SHA-256 of its caption as 64 lowercase hex characters, computed by the package
 after converting CRLF to LF and stripping surrounding whitespace, over the
 UTF-8 bytes. facet stores it, passes it to `verify` in `req.post`, and never
