@@ -37,6 +37,7 @@ from facetmedia.doctor import node as doctor_node
 from facetmedia.doctor.draw import _draw_progress, _erase_progress
 from facetmedia.doctor.package import package_doctor
 from facetmedia.doctor.section import PackageSection
+from facetmedia.env import server_amd
 from facetmedia.home import Home, require_linux
 from facetmedia.probes import (
     NO_HOST_LIBS_HINT,
@@ -101,6 +102,7 @@ CHECK_ORDER: Final[tuple[str, ...]] = (
     "disk",
     "gpu",
     "host_libs",
+    "wsl_amd_libs",
     "installed",
     "licenses",
     "secrets",
@@ -122,6 +124,7 @@ CAN_RUN_CHECKS: Final[tuple[str, ...]] = (
     "disk",
     "gpu",
     "host_libs",
+    "wsl_amd_libs",
     "licenses",
 )
 
@@ -228,6 +231,7 @@ def machine_checks(
         "disk": _disk(package, home),
         "gpu": _gpu(package),
         "host_libs": _host_libs(package),
+        "wsl_amd_libs": _wsl_amd_libs(package),
         "installed": _installed(package, home),
         "licenses": _licenses(package),
         "secrets": _secrets(package, home),
@@ -380,6 +384,16 @@ def _host_libs(package: Package) -> Check:
     if package.requirements.host_libs:
         return Check(True, f"loaded: {', '.join(package.requirements.host_libs)}")
     return Check(True, "the package needs no host libraries")
+
+
+def _wsl_amd_libs(package: Package) -> Check:
+    """The WSL2 AMD libraries and device; skipped ok on every other machine."""
+    if not server_amd.is_wsl_amd(package):
+        return Check(True, "not a WSL2 AMD package")
+    error = server_amd.check_wsl_amd_libs()
+    if error is not None:
+        return Check(False, error.message, "", error)
+    return Check(True, "librocdxg, libdxcore, libatomic and /dev/dxg are present")
 
 
 def _installed(package: Package, home: Home) -> Check:

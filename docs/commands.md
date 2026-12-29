@@ -854,7 +854,11 @@ same three sources, so a host whose driver keeps the binary off `PATH` still
 reports the GPU's name, total and used VRAM instead of `none`, and a package
 that requires a GPU no longer refuses for want of one it has. A card found
 through the WSL2 route reports its name with a ` (WSL2)` suffix and zero used
-VRAM. The plan reads the GPU only when a
+VRAM. For such an AMD card the package's server and runner get `HSA_ENABLE_DXG_DETECTION=1`,
+`ROCPROFILER_REGISTER_ENABLED=0` and the library directories added to `LD_LIBRARY_PATH`.
+`doctor` and `facet pull` refuse before any download when `librocdxg.so`, `libatomic.so.1`,
+`/dev/dxg` or `libdxcore.so` is missing, and name the fix: install the package once as the
+machine owner, or unpack it into a folder and point `FACET_ROCDXG_LIB` at it. The plan reads the GPU only when a
 package in it needs one. A probe that gets no answer from `nvidia-smi` within two
 seconds reads as no usable answer yet, not as no NVIDIA GPU. For the next sixty
 seconds `doctor` and the plan say `nvidia-smi gave no usable answer yet` (with the
@@ -888,6 +892,7 @@ ascii (installed):
   ✓ disk: free 635.44 GB, need 0.00 GB (1.01 GB already installed)
   ✓ gpu: none
   ✓ host_libs: the package needs no host libraries
+  ✓ wsl_amd_libs: not a WSL2 AMD package
   ✓ installed: installed at /tmp/opencode/facet-docs/envs/ascii/0.1.0
   ✓ licenses: no model requires acceptance
   ✓ secrets: no secrets declared
@@ -905,6 +910,7 @@ ffmpeg (installed):
   ✓ disk: free 635.43 GB, need 0.00 GB (1.01 GB already installed)
   ✓ gpu: none
   ✓ host_libs: the package needs no host libraries
+  ✓ wsl_amd_libs: not a WSL2 AMD package
   ✓ installed: installed at /tmp/opencode/facet-docs/envs/ffmpeg/0.1.0
   ✓ licenses: no model requires acceptance
   ✓ secrets: no secrets declared

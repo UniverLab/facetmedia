@@ -37,6 +37,7 @@ from urllib.parse import urlsplit, urlunsplit
 from facetmedia import config, renewals, runner_open, secrets
 from facetmedia.contract import FacetError
 from facetmedia.env import binary as env_binary
+from facetmedia.env import server_amd
 from facetmedia.home import Home, log_file, open_checked_url, uv_env
 from facetmedia.registry import PROTOCOL_VERSION, Package
 from facetmedia.registry_types import is_backend
@@ -422,6 +423,8 @@ def runner_env(
     if not package.requirements.gpu:
         for name in GPU_HIDING_VARS:
             env_vars[name] = ""
+    if server_amd.is_wsl_amd(package):
+        env_vars = server_amd.apply_wsl_amd_env(env_vars)
     env_vars["PYTHONUNBUFFERED"] = "1"
     return env_vars
 
