@@ -268,8 +268,9 @@ revision = "<40-hex commit>"
 
 `bytes` is required in both forms — `pull` checks sizes before and after a
 download, models need no acceptance when `requires_acceptance = false`,
-and a model needing acceptance fails every gate with the exact
-`facet license accept <id>` command (see [licenses.md](licenses.md)).
+and a model needing acceptance refuses every run that uses it with the exact
+`facet license accept <id>` command, while `doctor` only warns with that same
+command (see [licenses.md](licenses.md)).
 
 A model the backend serves instead of facet fetching declares no source at
 all — `backend = true` with no `url`, `sha256`, `path`, `hf_repo`,

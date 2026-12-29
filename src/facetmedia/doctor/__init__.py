@@ -425,21 +425,13 @@ def _licenses(package: Package) -> Check:
     wanted = [model for model in package.models if model.requires_acceptance]
     if not wanted:
         return Check(True, "no model requires acceptance")
-    try:
-        licenses.require(package.models)
-    except FacetError as exc:
-        missing = _missing_models(exc)
-        commands = "; ".join(f"facet license accept {model}" for model in sorted(missing))
-        return Check(False, _license_detail(wanted, missing), commands, exc)
-    return Check(True, _license_detail(wanted, set()))
-
-
-def _missing_models(error: FacetError) -> set[str]:
-    """The model ids ``licenses.require`` reported as not accepted."""
-    entries = error.details.get("models")
-    if not isinstance(entries, list):
-        return set()
-    return {str(entry["id"]) for entry in entries if isinstance(entry, dict) and "id" in entry}
+    pending = licenses.unaccepted(package.models)
+    if not pending:
+        return Check(True, _license_detail(wanted, set()))
+    # A pending licence is a warning with its accept command, never a failure:
+    # the run that uses the model still refuses until it is accepted.
+    ids = {str(entry["id"]) for entry in pending}
+    return Check(True, f"{_license_detail(wanted, ids)}; pending: {licenses.pending_text(pending)}")
 
 
 def _license_detail(wanted: list[Model], missing: set[str]) -> str:
@@ -484,10 +476,18 @@ def _models(package: Package, home: Home) -> Check:
         if not is_backend(model) and not env_module.model_present(model, home)
     ]
     if missing:
-        return Check(False, f"missing: {', '.join(missing)}", f"facet pull {package.name}")
+        return _missing_models_check(package, missing)
     if package.models:
         return Check(True, _models_detail(package))
     return Check(True, "the package has no models")
+
+
+def _missing_models_check(package: Package, missing: list[str]) -> Check:
+    """A pending-licence model passes (a pull never fetches it); others fail."""
+    other, pending = licenses.split_pending(package.models, missing)
+    if other:
+        return Check(False, f"missing: {', '.join(other)}", f"facet pull {package.name}")
+    return Check(True, f"pending licence acceptance: {licenses.pending_text(pending)}")
 
 
 def _models_detail(package: Package) -> str:
@@ -888,7 +888,7 @@ def _package_section(
         or readiness["ffmpeg"]["ok"] is not True
         or readiness["node"]["ok"] is not True
         or readiness["shared_modules"]["ok"] is not True,
-        warnings=[*warnings, *plan_notices([package])],
+        warnings=[*warnings, *plan_notices([package]), *licenses.pending_warnings(package.models)],
         experimental=package.experimental,
     )
 

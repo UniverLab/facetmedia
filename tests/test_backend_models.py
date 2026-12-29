@@ -331,8 +331,9 @@ def test_doctor_reports_backend_owned_without_a_hash_check(
     assert checks["models"]["ok"] is True
     assert "backend-owned: backend-gated" in str(checks["models"]["detail"])
     assert checks["models"]["fix"] == ""
-    assert checks["licenses"]["ok"] is False
+    assert checks["licenses"]["ok"] is True
     assert "backend-gated (CC-BY-NC-4.0): not accepted" in str(checks["licenses"]["detail"])
+    assert "facet license accept backend-gated" in str(checks["licenses"]["detail"])
 
 
 def test_runner_model_paths_excludes_backend_owned(

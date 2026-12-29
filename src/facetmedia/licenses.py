@@ -279,6 +279,29 @@ def unaccepted(models: Iterable[Model]) -> list[dict[str, str]]:
     return _missing_from_records(wanted, records)
 
 
+def pending_text(pending: list[dict[str, str]]) -> str:
+    """``id (spdx): facet license accept id`` for each pending entry."""
+    return "; ".join(f"{entry['id']} ({entry['spdx']}): {entry['command']}" for entry in pending)
+
+
+def pending_warnings(models: Iterable[Model]) -> list[str]:
+    """One warning per model whose licence is not accepted yet, with its command."""
+    return [
+        f"model {entry['id']} ({entry['spdx']}) pending licence acceptance: {entry['command']}"
+        for entry in unaccepted(models)
+    ]
+
+
+def split_pending(
+    models: Iterable[Model], missing: list[str]
+) -> tuple[list[str], list[dict[str, str]]]:
+    """The missing ids that are not pending a licence, and the pending entries."""
+    pending = unaccepted(models)
+    pending_ids = {entry["id"] for entry in pending}
+    other = [model_id for model_id in missing if model_id not in pending_ids]
+    return other, [entry for entry in pending if entry["id"] in missing]
+
+
 def require(models: Iterable[Model]) -> list[dict[str, Any]]:
     """The acceptance records for ``models``; raises when one is missing.
 

@@ -877,8 +877,9 @@ for the driver to finish. A
 backend-owned model (`backend = true`,
 served by the backend,
 never fetched) needs no download: the `models` check stays ok and notes
-`backend-owned: <id>`, while a missing acceptance still fails the
-`licenses` check with `license_not_accepted` (exit 4).
+`backend-owned: <id>`, while a missing acceptance is a warning on the
+`licenses` check with its `facet license accept <model>` command (exit 4
+comes only from a run that uses the model).
 
 ```console
 $ facet doctor
@@ -946,6 +947,13 @@ Every failing line carries `→ fix: <command>`. Exit codes, in order of the
 first failing class: `0` healthy; `5` `machine_cannot` (a facet check, a
 readiness check, or a package doctor check); `4` `license_not_accepted`;
 `7` `not_installed`; `9` `runner_failed` (a doctor verb crashed).
+
+A model whose licence is not accepted yet is a warning, not a failure. Its
+`licenses` and `models` rows pass and name the model with the exact
+`facet license accept <model>` command, and the same text appears in
+`warnings`. So a package whose only gap is a pending licence exits `0`
+(or `7` if it is not installed). The run that uses the model still refuses
+with `license_not_accepted` (exit 4) until it is accepted.
 
 Each facet check carries a `severity`: `error` for every check except
 `orphans`, which is `warning` when it lists orphaned environments, servers

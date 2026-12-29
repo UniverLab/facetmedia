@@ -405,7 +405,7 @@ for the same reason. Annotations in `⟨…⟩`.
       {"subject": "kokoro-onnx", "spdx": "MIT"},
       {"subject": "phonemizer", "spdx": "GPL-3.0-or-later"}
     ],
-    "models": [
+    "models": [                       // only the models this run used
       {"id": "kokoro-82m-v1.0-onnx", "spdx": "Apache-2.0", "commercial_use": true}
     ]
   }
