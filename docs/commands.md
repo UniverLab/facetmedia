@@ -25,8 +25,9 @@ The two verbs that look similar answer two different questions:
 | `facet update` | download the registry at a pinned commit | exclusive |
 | `facet pull` | install a facet or a package, choosing what this machine can run | exclusive |
 | `facet list` | list installed and available tools | none |
+| `facet find` | the capability for a task, at most three ranked options, offline | none |
 | `facet describe` | show a capability's full contract | none |
-| `facet skill` | print the skill for facet or one package | none |
+| `facet skill` | print the skill for facet, one topic, or one package | none |
 | `facet config` | store where a host application lives | none |
 | `facet secret` | store, list, remove and rekey a tool's credentials | `set`, `rm` and `passphrase` exclusive; `list` none |
 | `facet auth` | guide a tool's sign-in step by step, or sign it out (`login`, `logout`) | exclusive |
@@ -467,6 +468,33 @@ declares (see [adding-a-package.md](adding-a-package.md#indextoml)). Lock: none.
 
 Exit codes: `0` (an empty list is a success with data, never an error).
 
+## `facet find`
+
+`facet find "<need>"` turns what you want to do into at most three ranked
+options, from the manifests alone. It matches the need in Spanish or English
+against each capability's task, summary, when and ids. Nothing calls a model
+and nothing touches the network.
+
+```console
+$ facet find "transcribir audio" --input talk.mp3
+1. whisper.transcribe: Turn speech in audio into text
+   why: matched task transcribe; recommended for gpu-8; installed
+   runs here: yes
+   download: 0 bytes; licence: MIT; cost: free
+   next: facet run whisper.transcribe <piece.toml>
+```
+
+The options come in this order: those this machine can run first; then the
+one recommended for its task at this machine's tier (`no-gpu`, `gpu-8` for
+under 16 GB of VRAM, `gpu-24` for 16 GB or more); then the installed ones;
+ties break by match strength, then by id. An option that cannot run here
+says why, the same reason `facet pull` would refuse. `--input` adds the
+file's kind (from its extension) as evidence. When nothing matches, the
+command says so, suggests `facet list --available` and exits `0`.
+
+Use `--json` for the envelope in [the contract](contract.md#facet-find).
+Exit codes: `0`.
+
 ## `facet describe`
 
 One capability's whole contract: inputs (JSON Schema), the piece example
@@ -494,7 +522,7 @@ instead, and `example_path` is then `null`; when there is one it is the
 example's path relative to the package directory
 (`examples/demo.toml`). `i18n` carries the capability's localized
 summaries by language tag (`{"es": {"summary": "…"}}`), `{}` when the
-manifest declares none; `summary` stays the English default. `secrets` carries one `{name, description, required, set, obtain, produced_by}` row per credential the capability's package declares — never a value (`obtain` says where to get it; `produced_by: "auth"` means the package's `auth` verb mints it). An experimental package prints `experimental: no stability guarantee; verbs and output may change between versions` after `installed:` and carries `experimental: true` in `--json` (omitted when false). Lock: none.
+manifest declares none; `summary` stays the English default. When the manifest declares them, `--json` also carries `task`, `recommended` (the claimed machine tiers), `when` and `timing` (with `timing_i18n` variants); the human form stays a summary. `secrets` carries one `{name, description, required, set, obtain, produced_by}` row per credential the capability's package declares — never a value (`obtain` says where to get it; `produced_by: "auth"` means the package's `auth` verb mints it). An experimental package prints `experimental: no stability guarantee; verbs and output may change between versions` after `installed:` and carries `experimental: true` in `--json` (omitted when false). Lock: none.
 
 Exit codes: `0`; `2` an unknown capability id, listing the known ids in
 `details.known`; a package name lists its capability ids in
@@ -502,9 +530,13 @@ Exit codes: `0`; `2` an unknown capability id, listing the known ids in
 
 ## `facet skill`
 
-Prints the skill for facet (no argument) or one package, plus — under
-`## On this machine` — what is true right now: installed or not, each
-model's licence state, and, unless `--no-doctor`, the quick doctor's
+Prints the skill for facet (no argument), one topic, or one package. The
+default text is at most 8 KB: the work cycle, `facet find`, the publish
+rules, the licence rules, and one line naming the topics. `facet skill
+<topic>` prints one section in full — `discover`, `run`, `publish`, `fix`,
+`corrections`, `share`, `how-to` or `judgment`. A package skill adds —
+under `## On this machine` — what is true right now: installed or not,
+each model's licence state, and, unless `--no-doctor`, the quick doctor's
 checks with a fix for every failing one. This is how an agent starts.
 
 Flags: `--reference REF` (one reference file of that package's skill; the
@@ -534,17 +566,15 @@ Turn images into ASCII art and write banners in the lab's figlet font. Both capa
 ```
 
 Skills are never installed into any agent directory; they live in the
-registry snapshot and change with `facet update`. An experimental package is
-marked `(experimental)` in the core skill's package list (with
-`experimental: true` on its facet entry in `state.facets`, omitted when
-false), and its package skill adds `- status: experimental — no stability
-guarantee; verbs and output may change between versions.` under
+registry snapshot and change with `facet update`. An experimental package
+carries `experimental: true` on its facet entry in `state.facets` (omitted
+when false), and its package skill adds `- status: experimental — no
+stability guarantee; verbs and output may change between versions.` under
 `## On this machine` (with `experimental: true` in `state`, omitted when
 false). Lock: none.
 
 When no registry can be loaded, `facet skill` still prints the core skill
-plus a `## Packages in this registry` section with one line of advice, and
-exits `0`:
+plus a `## Registry` section with one line of advice, and exits `0`:
 
 - A snapshot that fails validation prints a diagnosis naming the commit and
   the problem, states that re-running update with the same ref fails
@@ -554,7 +584,7 @@ exits `0`:
   \`facet update\` (will try ref '<ref>'), then \`facet skill\` again.`,
   naming the default ref it will try.
 
-Exit codes: `0`; `2` an unknown package, capability or reference.
+Exit codes: `0`; `2` an unknown package, capability, topic or reference.
 
 ## `facet config`
 
@@ -1546,7 +1576,10 @@ reported as `package.toml: requires_facet: needs facet ...`, an unknown
 facet label table as `index.toml: facets.<name>: unknown to facet ...`, and
 an `experimental` flag that disagrees with `index.toml` (where an omitted
 index entry counts as `false`) as `package.toml: experimental: value:
-disagrees with index.toml`.
+disagrees with index.toml`, and a second capability claiming a tier already
+recommended for its task as `package.toml:
+capabilities.<name>.recommended.<tier>: already recommended for <tier>:
+<first capability>`.
 Lock: none.
 
 Exit codes: `0` clean; `2` problems found.

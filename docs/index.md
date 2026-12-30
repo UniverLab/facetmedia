@@ -213,28 +213,26 @@ description: Make images, audio, voice, video, cad, text, presentations and publ
 ---
 # Facet
 
-Facet makes things through isolated packages. Each package declares one
-**facet** (its domain: `voice`, `audio`, `image`, `video`, `cad`, `text`,
-`presentation`, `publish`) and one or more capabilities named
-`<package>.<name>`.
-A capability's **kind** is the asset it writes (`audio`, `text`, `cad`,
-`post`, ...); it picks the viewer.
-A package's **weight** is derived, never declared: `light` runs anywhere,
-`cpu-heavy` needs the machine to itself, `gpu` needs a GPU.
+Facet makes things through isolated packages. Each package declares one **facet** (its domain: `voice`, `audio`, `image`, `video`, `cad`, `text`, `presentation`, `publish`) and one or more capabilities named `<package>.<name>`. A capability's **kind** is the asset it writes (`audio`, `text`, `cad`, `post`, ...); it picks the viewer. A package's **weight** is derived, never declared: `light` runs anywhere, `cpu-heavy` needs the machine to itself, `gpu` needs a GPU.
 
 ## The loop
 
 ```bash
-facet list --available                  # packages and capabilities, by facet, with weights
-facet describe <capability> --json      # inputs, example piece, licences, download size
-facet doctor <capability>               # can this machine run it
-facet license accept <model> --yes      # when the doctor asks for it
-facet run <capability> <piece> --json   # make the asset; the record judges it
-facet preview <asset> --json            # read a failed asset before fixing it
-facet preview <folder> --json           # every recorded asset below it, with its preview state
-facet check <asset>                     # re-judge one asset after a fix
+facet find "<task>"                    # the capability for a task, at most three ranked options
+facet list --available                 # packages and capabilities, by facet, with weights
+facet describe <capability> --json     # inputs, example piece, licences, download size
+facet doctor <capability>              # can this machine run it
+facet license accept <model> --yes     # when the doctor asks for it
+facet run <capability> <piece> --json  # make the asset; the record judges it
+facet preview <asset> --json           # read a failed asset before fixing it
+facet check <asset>                    # re-judge one asset after a fix
 ```
 ````
+
+The default text stays under 8 KB: the loop above, `facet find`, the
+publish and licence rules, and a `## Registry` line with one line naming
+the topics. `facet skill <topic>` prints one section in full (`discover`,
+`run`, `publish`, `fix`, `corrections`, `share`, `how-to`, `judgment`).
 
 `facet skill` never installs anything into an agent directory; skills live
 in the registry snapshot and change with `facet update`. `facet skill

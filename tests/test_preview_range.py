@@ -99,7 +99,12 @@ def _gallery_server(folder: Path) -> Iterator[int]:
 
 @pytest.fixture
 def assets(tmp_path: Path) -> Path:
-    """A small asset and a 200 KiB one, both with deterministic bytes."""
+    """A small asset and a 200 KiB one, both with deterministic bytes.
+
+    Kept real (not sparse): every range test asserts exact response bodies
+    byte for byte, so zeros would fail them. Both are far below the large-file
+    threshold (see tests/test_tmp_hygiene.py) — this is content, not filler.
+    """
     (tmp_path / "clip.bin").write_bytes(SMALL)
     (tmp_path / "big.bin").write_bytes(BIG)
     assert len(SMALL) < _CHUNK_BYTES

@@ -7,7 +7,6 @@ import getpass
 import logging
 import os
 import sys
-import traceback
 from pathlib import Path
 from typing import Final
 
@@ -18,11 +17,13 @@ from facetmedia import (
     auth_wizard,
     check,
     check_errors,
+    cli_pipe,
     config,
     contract,
     doctor,
     example,
     introspect,
+    introspect_find,
     license_accept,
     licenses,
     lock,
@@ -706,6 +707,7 @@ _HANDLERS: dict[str, Handler] = {
     "doctor": _handle_doctor,
     "clean": _handle_gc,
     "example": example.handle,
+    "find": introspect_find.handle,
     "list": _handle_list,
     "preview": _handle_preview,
     "pull": _handle_pull,
@@ -745,6 +747,7 @@ _EXAMPLES: dict[tuple[str, ...], tuple[str, ...]] = {
     ("update",): ("facet update", "facet update --ref v0.1.0", "facet update --json"),
     ("pull",): ("facet pull image", "facet pull --package comfy", "facet pull --plan voice"),
     ("list",): ("facet list", "facet list --available", "facet list --facet image"),
+    ("find",): ('facet find "transcribe audio"', 'facet find "subtitulos" --input talk.mp3 --json'),
     ("describe",): ("facet describe ffmpeg.normalize", "facet describe kokoro.speak --json"),
     ("example",): ("facet example deck.slides", "facet example deck.slides my-talk --run"),
     ("run",): (
@@ -837,6 +840,7 @@ def build_parser() -> FacetParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    cli_pipe.restore_sigpipe()
     run_id = new_run_id()
     as_json = "--json" in (argv if argv is not None else sys.argv)
     was_verbose = progress.verbose()
@@ -852,11 +856,8 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("cancelled")
         return 130
-    except OSError:
-        traceback.print_exc(file=sys.stderr)
-        fallback = FacetError("internal", "internal error, see stderr", details={"log": "stderr"})
-        contract.emit(contract.failure(fallback), as_json)
-        return 1
+    except OSError as exc:
+        return cli_pipe.outer(exc, as_json)
     finally:
         progress.set_verbose(was_verbose)
 
@@ -888,20 +889,13 @@ def _run_logged(argv: list[str] | None, run_id: str) -> int:
             return exc.exit_code
         except SystemExit:
             raise
-        except Exception:
+        except Exception as exc:
+            if cli_pipe.is_broken_pipe(exc):
+                return cli_pipe.BROKEN_PIPE_EXIT
             logger.exception("unhandled exception")
-            fallback = FacetError(
-                "internal",
-                f"internal error, see {path}",
-                details={"log": str(path)},
-            )
-            contract.emit(contract.failure(fallback), as_json)
-            return 1
+            return cli_pipe.internal_error(as_json, path)
         else:
-            try:
-                updates.print_notice(notices, as_json)
-            except Exception:
-                logger.exception("update notice failed")
+            cli_pipe.print_notice_quietly(notices, as_json, logger)
             return code
     finally:
         logger.removeHandler(handler)

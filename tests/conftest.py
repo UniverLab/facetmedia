@@ -212,6 +212,47 @@ def link_python(home: Path, shared: Path) -> None:
         link.symlink_to(shared)
 
 
+def make_sparse(path: Path, size: int) -> Path:
+    """Create ``path`` as ``size`` bytes that take no disk blocks.
+
+    Only for tests that check the size and never the content: the file is
+    truncated, not filled, so a simulated model costs nothing on disk.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as handle:
+        handle.truncate(size)
+    return path
+
+
+def link_tree(src: Path, dst: Path) -> Path:
+    """Copy a directory tree by hard-linking each file instead of copying bytes.
+
+    Only for copies no test mutates in place: ``write_text``/append truncate
+    the shared inode, corrupting every other link (including the repo
+    fixtures when linked directly). Tests that edit a manifest, an index, or
+    any other existing file keep a private ``shutil.copytree``. Creating
+    brand-new files inside the linked tree is safe: they get fresh inodes.
+    """
+    return Path(shutil.copytree(src, dst, copy_function=os.link))
+
+
+@pytest.fixture(scope="session")
+def session_registry(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One pristine registry tree per session; per-test copies link from it.
+
+    The fixture registry is only ~136 KiB, but ``shutil.copytree`` per test
+    still duplicates it dozens of times across the run. This builds it once;
+    read-only consumers then share blocks via :func:`link_tree`. Tests that
+    edit an existing file in their copy (manifest, index, skill, shared
+    module) must keep a private ``shutil.copytree``: an in-place write
+    through a hard link would corrupt this shared tree for every later test.
+    """
+    target = tmp_path_factory.mktemp("session-registry")
+    shutil.copytree(FIXTURE_ROOT, target, dirs_exist_ok=True)
+    _PINNED_SEED_DIRS.append(target)
+    return target
+
+
 def link_default_home(shared: Path) -> Path:
     """Link the autouse per-test home's python dir; return the home."""
     home = Path(os.environ["FACET_HOME"])
@@ -302,10 +343,16 @@ def pytest_fixture_setup(
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Remove pinned-seed homes after a passing run; keep them on failure."""
+    """Remove the run's shared scratch after a passing run; keep it on failure.
+
+    Covers the pinned-seed homes, the session registry copy and the one
+    shared Python install (about 107 MB, linked from every test home).
+    """
     if session.testsfailed == 0:
         for path in _PINNED_SEED_DIRS:
             shutil.rmtree(path, ignore_errors=True)
+        if _SharedPython.path is not None:
+            shutil.rmtree(_SharedPython.path, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

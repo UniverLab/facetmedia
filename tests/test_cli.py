@@ -1,13 +1,15 @@
 import argparse
+import errno
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from facetmedia import __version__
+from facetmedia import __version__, cli_pipe
 from facetmedia import cli as cli_module
 from facetmedia.cli import build_parser, main
 
@@ -190,3 +192,105 @@ def test_entry_refuses_a_platform_other_than_linux(
     error = json.loads(capsys.readouterr().out)["error"]
     assert error["message"].startswith(f"{name} is not supported")
     assert error["details"] == {"platform": platform, "supported": ["linux"]}
+
+
+class _ClosedStdout:
+    """A stdout whose reader has gone: every write fails the way a closed pipe does."""
+
+    def write(self, _text: str) -> int:
+        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+    def flush(self) -> None:
+        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+
+def _writer(args: argparse.Namespace) -> int:
+    sys.stdout.write("line\n")
+    return 0
+
+
+def _use_handler(monkeypatch: pytest.MonkeyPatch, handler: object) -> None:
+    parser = cli_module.build_parser()
+    monkeypatch.setattr(
+        parser,
+        "parse_args",
+        lambda argv=None: argparse.Namespace(handler=handler, json=False),
+    )
+    monkeypatch.setattr(cli_module, "build_parser", lambda: parser)
+
+
+def _run_log_text() -> str:
+    logs = Path(os.environ["FACET_HOME"]) / "logs"
+    assert any(logs.rglob("*")), "the run log must exist, so the check below means something"
+    return "".join(p.read_text(encoding="utf-8") for p in logs.rglob("*") if p.is_file())
+
+
+def test_closed_stdout_in_a_verb_ends_quietly(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli_pipe, "restore_sigpipe", lambda: None)
+    monkeypatch.setattr(sys, "stdout", _ClosedStdout())
+    _use_handler(monkeypatch, _writer)
+    assert main(["list"]) == cli_pipe.BROKEN_PIPE_EXIT
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert "internal error" not in captured.err
+    assert "unhandled exception" not in _run_log_text()
+
+
+def test_broken_pipe_oserror_outside_the_verb_ends_quietly(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _closed(_argv: list[str] | None, _run_id: str) -> int:
+        raise OSError(errno.EPIPE, "Broken pipe")
+
+    monkeypatch.setattr(cli_pipe, "restore_sigpipe", lambda: None)
+    monkeypatch.setattr(cli_module, "_run_logged", _closed)
+    assert main(["list"]) == cli_pipe.BROKEN_PIPE_EXIT
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    assert captured.out == ""
+
+
+def test_other_oserror_is_still_reported_as_internal(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _denied(_argv: list[str] | None, _run_id: str) -> int:
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(cli_pipe, "restore_sigpipe", lambda: None)
+    monkeypatch.setattr(cli_module, "_run_logged", _denied)
+    assert main(["list"]) == 1
+    captured = capsys.readouterr()
+    assert "Permission denied" in captured.err
+    assert "internal error, see stderr" in captured.err
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGPIPE"), reason="needs a POSIX pipe")
+def test_facet_piped_into_a_reader_that_quits_prints_no_error() -> None:
+    script = (
+        "import argparse, sys\n"
+        "from facetmedia import cli\n"
+        "def flood(_args):\n"
+        "    for _ in range(200000):\n"
+        "        sys.stdout.write('x' * 80 + '\\n')\n"
+        "    return 0\n"
+        "class Parser:\n"
+        "    def parse_args(self, argv=None):\n"
+        "        return argparse.Namespace(handler=flood, json=False)\n"
+        "cli.build_parser = lambda: Parser()\n"
+        "sys.exit(cli.main(['list']))\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert proc.stdout is not None
+    proc.stdout.readline()
+    proc.stdout.close()
+    stderr = proc.stderr.read() if proc.stderr is not None else b""
+    proc.wait(timeout=60.0)
+    assert b"internal error" not in stderr
+    assert stderr == b""
+    assert proc.returncode in (-signal.SIGPIPE, cli_pipe.BROKEN_PIPE_EXIT)

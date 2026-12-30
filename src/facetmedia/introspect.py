@@ -29,6 +29,7 @@ from facetmedia import (
     secrets,
     skill,
     skill_reflow,
+    skill_topics,
     update,
 )
 from facetmedia.contract import CONTRACT_VERSION, FacetError
@@ -195,13 +196,35 @@ def _package_row(
             model.bytes for model in package.models if env.model_present(model, home)
         ),
         "capabilities": [
-            {"id": cap.id, "summary": cap.summary, "kind": cap.kind, "paid": cap.paid}
+            {
+                "id": cap.id,
+                "summary": cap.summary,
+                "kind": cap.kind,
+                "paid": cap.paid,
+                **_capability_meta(cap),
+            }
             for cap in sorted(package.capabilities, key=lambda item: item.id)
         ],
     }
     if experimental:
         row["experimental"] = True
     return row
+
+
+def _capability_meta(capability: Capability) -> dict[str, Any]:
+    """Only the discovery keys a capability declares: task, tiers, when, timing."""
+    meta: dict[str, Any] = {}
+    if capability.task is not None:
+        meta["task"] = capability.task
+    if capability.recommended:
+        meta["recommended"] = sorted(capability.recommended)
+    if capability.when:
+        meta["when"] = capability.when
+    if capability.timing:
+        meta["timing"] = capability.timing
+    if capability.timing_i18n:
+        meta["timing_i18n"] = dict(sorted(capability.timing_i18n.items()))
+    return meta
 
 
 def _installed_version(
@@ -256,6 +279,7 @@ def describe_data(capability_id: str) -> dict[str, Any]:
         "example_path": example_path,
         "verify": {"thresholds": dict(sorted(capability.thresholds.items()))},
         "verify_uses_server": capability.verify_uses_server,
+        **_capability_meta(capability),
         "preview": {"viewer": capability.viewer},
         "preview_tool": _preview_tool(capability),
         "requirements": _requirements(package),
@@ -528,6 +552,8 @@ def skill_data(
     """
     if target is None:
         return _core_skill_data(reference)
+    if target in skill_topics.TOPICS:
+        return _topic_data(target, reference)
     package, capability_id = _resolve_skill_target(target)
     return _package_skill_data(
         package, capability_id, reference, with_doctor=with_doctor, run_id=run_id
@@ -543,7 +569,9 @@ def _resolve_skill_target(target: str) -> tuple[Package, str | None]:
     try:
         capability, owner = check.resolve(target)
     except FacetError:
-        known = sorted([*active.packages, *(cap.id for cap in active.capabilities())])
+        known = sorted(
+            [*active.packages, *(cap.id for cap in active.capabilities()), *skill_topics.TOPICS]
+        )
         raise FacetError(
             "invalid_input",
             f"unknown package or capability: {target}",
@@ -552,8 +580,35 @@ def _resolve_skill_target(target: str) -> tuple[Package, str | None]:
     return owner, capability.id
 
 
+def _topic_data(topic: str, reference: str | None) -> dict[str, Any]:
+    """One core skill topic: the section file, reflowed, with no registry."""
+    if reference is not None:
+        raise FacetError(
+            "invalid_input",
+            f"unknown reference: {reference}",
+            details={"known": []},
+        )
+    text = skill_reflow.reflow(skill_topics.topic_text(topic))
+    return {
+        "scope": "topic",
+        "name": topic,
+        "facet": None,
+        "weight": None,
+        "description": "",
+        "body": text,
+        "references": [],
+        "state": {},
+    }
+
+
+def _topics_line() -> str:
+    """The one line naming every ``facet skill <topic>`` topic."""
+    names = ", ".join(skill_topics.TOPICS)
+    return f"More sections one command away: `facet skill <topic>` ({names})."
+
+
 def _core_skill_data(reference: str | None) -> dict[str, Any]:
-    """The core skill plus ``## Packages in this registry``."""
+    """The core skill plus ``## Registry`` and the topics line."""
     if reference is not None:
         raise FacetError(
             "invalid_input",
@@ -570,7 +625,6 @@ def _core_skill_data(reference: str | None) -> dict[str, Any]:
         registry_line = f"Registry commit {identity['commit']} (ref {identity.get('ref')})."
     else:
         registry_line = f"Registry {identity.get('path', '')}."
-    parts = [text.rstrip("\n"), "", "## Packages in this registry", "", registry_line, ""]
     facets: dict[str, list[dict[str, Any]]] = {}
     for facet in FACETS:
         rows = sorted(
@@ -579,26 +633,18 @@ def _core_skill_data(reference: str | None) -> dict[str, Any]:
         )
         if not rows:
             continue
-        parts.append(f"### {facet}")
         facets[facet] = []
         for package in rows:
-            description = _skill_description_of(package)
-            capabilities = sorted(cap.id for cap in package.capabilities)
-            marker = " (experimental)" if package.experimental else ""
-            line = f"- {package.name} ({weight(package)}){marker}: {', '.join(capabilities)}"
-            if description:
-                line += f" — {description}"
-            parts.append(line)
             entry: dict[str, Any] = {
                 "name": package.name,
                 "weight": weight(package),
-                "capabilities": capabilities,
-                "description": description,
+                "capabilities": sorted(cap.id for cap in package.capabilities),
+                "description": _skill_description_of(package),
             }
             if package.experimental:
                 entry["experimental"] = True
             facets[facet].append(entry)
-        parts.append("")
+    parts = [text.rstrip("\n"), "", "## Registry", "", registry_line, "", _topics_line()]
     return {
         "scope": "core",
         "name": "facet",
@@ -651,9 +697,11 @@ def _core_skill_no_registry(text: str, error: FacetError) -> dict[str, Any]:
     parts = [
         text.rstrip("\n"),
         "",
-        "## Packages in this registry",
+        "## Registry",
         "",
         _registry_advice(error, recorded),
+        "",
+        _topics_line(),
     ]
     return {
         "scope": "core",

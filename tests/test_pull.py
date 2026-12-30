@@ -43,7 +43,7 @@ from facetmedia.env import ffmpeg as env_ffmpeg
 from facetmedia.home import Home
 from facetmedia.registry import load_registry
 from facetmedia.registry_types import Binary, HostApp, Server
-from tests.conftest import link_default_home
+from tests.conftest import link_default_home, link_tree, make_sparse
 from tests.registry_server import COMMIT, OTHER_COMMIT, FakeGitHub
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
@@ -637,7 +637,7 @@ def test_verify_models_detects_corruption_and_refetches(
     _accept_termsy(home)
     _pull(capsys, "pull", "termsy")
     target = home.models_dir / "direct" / "termsy-weights" / "termsy.bin"
-    target.write_bytes(b"x" * TERMSY_BYTES)  # right size, wrong bytes
+    make_sparse(target, TERMSY_BYTES)  # right size, wrong bytes; no filler
 
     code, envelope = _pull(capsys, "pull", "termsy", "--verify-models")
     assert code == 0
@@ -1046,7 +1046,7 @@ def test_pull_pinned_rebuilds_when_the_snapshot_changes(
     assert (env_dir / ".registry").read_text(encoding="utf-8").strip() == COMMIT
 
     other = home.registry_dir(OTHER_COMMIT)
-    shutil.copytree(home.registry_dir(COMMIT), other)
+    link_tree(home.registry_dir(COMMIT), other)
     home.state_file("registry.json").write_text(
         json.dumps({"commit": OTHER_COMMIT, "ref": "main"}), encoding="utf-8"
     )

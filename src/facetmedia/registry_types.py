@@ -41,6 +41,40 @@ FACETS: Final[tuple[str, ...]] = (
     "presentation",
     "publish",
 )
+#: The closed vocabulary of capability tasks: finding by task only works when
+#: the vocabulary is small and stable, so this list lives in one place in
+#: core. A task id outside it is a load error naming the valid ids.
+TASKS: Final[frozenset[str]] = frozenset(
+    {
+        "narrate",
+        "clone-voice",
+        "transcribe",
+        "subtitles",
+        "music",
+        "sound-effect",
+        "clean-audio",
+        "illustration",
+        "edit-image",
+        "upscale",
+        "clip",
+        "diagram",
+        "chart",
+        "drawing",
+        "model-3d",
+        "slides",
+        "pdf",
+        "publish",
+        "convert",
+        "compress",
+        "concat",
+        "align",
+        "animation",
+        "banner",
+        "bake",
+    }
+)
+#: The machine tiers a capability can be recommended for.
+TIERS: Final[frozenset[str]] = frozenset({"no-gpu", "gpu-8", "gpu-24"})
 WEIGHT_LIMIT: Final[int] = 100_000_000
 FIELD_TYPES: Final[frozenset[str]] = frozenset(
     {"string", "integer", "number", "boolean", "enum", "path", "array", "object"}
@@ -284,6 +318,11 @@ class Capability:
     package: str
     summary: str
     kind: str
+    task: str | None = None
+    recommended: Mapping[str, bool] = dc_field(default_factory=dict)
+    when: str = ""
+    timing: str = ""
+    timing_i18n: Mapping[str, str] = dc_field(default_factory=dict)
     inputs: tuple[Field, ...] = ()
     thresholds: Mapping[str, float] = dc_field(default_factory=dict)
     viewer: str = "generic"

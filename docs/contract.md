@@ -27,7 +27,12 @@ row per credential the package declares — never a value) and
 or `null` when it declares none), and `facet list
 --available` adds a `facets` map with each facet's `label` and `i18n` when
 `index.toml` declares them. Both are additive, so no consumer written
-against this version needs to change.
+against this version needs to change. A capability may also declare `task`
+(one id from core's closed task list), `recommended` (the machine tiers it is
+the pick for: `no-gpu`, `gpu-8`, `gpu-24`), `when` (one sentence on choosing
+it over its task siblings) and `timing` (measured durations, with per-language
+variants beside the summary); each appears on `facet list --available` rows
+and `facet describe` only when declared.
 
 A pull whose package ships a model with terms reports the flows that stay
 locked until the owner accepts: `data.locked_flows` on a single-package
@@ -343,6 +348,7 @@ Branch on the exit code without parsing prose:
 | `license_needs_person` | 10 | `license accept` was run without an interactive terminal |
 | `confirmation_required` | 11 | a pull installs more than one package and no interactive terminal can confirm it; a real outward or paid `run` without `--yes` and without an interactive terminal; bare `facet auth`, `facet auth login` or `facet auth logout` with no interactive terminal to choose on; bare `facet secret set` with no interactive terminal to choose on. For the first two, rerun with `--yes` once the preview is what you meant to send; `details.preview` carries it. For auth, name the package: `facet auth <package>` or `facet auth logout <package>`; `details.packages` lists the registry's package names. For secret set, name the package and secret: `facet secret set <package> <name>` |
 | — | 130 | interrupted with Ctrl+C; prints `cancelled`, and installs or records nothing that had not already completed |
+| — | 141 | the reader of stdout closed the pipe early, as `facet list --available \| head` does; facet stops with nothing on stderr and no run-log entry, the status a shell reports for a writer killed by SIGPIPE |
 
 Bad arguments exit 2 and, with `--json`, still print an `invalid_input`
 envelope on stdout.
@@ -432,3 +438,14 @@ one. Text that cannot be a path — a string too long for a file name, or
 holding characters no path may have — stays text: the record keeps it as
 given, and `check` re-verifies a record holding it normally, never
 treating it as a missing or oversized file.
+
+## `facet find`
+
+`facet find <need> --json` prints `data` as
+`{"query","tier","input_kind","options"}`: `tier` is this machine's tier
+(`no-gpu`, `gpu-8` or `gpu-24`), `input_kind` is the `--input` file's kind or
+`null`, and `options` is at most three rows of
+`{capability, package, for, why, runnable, reason, installed, size_bytes,
+license, cost, next}`. `reason` is `""` when `runnable` is true; `cost` is
+`"paid"` or `"free"`. No match is a success with `options: []`, exit `0`. The
+envelope and the error codes are unchanged.

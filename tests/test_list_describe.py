@@ -16,6 +16,7 @@ from facetmedia.cli import main
 from facetmedia.home import Home
 from facetmedia.registry import load_registry
 from facetmedia.registry_types import Capability, Field
+from tests.conftest import link_tree, make_sparse
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 GOLDEN = Path(__file__).resolve().parent / "golden" / "discover"
@@ -319,11 +320,11 @@ def test_every_piece_example_validates(monkeypatch: pytest.MonkeyPatch, tmp_path
 
 
 def test_list_reports_the_recorded_snapshot_identity(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, session_registry: Path
 ) -> None:
     """Without ``FACET_REGISTRY`` the snapshot's commit and ref are reported."""
     home = Home.peek_env()
-    shutil.copytree(FIXTURES, home.registry_dir("abc123"))
+    link_tree(session_registry, home.registry_dir("abc123"))
     home.state_file("registry.json").parent.mkdir(parents=True, exist_ok=True)
     home.state_file("registry.json").write_text(
         json.dumps({"commit": "abc123", "ref": "main"}), encoding="utf-8"
@@ -367,7 +368,7 @@ def test_describe_termsy_reports_models_licences_and_download(
 
     model_file = Home.peek_env().models_dir / "direct" / "termsy-weights" / "termsy.bin"
     model_file.parent.mkdir(parents=True)
-    model_file.write_bytes(b"x" * TERMSY_MODEL_BYTES)
+    make_sparse(model_file, TERMSY_MODEL_BYTES)
     assert main(["describe", "termsy.make", "--json"]) == 0
     assert _data(capsys)["download_bytes"] == 0
     assert main(["list", "--available", "--json"]) == 0
@@ -479,18 +480,25 @@ def test_piece_example_without_a_derivable_pattern_value_sets_this() -> None:
     assert introspect._piece_example(capability) == "[inputs]\n# set this: prompt\n"
 
 
-def _registry_copy_with_an_example(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-    """A registry copy, so a test adds an example without touching the fixtures."""
-    target = tmp_path / "registry"
-    shutil.copytree(FIXTURES, target)
+def _registry_copy_with_an_example(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, session_registry: Path
+) -> Path:
+    """A registry copy, so a test adds an example without touching the fixtures.
+
+    Linked: the caller only adds brand-new files, never edits existing ones.
+    """
+    target = link_tree(session_registry, tmp_path / "registry")
     monkeypatch.setenv("FACET_REGISTRY", str(target))
     return target
 
 
 def test_describe_shows_the_bundled_example_and_its_path(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session_registry: Path,
 ) -> None:
-    target = _registry_copy_with_an_example(monkeypatch, tmp_path)
+    target = _registry_copy_with_an_example(monkeypatch, tmp_path, session_registry)
     examples = target / "packages" / "echo" / "examples"
     examples.mkdir()
     (examples / "demo.toml").write_text(

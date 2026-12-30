@@ -106,8 +106,51 @@ def validate_registry(path: Path) -> list[dict[str, str]]:
 
     root = Path(path)
     registry, problems = _load(root, strict=True)
-    found = [*problems, *_package_file_problems(root, registry)]
+    found = [
+        *problems,
+        *_package_file_problems(root, registry),
+        *recommended_problems(registry),
+    ]
     return [problem.as_dict() for problem in sorted(found)]
+
+
+def recommended_problems(registry: Registry | None) -> list[Problem]:
+    """Every tier recommended for a task twice, once per second holder.
+
+    At most one capability per task may be recommended for a given tier
+    across the whole registry.  Capabilities sort by id so the first holder
+    keeps the tier and each later one is reported; this runs in
+    ``validate_registry`` only, never as a load error.
+    """
+    if registry is None:
+        return []
+    seen: dict[tuple[str, str], str] = {}
+    found: list[Problem] = []
+    capabilities = sorted(
+        (
+            capability
+            for package in registry.packages.values()
+            for capability in package.capabilities
+        ),
+        key=lambda item: item.id,
+    )
+    for capability in capabilities:
+        if capability.task is None:
+            continue
+        name = capability.id.removeprefix(f"{capability.package}.")
+        for tier in sorted(capability.recommended):
+            key = (capability.task, tier)
+            if key in seen:
+                found.append(
+                    Problem(
+                        f"packages/{capability.package}/package.toml",
+                        f"capabilities.{name}.recommended.{tier}",
+                        f"already recommended for {tier}: {seen[key]}",
+                    )
+                )
+                continue
+            seen[key] = capability.id
+    return found
 
 
 def _package_dirs(root: Path) -> list[Path]:

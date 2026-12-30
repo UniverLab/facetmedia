@@ -17,6 +17,13 @@ from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
 from facetmedia.manifest.binary import read_binary
+from facetmedia.manifest.capability_meta import (
+    read_recommended,
+    read_summary,
+    read_task,
+    read_timing,
+    read_when,
+)
 from facetmedia.manifest.compat import leaves_out
 from facetmedia.manifest.ffmpeg import read_ffmpeg
 from facetmedia.manifest.field import read_field
@@ -228,6 +235,10 @@ _LICENSE_KEYS: Final[frozenset[str]] = frozenset({"subject", "spdx"})
 _CAPABILITY_KEYS: Final[frozenset[str]] = frozenset(
     {
         "summary",
+        "task",
+        "recommended",
+        "when",
+        "timing",
         "kind",
         "inputs",
         "verify",
@@ -725,7 +736,11 @@ class RegistryLoader:
     ) -> Capability | None:
         before = len(self.problems)
         self.unknown(item, _CAPABILITY_KEYS, file, prefix)
-        summary = self.string(item, "summary", file, prefix, required=True)
+        summary = read_summary(self, item, file, prefix)
+        task = read_task(self, item, file, prefix)
+        recommended = read_recommended(self, item, file, prefix)
+        when = read_when(self, item, file, prefix)
+        timing, timing_i18n = read_timing(self, item, file, prefix)
         kind = self.string(item, "kind", file, prefix, required=True)
         if kind is not None and kind not in CAPABILITY_KINDS:
             self.add(file, f"{prefix}kind", "value")
@@ -762,6 +777,11 @@ class RegistryLoader:
             id=f"{package}.{name}",
             package=package,
             summary=summary,
+            task=task,
+            recommended=recommended,
+            when=when,
+            timing=timing,
+            timing_i18n=timing_i18n,
             kind=kind,
             inputs=inputs,
             thresholds=thresholds,
