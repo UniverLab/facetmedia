@@ -225,6 +225,7 @@ A package's **weight** is derived, never declared: `light` runs anywhere,
 ## The loop
 
 ```bash
+facet find "<need>"                     # the capability for a task, at most three, offline
 facet list --available                  # packages and capabilities, by facet, with weights
 facet describe <capability> --json      # inputs, example piece, licences, download size
 facet doctor <capability>               # can this machine run it

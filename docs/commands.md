@@ -25,6 +25,7 @@ The two verbs that look similar answer two different questions:
 | `facet update` | download the registry at a pinned commit | exclusive |
 | `facet pull` | install a facet or a package, choosing what this machine can run | exclusive |
 | `facet list` | list installed and available tools | none |
+| `facet find` | the capability for a task, at most three ranked options, offline | none |
 | `facet describe` | show a capability's full contract | none |
 | `facet skill` | print the skill for facet or one package | none |
 | `facet config` | store where a host application lives | none |
