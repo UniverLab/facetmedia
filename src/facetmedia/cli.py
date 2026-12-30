@@ -23,6 +23,7 @@ from facetmedia import (
     doctor,
     example,
     introspect,
+    introspect_find,
     license_accept,
     licenses,
     lock,
@@ -706,6 +707,7 @@ _HANDLERS: dict[str, Handler] = {
     "doctor": _handle_doctor,
     "clean": _handle_gc,
     "example": example.handle,
+    "find": introspect_find.handle,
     "list": _handle_list,
     "preview": _handle_preview,
     "pull": _handle_pull,
@@ -745,6 +747,7 @@ _EXAMPLES: dict[tuple[str, ...], tuple[str, ...]] = {
     ("update",): ("facet update", "facet update --ref v0.1.0", "facet update --json"),
     ("pull",): ("facet pull image", "facet pull --package comfy", "facet pull --plan voice"),
     ("list",): ("facet list", "facet list --available", "facet list --facet image"),
+    ("find",): ('facet find "transcribe audio"', 'facet find "subtitulos" --input talk.mp3 --json'),
     ("describe",): ("facet describe ffmpeg.normalize", "facet describe kokoro.speak --json"),
     ("example",): ("facet example deck.slides", "facet example deck.slides my-talk --run"),
     ("run",): (

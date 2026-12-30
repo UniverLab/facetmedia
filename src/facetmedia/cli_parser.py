@@ -17,7 +17,7 @@ from rich.panel import Panel
 from rich.text import Text
 from rich_argparse import RawDescriptionRichHelpFormatter
 
-from facetmedia import __version__, contract, example, preview, review_cli, theme
+from facetmedia import __version__, contract, example, introspect_find, preview, review_cli, theme
 from facetmedia.contract import FacetError
 from facetmedia.registry_types import FACETS
 
@@ -33,6 +33,7 @@ _VERB_HELP: dict[str, str] = {
     "update": "download the registry at a pinned commit",
     "pull": "install a tool into its own pinned environment",
     "list": "list installed and available tools",
+    "find": "pick the capability for a task, offline",
     "describe": "show one capability's contract",
     "example": "copy a capability's bundled example into a folder",
     "run": "run a tool through the --json contract",
@@ -53,7 +54,7 @@ _GROUP_HELP: dict[str, str] = {
 }
 
 _VERB_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("start", ("update", "pull", "list", "describe", "example")),
+    ("start", ("update", "pull", "list", "find", "describe", "example")),
     ("make and check", ("run", "check", "preview", "review")),
     ("maintain", ("doctor", "license", "config", "secret", "auth", "remove", "clean", "skill")),
 )
@@ -813,6 +814,7 @@ _FLAG_BUILDERS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "update": _add_update_flags,
     "pull": _add_pull_flags,
     "list": _add_list_flags,
+    "find": introspect_find.add_flags,
     "describe": _add_describe_flags,
     "example": example.add_flags,
     "run": _add_run_flags,

@@ -467,6 +467,33 @@ declares (see [adding-a-package.md](adding-a-package.md#indextoml)). Lock: none.
 
 Exit codes: `0` (an empty list is a success with data, never an error).
 
+## `facet find`
+
+`facet find "<need>"` turns what you want to do into at most three ranked
+options, from the manifests alone. It matches the need in Spanish or English
+against each capability's task, summary, when and ids. Nothing calls a model
+and nothing touches the network.
+
+```console
+$ facet find "transcribir audio" --input talk.mp3
+1. whisper.transcribe: Turn speech in audio into text
+   why: matched task transcribe; recommended for gpu-8; installed
+   runs here: yes
+   download: 0 bytes; licence: MIT; cost: free
+   next: facet run whisper.transcribe <piece.toml>
+```
+
+The options come in this order: those this machine can run first; then the
+one recommended for its task at this machine's tier (`no-gpu`, `gpu-8` for
+under 16 GB of VRAM, `gpu-24` for 16 GB or more); then the installed ones;
+ties break by match strength, then by id. An option that cannot run here
+says why, the same reason `facet pull` would refuse. `--input` adds the
+file's kind (from its extension) as evidence. When nothing matches, the
+command says so, suggests `facet list --available` and exits `0`.
+
+Use `--json` for the envelope in [the contract](contract.md#facet-find).
+Exit codes: `0`.
+
 ## `facet describe`
 
 One capability's whole contract: inputs (JSON Schema), the piece example

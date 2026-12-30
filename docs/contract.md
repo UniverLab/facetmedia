@@ -437,3 +437,14 @@ one. Text that cannot be a path — a string too long for a file name, or
 holding characters no path may have — stays text: the record keeps it as
 given, and `check` re-verifies a record holding it normally, never
 treating it as a missing or oversized file.
+
+## `facet find`
+
+`facet find <need> --json` prints `data` as
+`{"query","tier","input_kind","options"}`: `tier` is this machine's tier
+(`no-gpu`, `gpu-8` or `gpu-24`), `input_kind` is the `--input` file's kind or
+`null`, and `options` is at most three rows of
+`{capability, package, for, why, runnable, reason, installed, size_bytes,
+license, cost, next}`. `reason` is `""` when `runnable` is true; `cost` is
+`"paid"` or `"free"`. No match is a success with `options: []`, exit `0`. The
+envelope and the error codes are unchanged.

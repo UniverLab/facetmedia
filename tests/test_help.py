@@ -154,7 +154,7 @@ def test_top_level_help_groups_the_everyday_verbs(
     out = _help([], capsys)
     assert out.startswith("usage: facet [-h] [--version] [--json] VERB ...")
     groups = [
-        ("start", ("update", "pull", "list", "describe", "example")),
+        ("start", ("update", "pull", "list", "find", "describe", "example")),
         ("make and check", ("run", "check", "preview", "review")),
         (
             "maintain",
