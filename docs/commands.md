@@ -730,11 +730,16 @@ With no package, when standard input and output are both terminals,
 `facet auth` and `facet auth login` run a guided wizard. It offers each
 installed package that declares a secret and is not fully signed in, one
 at a time: a single choice with nothing preselected, ending in a `done`
-row, naming what is still missing (`partly set: missing signin-method, access-token`). A package that is already signed in is never offered: signed in means every required secret is stored and, for a package whose sign-in step produces secrets, one produced secret too — so an optional secret left unset does not keep the package on offer, but a package holding only some of its secrets is. A package whose
-installed version is older than the registry's is listed with the suffix
-`, outdated: facet pull <package>`; choosing it prints
-`<package> is outdated; run facet pull <package>, then try again`, returns
-to the menu, and runs nothing and asks for no secret. After the
+row, naming what is still missing (`partly set: missing signin-method,
+access-token`). A package that is already signed in is never offered:
+signed in means every required secret is stored and, for a package whose
+sign-in step produces secrets, one produced secret too. An optional secret
+left unset does not keep the package on offer, but a package holding only
+some of its secrets is. A package whose installed version is older than
+the registry's is listed with the suffix `, outdated: facet pull <package>`;
+choosing it prints `<package> is outdated; run facet pull <package>, then
+try again`, returns to the menu, and runs nothing and asks for no secret.
+After the
 chosen package's flow ends, the menu shows again with the states
 recomputed, until the person picks `done`, cancels, or nothing is offered.
 When every package declaring a secret is signed in, it prints
