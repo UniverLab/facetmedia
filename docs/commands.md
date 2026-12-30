@@ -1582,9 +1582,13 @@ $ facet registry validate ../facetmedia-registry --json
 
 A clean registry prints nothing and exits 0 — no news is the clean news.
 Problems print to stderr as `file: key: problem`, and with `--json` the
-same list is in `details.errors`. Drift prints once per command as
+same list is in `details.errors`. Drift prints here as
 `warning: <file>: <keys>: <problem>`, and with `--json` the same lines
-are under `warnings`; `--strict` moves them into `details.errors`. Unlike the user commands, which skip what
+are under `warnings`; `--strict` moves them into `details.errors`.
+Other commands stay silent about drift: `facet update` and `facet doctor`
+carry the count as `data.registry_warnings` and print at most one line
+naming `facet registry validate` (see [the contract](contract.md)).
+Unlike the user commands, which skip what
 they cannot load, validate stays strict: a package needing a newer facet is
 reported as `package.toml: requires_facet: needs facet ...`, a malformed
 `index.toml` `min_facet` (not a PEP 440 version) as an error naming

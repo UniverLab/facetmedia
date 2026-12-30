@@ -123,7 +123,7 @@ facet = "text"                        # voice | audio | image | video | cad | te
 Every key above is required, and text values may not be empty; unknown
 keys are an error at every level, named by their dotted key — except drift:
 an unknown key in an index `[[packages]]` entry, a capability, an input,
-or an `i18n` table loads with a warning, and only strict validation
+or an `i18n` table loads silently, and only strict validation
 (`facet registry validate --strict`) rejects it. Two of them
 carry facet's compatibility rules:
 
