@@ -376,7 +376,10 @@ def _add_skill_flags(parser: argparse.ArgumentParser) -> None:
         nargs="?",
         default=None,
         metavar="<package>",
-        help=("a package name from `facet list`, or a capability id; omit it for the core skill"),
+        help=(
+            "a package name from `facet list`, a capability id, or a core skill topic; "
+            "omit it for the core skill"
+        ),
     )
     parser.add_argument(
         "--reference",

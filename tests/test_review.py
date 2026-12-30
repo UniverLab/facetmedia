@@ -522,18 +522,22 @@ def test_preview_folder_skips_the_review_file(tmp_path: Path) -> None:
 
 def test_skill_corrections() -> None:
     root = Path(__file__).resolve().parents[1]
-    skill = (root / "src" / "facetmedia" / "skill" / "SKILL.md").read_text(encoding="utf-8")
-    assert "## Corrections" in skill
+    topic = (root / "src" / "facetmedia" / "skill" / "topics" / "corrections.md").read_text(
+        encoding="utf-8"
+    )
+    assert "## Corrections" in topic
     for command in (
         "facet review <asset> --open --json",
         "facet review add",
         "facet review resolve",
         "--in <new-asset>",
     ):
-        assert command in skill
-    lowered = skill.lower()
+        assert command in topic
+    lowered = topic.lower()
     for word in ("pronunciation", "quality", "guarantee"):
         assert word not in lowered
+    skill = (root / "src" / "facetmedia" / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    assert "corrections" in skill
 
 
 def test_review_docs() -> None:

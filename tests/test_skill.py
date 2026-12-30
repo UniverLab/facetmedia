@@ -12,6 +12,7 @@ import pytest
 
 from facetmedia import introspect as introspect_module
 from facetmedia import skill as skill_module
+from facetmedia import skill_topics
 from facetmedia.cli import main
 from facetmedia.contract import FacetError
 from facetmedia.doctor import CHECK_ORDER
@@ -24,6 +25,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 EXIT_INVALID_INPUT = 2
 EXIT_DOWNLOAD_FAILED = 8
 MAX_CORE_SKILL_LINES = 150
+MAX_CORE_SKILL_BYTES = 8192
 
 MANIFEST = """name = "pkg"
 version = "0.1.0"
@@ -294,13 +296,17 @@ def test_skill_core_lists_fixtures_by_facet(
     assert main(["skill"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("---\nname: facet\n")
-    assert "## Packages in this registry" in out
-    assert "### text" in out
-    assert "- echo (light): echo.text" in out
-    assert "Registry" in out
+    assert "## Registry" in out
+    assert "## Packages in this registry" not in out
+    assert "### text" not in out
+    assert "- echo (light)" not in out
+    assert "## Discover" not in out
+    assert "More sections one command away: `facet skill <topic>` (" in out
+    for topic in skill_topics.TOPICS:
+        assert topic in out
+    assert "facet find" in out
     assert str(FIXTURES) in out
     assert "Each package declares one **facet**" in out
-    assert "`facet describe <capability> --json` adds `facet` beside `kind`" in out
 
 
 def test_skill_core_json_shape(
@@ -327,7 +333,8 @@ def test_skill_core_json_shape(
     facets = data["state"]["facets"]
     assert [package["name"] for package in facets["text"]] == ["echo", "future", "termsy"]
     assert [package["weight"] for package in facets["text"]] == ["light", "cpu-heavy", "cpu-heavy"]
-    assert data["body"].rstrip("\n").endswith(facets["text"][-1]["description"])
+    assert "## Registry" in data["body"]
+    assert "### text" not in data["body"]
     assert data["state"]["registry_error"] is None
 
 
@@ -346,7 +353,7 @@ def test_skill_core_fetch_failure_still_prints(
     assert main(["skill"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("---\nname: facet\n")
-    assert "## Packages in this registry" in out
+    assert "## Registry" in out
     assert (
         "Registry not available: HTTP 403. Run `facet update` "
         "(will try ref 'feature/v0.1'), then `facet skill` again."
@@ -373,7 +380,7 @@ def test_skill_core_invalid_snapshot_still_prints(
     assert main(["skill"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("---\nname: facet\n")
-    assert "## Packages in this registry" in out
+    assert "## Registry" in out
     assert "Registry snapshot abc123 does not validate: index.toml: : missing." in out
     assert "does not validate: registry snapshot" not in out
     assert "Re-running update with the same ref fails identically" in out
@@ -404,6 +411,7 @@ def test_skill_core_pinned_snapshot_broken(
     assert main(["skill"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("---\nname: facet\n")
+    assert "## Registry" in out
     assert "Registry snapshot abc123 does not validate" in out
     assert message in out
     assert "Re-running update with the same ref fails identically" in out
@@ -626,12 +634,81 @@ def test_core_skill_fits_in_150_lines() -> None:
     assert len(skill_module.core_skill_text().splitlines()) < MAX_CORE_SKILL_LINES
 
 
-def test_core_skill_invites_judgment_and_issue_filing() -> None:
-    text = skill_module.core_skill_text()
+def test_skill_judgment_topic_invites_issue_filing() -> None:
+    text = skill_topics.topic_text("judgment")
     assert "## Judgment & gaps" in text
     assert "friction" in text
     assert "UniverLab/facetmedia/issues" in text
     assert "UniverLab/facetmedia-registry/issues" in text
+
+
+def test_skill_core_body_fits_in_8k(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch)
+    assert main(["skill"]) == 0
+    assert len(capsys.readouterr().out.encode("utf-8")) <= MAX_CORE_SKILL_BYTES
+    assert main(["skill", "--json"]) == 0
+    assert len(_data(capsys)["body"].encode("utf-8")) <= MAX_CORE_SKILL_BYTES
+
+
+TOPIC_MARKERS = {
+    "discover": ("## Discover", "`facet describe <capability> --json` adds `facet` beside `kind`"),
+    "run": ("## Run", "verification_failed"),
+    "publish": ("## Publish", "Dry run first."),
+    "fix": ("## Fix", "it only re-verifies"),
+    "corrections": ("## Corrections", "facet review add"),
+    "share": ("## Share", "--no-wait"),
+    "how-to": ("## Each package's how-to", "## On this machine"),
+    "judgment": ("## Judgment & gaps", "facetmedia-registry/issues"),
+}
+
+
+@pytest.mark.parametrize("topic", skill_topics.TOPICS)
+def test_skill_topic_returns_its_section(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, topic: str
+) -> None:
+    _registry(monkeypatch)
+    assert main(["skill", topic]) == 0
+    assert capsys.readouterr().out == reflow(skill_topics.topic_text(topic))
+    assert main(["skill", topic, "--json"]) == 0
+    data = _data(capsys)
+    assert data["scope"] == "topic"
+    assert data["name"] == topic
+    assert data["facet"] is None
+    assert data["weight"] is None
+    assert data["references"] == []
+    assert data["state"] == {}
+    heading, marker = TOPIC_MARKERS[topic]
+    assert heading in data["body"]
+    assert marker in data["body"]
+
+
+def test_skill_reference_on_topic_is_invalid(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch)
+    assert main(["skill", "run", "--reference", "batching", "--json"]) == EXIT_INVALID_INPUT
+    assert _error(capsys)["details"]["known"] == []
+
+
+def test_skill_unknown_topic_lists_the_topics(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registry(monkeypatch)
+    assert main(["skill", "nope", "--json"]) == EXIT_INVALID_INPUT
+    known = _error(capsys)["details"]["known"]
+    for topic in skill_topics.TOPICS:
+        assert topic in known
+    assert "echo" in known
+    assert "echo.text" in known
+
+
+def test_skill_topics_shadow_no_package_or_capability(monkeypatch: pytest.MonkeyPatch) -> None:
+    _registry(monkeypatch)
+    registry = load_registry(FIXTURES)
+    names = {*registry.packages, *(cap.id for cap in registry.capabilities())}
+    assert not (set(skill_topics.TOPICS) & names)
 
 
 def test_fixture_packages_carry_facets() -> None:
@@ -688,7 +765,9 @@ def test_skill_core_marks_the_experimental_package(
     echo = next(package for package in facets["text"] if package["name"] == "echo")
     assert echo["experimental"] is True
     assert main(["skill"]) == 0
-    assert "- echo (light) (experimental): echo.text" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "- echo (light) (experimental)" not in out
+    assert "More sections one command away: `facet skill <topic>`" in out
 
 
 def test_skill_stable_package_state_omits_experimental(

@@ -530,9 +530,13 @@ Exit codes: `0`; `2` an unknown capability id, listing the known ids in
 
 ## `facet skill`
 
-Prints the skill for facet (no argument) or one package, plus — under
-`## On this machine` — what is true right now: installed or not, each
-model's licence state, and, unless `--no-doctor`, the quick doctor's
+Prints the skill for facet (no argument), one topic, or one package. The
+default text is at most 8 KB: the work cycle, `facet find`, the publish
+rules, the licence rules, and one line naming the topics. `facet skill
+<topic>` prints one section in full — `discover`, `run`, `publish`, `fix`,
+`corrections`, `share`, `how-to` or `judgment`. A package skill adds —
+under `## On this machine` — what is true right now: installed or not,
+each model's licence state, and, unless `--no-doctor`, the quick doctor's
 checks with a fix for every failing one. This is how an agent starts.
 
 Flags: `--reference REF` (one reference file of that package's skill; the
@@ -562,17 +566,15 @@ Turn images into ASCII art and write banners in the lab's figlet font. Both capa
 ```
 
 Skills are never installed into any agent directory; they live in the
-registry snapshot and change with `facet update`. An experimental package is
-marked `(experimental)` in the core skill's package list (with
-`experimental: true` on its facet entry in `state.facets`, omitted when
-false), and its package skill adds `- status: experimental — no stability
-guarantee; verbs and output may change between versions.` under
+registry snapshot and change with `facet update`. An experimental package
+carries `experimental: true` on its facet entry in `state.facets` (omitted
+when false), and its package skill adds `- status: experimental — no
+stability guarantee; verbs and output may change between versions.` under
 `## On this machine` (with `experimental: true` in `state`, omitted when
 false). Lock: none.
 
 When no registry can be loaded, `facet skill` still prints the core skill
-plus a `## Packages in this registry` section with one line of advice, and
-exits `0`:
+plus a `## Registry` section with one line of advice, and exits `0`:
 
 - A snapshot that fails validation prints a diagnosis naming the commit and
   the problem, states that re-running update with the same ref fails
