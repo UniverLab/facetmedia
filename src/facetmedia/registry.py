@@ -20,7 +20,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Final
 
-from facetmedia.contract import FacetError
+from facetmedia.contract import FacetError, add_warnings
 from facetmedia.home import Home
 from facetmedia.manifest import RegistryLoader
 from facetmedia.progress import verbose
@@ -71,10 +71,12 @@ SERVE_VERB_RE: re.Pattern[str] = re.compile(r"""@runner\.verb\(\s*['"]serve['"]\
 RUNNER_VERB_KEY: str = "runner.verb"
 
 
-def _load(root: Path, *, strict: bool = False) -> tuple[Registry | None, list[Problem]]:
+def _load(
+    root: Path, *, strict: bool = False
+) -> tuple[Registry | None, list[Problem], list[Problem]]:
     loader = RegistryLoader(root, strict=strict)
     registry = loader.load()
-    return registry, sorted(loader.problems)
+    return registry, sorted(loader.problems), sorted(loader.warnings)
 
 
 def load_registry(path: Path) -> Registry:
@@ -84,7 +86,7 @@ def load_registry(path: Path) -> Registry:
     straight to the broken line.
     """
 
-    registry, problems = _load(Path(path))
+    registry, problems, warnings = _load(Path(path))
     if problems:
         first = problems[0]
         raise FacetError(
@@ -98,20 +100,47 @@ def load_registry(path: Path) -> Registry:
         )
     if registry is None:
         raise FacetError("internal", f"{path}: no index.toml")
+    add_warnings(warning_lines(warnings))
     return registry
 
 
-def validate_registry(path: Path) -> list[dict[str, str]]:
-    """Return every problem in the registry at ``path``, sorted, never raising."""
+def warning_lines(warnings: Sequence[Problem]) -> list[str]:
+    """One line per drifted file: ``file: k1, k2: problem``.
 
+    Keys sharing a file and a problem fold into one line so one command
+    prints one warning per package, as the spec asks.
+    """
+    grouped: dict[tuple[str, str], list[str]] = {}
+    for warning in sorted(warnings):
+        grouped.setdefault((warning.file, warning.problem), []).append(warning.key)
+    return [f"{file}: {', '.join(keys)}: {problem}" for (file, problem), keys in grouped.items()]
+
+
+def validate_findings(path: Path, *, strict: bool = False) -> tuple[list[Problem], list[Problem]]:
+    """A registry's errors and drift warnings, each sorted.
+
+    Without flags the drift cases (an overlong summary, an unknown key)
+    are warnings; with ``strict`` they are errors, as they always were.
+    """
     root = Path(path)
-    registry, problems = _load(root, strict=True)
+    registry, problems, warnings = _load(root, strict=True)
+    if strict:
+        problems = sorted([*problems, *warnings])
+        warnings = []
     found = [
         *problems,
         *_package_file_problems(root, registry),
         *recommended_problems(registry),
     ]
-    return [problem.as_dict() for problem in sorted(found)]
+    drift = list(warnings) if registry is not None else []
+    return sorted(found), sorted(drift)
+
+
+def validate_registry(path: Path) -> list[dict[str, str]]:
+    """Return every problem in the registry at ``path``, sorted, never raising."""
+
+    errors, warnings = validate_findings(path)
+    return [problem.as_dict() for problem in [*errors, *warnings]]
 
 
 def recommended_problems(registry: Registry | None) -> list[Problem]:

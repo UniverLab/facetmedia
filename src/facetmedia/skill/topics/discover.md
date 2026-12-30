@@ -17,4 +17,8 @@ It asks only for typed secrets not already stored (the `auth` verb mints the res
 keyed by language tag (`{"es": {"summary": "…"}}`, `{}` when none), and
 `facet list --available --json` carries each facet's `label` and `i18n`
 under `data.facets` (`{"text": {"label": "Text", "i18n": {"es": {"label":
-"Texto"}}}}`).
+"Texto"}}}}`). A registry a little ahead still loads: an overlong summary
+or an unknown key in a package entry, capability, input or `i18n` table is
+one `warning: <file>: <keys>: <problem>` line on stderr per command (and a
+`warnings` list with `--json`); `facet registry validate --strict` reports
+them as errors.

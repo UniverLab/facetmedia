@@ -75,11 +75,31 @@ class FacetError(Exception):
 
 
 _NOTICES: ContextVar[tuple[dict[str, object], ...]] = ContextVar("facet_notices", default=())
+_WARNINGS: ContextVar[tuple[str, ...]] = ContextVar("facet_warnings", default=())
 
 
 def set_notices(notices: Iterable[Mapping[str, object]]) -> None:
     """The notices ``ok`` adds to every envelope of this invocation."""
     _NOTICES.set(tuple(dict(notice) for notice in notices))
+
+
+def add_warnings(lines: Iterable[str]) -> None:
+    """Queue registry drift lines, once per command, for stderr and ``--json``."""
+    seen = list(_WARNINGS.get())
+    for line in lines:
+        if line not in seen:
+            seen.append(line)
+    _WARNINGS.set(tuple(seen))
+
+
+def pending_warnings() -> list[str]:
+    """The queued warning lines, oldest first."""
+    return list(_WARNINGS.get())
+
+
+def clear_warnings() -> None:
+    """Drop queued warning lines; each command starts clean."""
+    _WARNINGS.set(())
 
 
 def ok(data: dict[str, object]) -> dict[str, object]:
@@ -92,6 +112,9 @@ def ok(data: dict[str, object]) -> dict[str, object]:
     notices = _NOTICES.get()
     if notices:
         envelope["notices"] = list(notices)
+    warnings = _WARNINGS.get()
+    if warnings:
+        envelope["warnings"] = list(warnings)
     return envelope
 
 
@@ -105,12 +128,16 @@ def _error(err: FacetError) -> dict[str, object]:
 
 
 def failure(err: FacetError) -> dict[str, object]:
-    return {
+    envelope: dict[str, object] = {
         "contract": CONTRACT_VERSION,
         "error": _error(err),
         "facet": __version__,
         "ok": False,
     }
+    warnings = _WARNINGS.get()
+    if warnings:
+        envelope["warnings"] = list(warnings)
+    return envelope
 
 
 def failure_with_data(data: dict[str, object], err: FacetError) -> dict[str, object]:

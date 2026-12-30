@@ -156,6 +156,25 @@ two versions. The notice never changes `data`, the envelope's `ok`, or the
 exit code: `facet update` pins the registry, and `facet pull --package <name>`
 installs the newer version.
 
+### Warnings
+
+A success or failure envelope may carry an optional top-level `warnings` list: one
+short line per registry file that drifted ahead of this core (a capability
+summary over 120 characters, a key the loader does not recognise in a
+package entry, capability, input or `i18n` table). The key is present only
+when the list is not empty; the same lines print once per command on
+stderr as `warning: <line>`, grouped per file as `file: k1, k2: problem`.
+`facet registry validate` reports the same cases as warnings and exits 0;
+with `--strict` it reports them as errors and exits 2.
+
+### Catalog blocked (`facet update`)
+
+When the fetched registry's `index.toml` sets `min_facet` above the running
+facet, `facet update` keeps the previous catalog and exits `0`. The success
+data then carries `catalog_blocked: {"min_facet": "<version>", "facet":
+"<running version>"}`, and stderr gets one line: `catalog needs facet
+<version> or newer; run \`uv tool upgrade facetmedia\` to update facet`.
+
 ### Failure
 
 ```json

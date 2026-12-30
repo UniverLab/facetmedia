@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
+from facetmedia.manifest.drift import warn
 from facetmedia.manifest.i18n import read_i18n
 from facetmedia.registry_types import TASKS, TIERS
 
@@ -37,9 +38,11 @@ def read_summary(
     if not isinstance(value, str):
         loader.add(file, f"{prefix}summary", "type")
         return None
-    if not 1 <= len(value) <= SUMMARY_LIMIT:
+    if not value:
         loader.add(file, f"{prefix}summary", f"value: 1 to {SUMMARY_LIMIT} characters")
         return None
+    if len(value) > SUMMARY_LIMIT:
+        warn(loader, file, f"{prefix}summary", f"value: 1 to {SUMMARY_LIMIT} characters")
     return value
 
 

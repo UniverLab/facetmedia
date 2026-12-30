@@ -34,7 +34,7 @@ from facetmedia import (
     progress,
     prune,
     record,
-    registry,
+    registry_validate,
     review_cli,
     run,
     secret_wizard,
@@ -50,7 +50,7 @@ from facetmedia.cli_parser import FacetParser, Handler
 from facetmedia.cli_parser import build_parser as _build_parser
 from facetmedia.contract import FacetError
 from facetmedia.home import Home, log_file, new_run_id, require_linux
-from facetmedia.registry import load_active_registry, validate_registry
+from facetmedia.registry import load_active_registry
 from facetmedia.registry_types import Package
 
 #: The verification verdict that Señal marks: the rest of a verdict stays calm.
@@ -347,12 +347,22 @@ def _handle_update(args: argparse.Namespace) -> int:
         progress.announce_failure(getattr(args, "run_id", ""))
         raise
     contract.emit(contract.ok(data), args.json)
+    if "catalog_blocked" in data:
+        print(_blocked_line(data["catalog_blocked"]), file=sys.stderr)
     if not args.json:
         print(f"registry {data['commit']} (ref {data['ref']})")
         for package in _packages(data):
             suffix = " changed" if package["changed"] else ""
             print(f"  {package['name']} {package['version']}{suffix}")
     return 0
+
+
+def _blocked_line(blocked: object) -> str:
+    """The one stderr line for a catalog this facet is too old to use."""
+    min_facet = blocked.get("min_facet") if isinstance(blocked, dict) else None
+    return (
+        f"catalog needs facet {min_facet} or newer; run `{update.UPGRADE_COMMAND}` to update facet"
+    )
 
 
 def _ref_source(args: argparse.Namespace) -> str:
@@ -718,31 +728,6 @@ _HANDLERS: dict[str, Handler] = {
 }
 
 
-def _handle_registry_validate(args: argparse.Namespace) -> int:
-    path = Path(args.dir)
-    problems = validate_registry(path)
-    if not problems:
-        if args.json:
-            package_names = sorted(registry.load_registry(path).packages.keys())
-            contract.emit(
-                contract.ok({"path": str(path), "valid": True, "packages": package_names}),
-                True,
-            )
-        return 0
-    for problem in problems:
-        sys.stderr.write(f"{problem['file']}: {problem['key']}: {problem['problem']}\n")
-    if args.json:
-        contract.emit(
-            contract.failure(
-                FacetError(
-                    "invalid_input", "registry validation failed", details={"errors": problems}
-                )
-            ),
-            True,
-        )
-    return 2
-
-
 _EXAMPLES: dict[tuple[str, ...], tuple[str, ...]] = {
     ("update",): ("facet update", "facet update --ref v0.1.0", "facet update --json"),
     ("pull",): ("facet pull image", "facet pull --package comfy", "facet pull --plan voice"),
@@ -834,7 +819,7 @@ def build_parser() -> FacetParser:
         license_handlers=_LICENSE_HANDLERS,
         config_handlers=_CONFIG_HANDLERS,
         secret_handlers=_SECRET_HANDLERS,
-        registry_validate=_handle_registry_validate,
+        registry_validate=registry_validate.handle,
         examples=_EXAMPLES,
     )
 
@@ -880,6 +865,7 @@ def _run_logged(argv: list[str] | None, run_id: str) -> int:
             handler_fn: Handler = args.handler
             notices: list[dict[str, object]] = []
             contract.set_notices(())
+            contract.clear_warnings()
             if getattr(args, "command", "") in updates.CHECK_VERBS:
                 notices = updates.begin(Home.from_env())
                 contract.set_notices(notices)
@@ -898,6 +884,8 @@ def _run_logged(argv: list[str] | None, run_id: str) -> int:
             cli_pipe.print_notice_quietly(notices, as_json, logger)
             return code
     finally:
+        for line in contract.pending_warnings():
+            print(f"warning: {line}", file=sys.stderr)
         logger.removeHandler(handler)
         handler.close()
         logger.setLevel(previous_level)

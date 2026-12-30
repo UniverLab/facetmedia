@@ -80,7 +80,11 @@ name = "textured"
 experimental = true   # optional, default false
 ```
 
-`version` is `1`. Each entry names one directory under `packages/`; names
+`version` is `1`. An optional `min_facet` (a PEP 440 version, such as `0.2.0`)
+is the minimum facet version that may activate this catalog. An older facet
+keeps the catalog it already has and says so on `facet update`; a malformed
+value is an error that `facet registry validate` reports. Each entry names one
+directory under `packages/`; names
 are unique and match `[a-z][a-z0-9-]*`, and the directory's `package.toml`
 `name` must equal it. An entry may mark its package `experimental`; the flag
 defaults to `false` and must agree with the manifest's own `experimental`
@@ -117,7 +121,10 @@ facet = "text"                        # voice | audio | image | video | cad | te
 ```
 
 Every key above is required, and text values may not be empty; unknown
-keys are an error at every level, named by their dotted key. Two of them
+keys are an error at every level, named by their dotted key — except drift:
+an unknown key in an index `[[packages]]` entry, a capability, an input,
+or an `i18n` table loads with a warning, and only strict validation
+(`facet registry validate --strict`) rejects it. Two of them
 carry facet's compatibility rules:
 
 - `requires_facet` is evaluated with `packaging` against facet's version,
@@ -1258,7 +1265,10 @@ documents make [`document`](#the-document-kind); a network post makes
 [`post`](#an-outward-capability), which is the one outward kind).
 
 The `summary` is English and required: it is the default every surface
-shows, 1 to 120 characters. A capability may add localized summaries in
+shows, 1 to 120 characters. A summary over 120 characters still loads
+with a warning, so a registry a little ahead keeps working; strict
+validation (`facet registry validate --strict`) rejects it. A capability
+may add localized summaries in
 `[capabilities.<c>.i18n.<lang>]`, one `summary` per language, with `<lang>`
 a lowercase language tag. Each localized summary is 1 to 200 characters,
 `facet registry validate` rejects a malformed tag or a wrong length, and

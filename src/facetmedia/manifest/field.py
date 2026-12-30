@@ -13,6 +13,7 @@ import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
+from facetmedia.manifest.drift import unknown_drift
 from facetmedia.registry_types import FIELD_TYPES, MISSING, Field, is_multiple
 
 if TYPE_CHECKING:
@@ -138,7 +139,7 @@ def read_scalar_item(
 
     before = len(loader.problems)
     item_key = f"{key}.items"
-    loader.unknown(spec, _SCALAR_ITEM_KEYS, file, f"{item_key}.")
+    unknown_drift(loader, spec, _SCALAR_ITEM_KEYS, file, f"{item_key}.")
     item_type = loader.string(spec, "type", file, f"{item_key}.", required=True)
     if item_type is not None and item_type not in _SCALAR_FIELD_TYPES:
         loader.add(file, f"{item_key}.type", "value")
@@ -233,7 +234,7 @@ def read_field(
 
     before = len(loader.problems)
     key = f"{prefix}{name}"
-    loader.unknown(spec, _FIELD_KEYS, file, f"{key}.")
+    unknown_drift(loader, spec, _FIELD_KEYS, file, f"{key}.")
     field_type = loader.string(spec, "type", file, f"{key}.", required=True)
     if field_type is not None and field_type not in FIELD_TYPES:
         loader.add(file, f"{key}.type", "value")

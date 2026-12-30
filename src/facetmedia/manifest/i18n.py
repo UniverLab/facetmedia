@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from facetmedia import __version__
+from facetmedia.manifest.drift import unknown_drift
 from facetmedia.registry_types import FACETS, FacetLabel
 
 if TYPE_CHECKING:
@@ -89,7 +90,7 @@ def read_i18n(
         if not isinstance(item, dict):
             loader.add(file, item_prefix.rstrip("."), "type")
             continue
-        loader.unknown(item, keys, file, item_prefix)
+        unknown_drift(loader, item, keys, file, item_prefix)
         value = _read_text(loader, item, file, item_prefix, key=key, limit=limit, required=required)
         if value is not None:
             found[lang] = value

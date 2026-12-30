@@ -146,6 +146,16 @@ without a token, suggests setting `GITHUB_TOKEN`. On any network outage or
 rate limit, the error exits `8` and points to the pinned snapshot or
 `FACET_REGISTRY=/path/to/checkout`.
 Installing environments is never touched.
+A registry whose `index.toml` sets `min_facet` above the running facet is not
+activated: the previous catalog stays in use, the command still exits `0`,
+and stderr says `catalog needs facet <version> or newer; run \`uv tool
+upgrade facetmedia\` to update facet`. `--json` carries the same fact as
+`data.catalog_blocked` (see [the contract](contract.md)). Any command that
+fetches the catalog, including the first-use fetch, behaves this way. With no
+previous catalog to fall back to, a catalog that needs a newer facet is
+installed as before. A fetched catalog that fails to load for any other reason
+is refused, the previous catalog stays, and the command exits non-zero as
+described under the exit codes below, naming the first errors.
 Lock: exclusive (`update` is the writer the other heavy verbs wait for).
 
 Exit codes: `0` clean; `2` cannot load a registry it downloaded (deleted on
@@ -1560,7 +1570,9 @@ Validates a registry checkout or snapshot: every manifest, every runner
 entry, every skill, every viewer, every model — all problems reported at
 once, not only the first. Run it in a registry's CI before merging.
 
-Flags: none; the argument is the directory.
+Flags: `--strict` reports drift (an overlong summary, an unknown key in a
+package entry, capability, input or `i18n` table) as errors instead of
+warnings; the argument is the directory.
 
 ```console
 $ facet registry validate ../facetmedia-registry
@@ -1570,9 +1582,13 @@ $ facet registry validate ../facetmedia-registry --json
 
 A clean registry prints nothing and exits 0 — no news is the clean news.
 Problems print to stderr as `file: key: problem`, and with `--json` the
-same list is in `details.errors`. Unlike the user commands, which skip what
+same list is in `details.errors`. Drift prints once per command as
+`warning: <file>: <keys>: <problem>`, and with `--json` the same lines
+are under `warnings`; `--strict` moves them into `details.errors`. Unlike the user commands, which skip what
 they cannot load, validate stays strict: a package needing a newer facet is
-reported as `package.toml: requires_facet: needs facet ...`, an unknown
+reported as `package.toml: requires_facet: needs facet ...`, a malformed
+`index.toml` `min_facet` (not a PEP 440 version) as an error naming
+`index.toml: min_facet`, an unknown
 facet label table as `index.toml: facets.<name>: unknown to facet ...`, and
 an `experimental` flag that disagrees with `index.toml` (where an omitted
 index entry counts as `false`) as `package.toml: experimental: value:
@@ -1582,4 +1598,5 @@ capabilities.<name>.recommended.<tier>: already recommended for <tier>:
 <first capability>`.
 Lock: none.
 
-Exit codes: `0` clean; `2` problems found.
+Exit codes: `0` clean or drift warnings only; `2` problems found (drift
+counts as problems only with `--strict`).
