@@ -34,6 +34,7 @@ from facetmedia import (
     progress,
     prune,
     record,
+    registry_notice,
     registry_validate,
     review_cli,
     run,
@@ -185,17 +186,29 @@ def _handle_secret_list(args: argparse.Namespace) -> int:
     else:
         packages = [entry for entry in load_active_registry().packages.values() if entry.secrets]
     rows = secrets.rows(home, packages)
-    data: dict[str, object] = {"secrets": rows}
+    states = auth.package_states(home, packages)
+    data: dict[str, object] = {"secrets": rows, "states": states}
     contract.emit(contract.ok(data), args.json)
     if not args.json:
-        _announce_secret_list(rows)
+        _announce_secret_list(rows, states)
     return 0
 
 
-def _announce_secret_list(rows: list[dict[str, object]]) -> None:
+def _announce_states(states: list[dict[str, object]]) -> None:
+    """One line per package that is not fully set, naming what is still missing."""
+    for entry in states:
+        missing = entry["missing"]
+        if entry["state"] == "set" or not isinstance(missing, list):
+            continue
+        tail = f": missing {', '.join(str(name) for name in missing)}" if missing else ""
+        print(f"{entry['package']}: {entry['state']}{tail}")
+
+
+def _announce_secret_list(rows: list[dict[str, object]], states: list[dict[str, object]]) -> None:
     if not rows:
         print("no secrets declared; a package declares its secrets in its manifest")
         return
+    _announce_states(states)
     for row in rows:
         state = "set" if row.get("set") is True else "not set"
         required = " required" if row.get("required") is True else ""
@@ -343,6 +356,7 @@ def _handle_update(args: argparse.Namespace) -> int:
             home = Home.from_env()
             prune.drain_env_leftovers(home)
             data = update.update_registry(home, ref, ref_source=ref_source)
+            registry_notice.attach_update(data, home)
     except FacetError:
         progress.announce_failure(getattr(args, "run_id", ""))
         raise
@@ -510,6 +524,7 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     depth = "full" if args.full else "quick"
     show = (not args.json) and progress._isatty(sys.stderr)
     data, code = doctor.execute(args.target, depth, args.run_id, *_lock_params(args), progress=show)
+    registry_notice.attach_doctor(data, Home.from_env())
     ok = data.get("healthy") is True
     envelope = contract.ok(data)
     envelope["ok"] = ok

@@ -87,7 +87,11 @@ description and are `null` unless the manifest declares them. `facet secret
 list` answers
 `{"secrets": [{"description": "…", "link": null, "name": "app-password", "obtain": null, "package": "bluesky", "produced_by": null, "required": true, "set": true}]}`,
 and `facet describe` carries the same rows under `data.secrets` for the
-capability's package.
+capability's package. `facet secret list` also answers `data.states`: one
+`{"package": "bluesky", "state": "partly set", "missing": ["app-password"]}`
+per package, where `state` is `set`, `partly set` or `not set` and `missing`
+names the secrets still needed — every required one not stored and, while
+no produced secret is stored, the produced ones too.
 
 A `facet run` whose package declares a required secret that is not stored
 fails with `machine_cannot` **before the runner starts**:
@@ -158,14 +162,15 @@ installs the newer version.
 
 ### Warnings
 
-A success or failure envelope may carry an optional top-level `warnings` list: one
-short line per registry file that drifted ahead of this core (a capability
-summary over 120 characters, a key the loader does not recognise in a
-package entry, capability, input or `i18n` table). The key is present only
-when the list is not empty; the same lines print once per command on
-stderr as `warning: <line>`, grouped per file as `file: k1, k2: problem`.
-`facet registry validate` reports the same cases as warnings and exits 0;
-with `--strict` it reports them as errors and exits 2.
+A success or failure envelope may carry an optional top-level `warnings` list.
+Consuming commands stay silent about registry drift (a capability summary
+over 120 characters, a key the loader does not recognise in a package
+entry, capability, input or `i18n` table): it changes neither their output
+nor their envelope. `facet update` and `facet doctor` instead carry the
+count under `data.registry_warnings` and print at most one line naming the
+command that lists them. `facet registry validate` reports each case as
+`file: k1, k2: problem`, grouped per file, and exits 0; with `--strict` it
+reports them as errors and exits 2.
 
 ### Catalog blocked (`facet update`)
 

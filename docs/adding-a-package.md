@@ -123,7 +123,7 @@ facet = "text"                        # voice | audio | image | video | cad | te
 Every key above is required, and text values may not be empty; unknown
 keys are an error at every level, named by their dotted key — except drift:
 an unknown key in an index `[[packages]]` entry, a capability, an input,
-or an `i18n` table loads with a warning, and only strict validation
+or an `i18n` table loads silently, and only strict validation
 (`facet registry validate --strict`) rejects it. Two of them
 carry facet's compatibility rules:
 
@@ -1266,7 +1266,8 @@ documents make [`document`](#the-document-kind); a network post makes
 
 The `summary` is English and required: it is the default every surface
 shows, 1 to 120 characters. A summary over 120 characters still loads
-with a warning, so a registry a little ahead keeps working; strict
+silently, so a registry a little ahead keeps working; `facet registry
+validate` lists it, and strict
 validation (`facet registry validate --strict`) rejects it. A capability
 may add localized summaries in
 `[capabilities.<c>.i18n.<lang>]`, one `summary` per language, with `<lang>`

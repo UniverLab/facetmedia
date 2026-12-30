@@ -20,7 +20,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Final
 
-from facetmedia.contract import FacetError, add_warnings
+from facetmedia.contract import FacetError
 from facetmedia.home import Home
 from facetmedia.manifest import RegistryLoader
 from facetmedia.progress import verbose
@@ -86,7 +86,7 @@ def load_registry(path: Path) -> Registry:
     straight to the broken line.
     """
 
-    registry, problems, warnings = _load(Path(path))
+    registry, problems, _ = _load(Path(path))
     if problems:
         first = problems[0]
         raise FacetError(
@@ -100,7 +100,6 @@ def load_registry(path: Path) -> Registry:
         )
     if registry is None:
         raise FacetError("internal", f"{path}: no index.toml")
-    add_warnings(warning_lines(warnings))
     return registry
 
 

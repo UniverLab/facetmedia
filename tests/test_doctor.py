@@ -340,6 +340,7 @@ def test_doctor_capability_target_json_shape(
         "capability",
         "can_run",
         "needs_pull",
+        "registry_warnings",
     }
     assert data["capability"] == "echo.text"
     assert data["can_run"] is True
@@ -477,7 +478,7 @@ def test_doctor_package_name_target_covers_the_package_without_capability_keys(
     data = _data(_envelope(capsys))
     assert code == 0
     assert data["healthy"] is True
-    assert set(data) == {"healthy", "facet", "warnings", "packages"}
+    assert set(data) == {"healthy", "facet", "warnings", "packages", "registry_warnings"}
     assert set(data["packages"]) == {"echo"}
     section = data["packages"]["echo"]
     assert section["installed"] is True

@@ -14,6 +14,17 @@ SINGLE_GPU_MIB = 8151
 TWO_GPU_LARGEST_MIB = 24564
 
 
+@pytest.fixture(autouse=True)
+def _fresh_nvidia_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test with no ``nvidia-smi`` cool-down.
+
+    The probe keeps its last timeout in global state, so a timed-out probe
+    from an earlier test in the same run would suppress these stub spawns
+    for ``NVIDIA_COOLDOWN_S``. The timeout tests reset the same state.
+    """
+    monkeypatch.setattr(probes_module, "_NVIDIA_STATE", probes_module._NvidiaState())
+
+
 def _fake_wsl_home(monkeypatch, tmp_path: Path) -> Path:
     lib = tmp_path / "lib"
     lib.mkdir()

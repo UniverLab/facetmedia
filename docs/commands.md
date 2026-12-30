@@ -663,7 +663,8 @@ the vault and removes them; a migration interrupted halfway loses nothing.
   of every package that declares any, with whether each is set. A secret that
   says where to get it adds an `obtain:` line, one that names its page adds
   a `link:` line, and one the browser sign-in
-  mints adds a `produced by:` line.
+  mints adds a `produced by:` line. A package not fully set first gets a
+  line such as `bluesky: partly set: missing app-password`.
 - `facet secret rm <package> <name>` — remove one; a secret that is not
   stored is a no-op with exit 0.
 - `facet secret passphrase` — set, change or remove the vault passphrase by
@@ -729,11 +730,16 @@ With no package, when standard input and output are both terminals,
 `facet auth` and `facet auth login` run a guided wizard. It offers each
 installed package that declares a secret and is not fully signed in, one
 at a time: a single choice with nothing preselected, ending in a `done`
-row. A package that is already signed in is never offered: signed in means every required secret is stored, so an optional secret left unset does not keep the package on offer. A package whose
-installed version is older than the registry's is listed with the suffix
-`, outdated: facet pull <package>`; choosing it prints
-`<package> is outdated; run facet pull <package>, then try again`, returns
-to the menu, and runs nothing and asks for no secret. After the
+row, naming what is still missing (`partly set: missing signin-method,
+access-token`). A package that is already signed in is never offered:
+signed in means every required secret is stored and, for a package whose
+sign-in step produces secrets, one produced secret too. An optional secret
+left unset does not keep the package on offer, but a package holding only
+some of its secrets is. A package whose installed version is older than
+the registry's is listed with the suffix `, outdated: facet pull <package>`;
+choosing it prints `<package> is outdated; run facet pull <package>, then
+try again`, returns to the menu, and runs nothing and asks for no secret.
+After the
 chosen package's flow ends, the menu shows again with the states
 recomputed, until the person picks `done`, cancels, or nothing is offered.
 When every package declaring a secret is signed in, it prints
@@ -1582,9 +1588,13 @@ $ facet registry validate ../facetmedia-registry --json
 
 A clean registry prints nothing and exits 0 — no news is the clean news.
 Problems print to stderr as `file: key: problem`, and with `--json` the
-same list is in `details.errors`. Drift prints once per command as
+same list is in `details.errors`. Drift prints here as
 `warning: <file>: <keys>: <problem>`, and with `--json` the same lines
-are under `warnings`; `--strict` moves them into `details.errors`. Unlike the user commands, which skip what
+are under `warnings`; `--strict` moves them into `details.errors`.
+Other commands stay silent about drift: `facet update` and `facet doctor`
+carry the count as `data.registry_warnings` and print at most one line
+naming `facet registry validate` (see [the contract](contract.md)).
+Unlike the user commands, which skip what
 they cannot load, validate stays strict: a package needing a newer facet is
 reported as `package.toml: requires_facet: needs facet ...`, a malformed
 `index.toml` `min_facet` (not a PEP 440 version) as an error naming
