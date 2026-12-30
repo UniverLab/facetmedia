@@ -627,6 +627,8 @@ class Registry:
     skipped: tuple[SkippedPackage, ...] = ()
     index_experimental: Mapping[str, bool] = dc_field(default_factory=dict)
     warnings: tuple[Problem, ...] = ()
+    #: The facet version this catalog needs; empty when the index does not say.
+    min_facet: str = ""
 
     def is_experimental(self, name: str) -> bool:
         """Whether ``name`` is experimental: the index entry wins over the manifest."""

@@ -347,12 +347,22 @@ def _handle_update(args: argparse.Namespace) -> int:
         progress.announce_failure(getattr(args, "run_id", ""))
         raise
     contract.emit(contract.ok(data), args.json)
+    if "catalog_blocked" in data:
+        print(_blocked_line(data["catalog_blocked"]), file=sys.stderr)
     if not args.json:
         print(f"registry {data['commit']} (ref {data['ref']})")
         for package in _packages(data):
             suffix = " changed" if package["changed"] else ""
             print(f"  {package['name']} {package['version']}{suffix}")
     return 0
+
+
+def _blocked_line(blocked: object) -> str:
+    """The one stderr line for a catalog this facet is too old to use."""
+    min_facet = blocked.get("min_facet") if isinstance(blocked, dict) else None
+    return (
+        f"catalog needs facet {min_facet} or newer; run `{update.UPGRADE_COMMAND}` to update facet"
+    )
 
 
 def _ref_source(args: argparse.Namespace) -> str:

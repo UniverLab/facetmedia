@@ -30,6 +30,7 @@ from facetmedia.manifest.ffmpeg import read_ffmpeg
 from facetmedia.manifest.field import read_field
 from facetmedia.manifest.host import read_host_app
 from facetmedia.manifest.i18n import SUMMARY_LIMIT, read_facets, read_i18n
+from facetmedia.manifest.min_facet import read_min_facet
 from facetmedia.manifest.model import read_models
 from facetmedia.manifest.node import read_node
 from facetmedia.manifest.own_flow import read_own_flow_input
@@ -400,6 +401,7 @@ class RegistryLoader:
             tuple(sorted(self.skipped)),
             dict(self.index_experimental),
             warnings=tuple(self.warnings),
+            min_facet=read_min_facet(self, index),
         )
 
     def duplicate_tiers(self, packages: Mapping[str, Package]) -> None:
@@ -415,7 +417,9 @@ class RegistryLoader:
             seen[key] = name
 
     def index_version(self, index: Mapping[str, Any]) -> int:
-        self.unknown(index, frozenset({"version", "packages", "facets"}), "index.toml", "")
+        self.unknown(
+            index, frozenset({"version", "packages", "facets", "min_facet"}), "index.toml", ""
+        )
         version = self.integer(index, "version", "index.toml", "", required=True)
         if version is None:
             return 0

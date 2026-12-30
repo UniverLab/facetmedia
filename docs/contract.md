@@ -167,6 +167,14 @@ stderr as `warning: <line>`, grouped per file as `file: k1, k2: problem`.
 `facet registry validate` reports the same cases as warnings and exits 0;
 with `--strict` it reports them as errors and exits 2.
 
+### Catalog blocked (`facet update`)
+
+When the fetched registry's `index.toml` sets `min_facet` above the running
+facet, `facet update` keeps the previous catalog and exits `0`. The success
+data then carries `catalog_blocked: {"min_facet": "<version>", "facet":
+"<running version>"}`, and stderr gets one line: `catalog needs facet
+<version> or newer; run \`uv tool upgrade facetmedia\` to update facet`.
+
 ### Failure
 
 ```json

@@ -27,6 +27,8 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Final
 
+from packaging.version import Version
+
 from facetmedia import __version__
 from facetmedia.contract import FacetError
 from facetmedia.home import (
@@ -38,6 +40,7 @@ from facetmedia.home import (
     read_json,
 )
 from facetmedia.registry import Package, load_registry
+from facetmedia.registry_types import Registry
 
 __all__ = [
     "COMPLETE",
@@ -75,6 +78,15 @@ REF_ORIGINS: Final[dict[str, str]] = {
     "default:builtin": "builtin main default",
 }
 UNKNOWN_ORIGIN: Final[str] = "origin unknown"
+UPGRADE_COMMAND: Final[str] = "uv tool upgrade facetmedia"
+
+
+class _CatalogBlockedError(Exception):
+    """The fetched catalog needs a newer facet than the one running."""
+
+    def __init__(self, min_facet: str) -> None:
+        super().__init__(min_facet)
+        self.min_facet = min_facet
 
 
 def default_ref() -> str:
@@ -141,13 +153,15 @@ def install_snapshot(
     *,
     ref: str | None = None,
     ref_source: str | None = None,
+    gate: bool = True,
 ) -> Path:
     """Install ``archive`` as ``<home>/registry/<commit>/``, validated.
 
     The archive is unpacked in ``<home>/tmp``; its top directory is renamed to
     ``<commit>.partial``, validated, marked ``.complete``, and only then
     renamed to ``<commit>/``.  A snapshot that does not validate leaves
-    nothing behind.
+    nothing behind.  With ``gate`` set, a snapshot whose ``min_facet`` is above
+    the running facet is discarded the same way and ``_CatalogBlockedError`` is raised.
     """
     home.ensure()
     scratch = Path(tempfile.mkdtemp(dir=str(home.tmp_dir), prefix=f"registry-{commit[:7]}-"))
@@ -158,7 +172,7 @@ def install_snapshot(
         os.replace(top, partial)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-    _validate(partial, commit, ref, ref_source)
+    _validate(partial, commit, ref, ref_source, gate=gate)
     (partial / COMPLETE).write_text(f"{commit}\n", encoding="utf-8")
     final = home.registry_dir(commit)
     _discard(final)
@@ -184,12 +198,12 @@ def update_registry(
     previous = _previous_commit(state_file)
     commit = resolve_ref(pinned)
     snapshot = home.registry_dir(commit)
-    if not (snapshot / COMPLETE).is_file():
-        archive = download_archive(home, commit)
-        try:
-            install_snapshot(home, commit, archive, ref=pinned, ref_source=ref_source)
-        finally:
-            archive.unlink(missing_ok=True)
+    try:
+        _ensure_snapshot(home, commit, pinned, ref_source, gated=previous is not None)
+    except _CatalogBlockedError as blocked:
+        if previous is None:  # only a gated install raises, and it needs a previous catalog
+            raise
+        return _blocked_result(home, pinned, previous, blocked)
     packages = _package_records(home, snapshot, previous)
     atomic_write_json(
         state_file,
@@ -206,6 +220,39 @@ def update_registry(
         "ref": pinned,
         "previous_commit": previous,
         "packages": packages,
+    }
+
+
+def _ensure_snapshot(
+    home: Home, commit: str, pinned: str, ref_source: str | None, *, gated: bool
+) -> None:
+    """Install ``commit`` unless its snapshot is already complete.
+
+    ``gated`` is whether a previous catalog exists to fall back to: only then
+    does a catalog that needs a newer facet get refused.
+    """
+    snapshot = home.registry_dir(commit)
+    if (snapshot / COMPLETE).is_file():
+        if gated:
+            _check_min_facet(load_registry(snapshot))
+        return
+    archive = download_archive(home, commit)
+    try:
+        install_snapshot(home, commit, archive, ref=pinned, ref_source=ref_source, gate=gated)
+    finally:
+        archive.unlink(missing_ok=True)
+
+
+def _blocked_result(
+    home: Home, pinned: str, previous: str, blocked: _CatalogBlockedError
+) -> dict[str, object]:
+    """The result when the fetched catalog is refused: the previous one stays active."""
+    return {
+        "commit": previous,
+        "ref": pinned,
+        "previous_commit": previous,
+        "packages": _package_records(home, home.registry_dir(previous), previous),
+        "catalog_blocked": {"min_facet": blocked.min_facet, "facet": __version__},
     }
 
 
@@ -464,10 +511,12 @@ def _discard(path: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
-def _validate(partial: Path, commit: str, ref: str | None, ref_source: str | None) -> None:
-    """Reject a snapshot whose manifests do not load, leaving nothing."""
+def _validate(
+    partial: Path, commit: str, ref: str | None, ref_source: str | None, *, gate: bool
+) -> None:
+    """Reject a snapshot whose manifests do not load, or that needs a newer facet."""
     try:
-        load_registry(partial)
+        registry = load_registry(partial)
     except FacetError as exc:
         _discard(partial)
         raise FacetError(
@@ -476,6 +525,18 @@ def _validate(partial: Path, commit: str, ref: str | None, ref_source: str | Non
             hint=_validation_hint(ref, ref_source, exc.message),
             details={"commit": commit},
         ) from exc
+    if gate:
+        try:
+            _check_min_facet(registry)
+        except _CatalogBlockedError:
+            _discard(partial)
+            raise
+
+
+def _check_min_facet(registry: Registry) -> None:
+    """Raise ``_CatalogBlockedError`` when the running facet is older than the catalog needs."""
+    if registry.min_facet and Version(__version__) < Version(registry.min_facet):
+        raise _CatalogBlockedError(registry.min_facet)
 
 
 def _validation_hint(ref: str | None, ref_source: str | None, problem: str) -> str:

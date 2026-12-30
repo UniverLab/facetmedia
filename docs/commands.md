@@ -146,6 +146,11 @@ without a token, suggests setting `GITHUB_TOKEN`. On any network outage or
 rate limit, the error exits `8` and points to the pinned snapshot or
 `FACET_REGISTRY=/path/to/checkout`.
 Installing environments is never touched.
+A registry whose `index.toml` sets `min_facet` above the running facet is not
+activated: the previous catalog stays in use, the command still exits `0`,
+and stderr says `catalog needs facet <version> or newer; run \`uv tool
+upgrade facetmedia\` to update facet`. A catalog that fails to load is refused
+the same way as before, and the previous catalog stays.
 Lock: exclusive (`update` is the writer the other heavy verbs wait for).
 
 Exit codes: `0` clean; `2` cannot load a registry it downloaded (deleted on
