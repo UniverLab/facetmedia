@@ -335,6 +335,16 @@ def declared_names(package: Package, wanted: set[str]) -> list[str]:
     return [str(declared.name) for declared in package.secrets if declared.name in wanted]
 
 
+def package_states(home: Home, packages: list[Package]) -> list[dict[str, object]]:
+    """Each package's state and the declared secrets it still needs, for the listings."""
+    found: list[dict[str, object]] = []
+    for package in packages:
+        state, missing = package_status(home, package)
+        names = declared_names(package, set(missing))
+        found.append({"package": package.name, "state": state, "missing": names})
+    return found
+
+
 def package_status(home: Home, package: Package) -> tuple[str, list[str]]:
     """The package's state and the secrets it still needs, for the listings."""
     return _package_state(home, package), missing_secrets(home, package)

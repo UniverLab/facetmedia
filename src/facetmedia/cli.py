@@ -186,27 +186,12 @@ def _handle_secret_list(args: argparse.Namespace) -> int:
     else:
         packages = [entry for entry in load_active_registry().packages.values() if entry.secrets]
     rows = secrets.rows(home, packages)
-    states = _secret_states(home, packages)
+    states = auth.package_states(home, packages)
     data: dict[str, object] = {"secrets": rows, "states": states}
     contract.emit(contract.ok(data), args.json)
     if not args.json:
         _announce_secret_list(rows, states)
     return 0
-
-
-def _secret_states(home: Home, packages: list[Package]) -> list[dict[str, object]]:
-    """Each package's state and the secrets it still needs: ``{package, state, missing}``."""
-    found: list[dict[str, object]] = []
-    for package in packages:
-        state, missing = auth.package_status(home, package)
-        found.append(
-            {
-                "package": package.name,
-                "state": state,
-                "missing": auth.declared_names(package, set(missing)),
-            }
-        )
-    return found
 
 
 def _announce_states(states: list[dict[str, object]]) -> None:
