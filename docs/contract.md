@@ -348,6 +348,7 @@ Branch on the exit code without parsing prose:
 | `license_needs_person` | 10 | `license accept` was run without an interactive terminal |
 | `confirmation_required` | 11 | a pull installs more than one package and no interactive terminal can confirm it; a real outward or paid `run` without `--yes` and without an interactive terminal; bare `facet auth`, `facet auth login` or `facet auth logout` with no interactive terminal to choose on; bare `facet secret set` with no interactive terminal to choose on. For the first two, rerun with `--yes` once the preview is what you meant to send; `details.preview` carries it. For auth, name the package: `facet auth <package>` or `facet auth logout <package>`; `details.packages` lists the registry's package names. For secret set, name the package and secret: `facet secret set <package> <name>` |
 | — | 130 | interrupted with Ctrl+C; prints `cancelled`, and installs or records nothing that had not already completed |
+| — | 141 | the reader of stdout closed the pipe early, as `facet list --available \| head` does; facet stops with nothing on stderr and no run-log entry, the status a shell reports for a writer killed by SIGPIPE |
 
 Bad arguments exit 2 and, with `--json`, still print an `invalid_input`
 envelope on stdout.
