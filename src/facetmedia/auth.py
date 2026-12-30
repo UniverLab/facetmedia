@@ -326,6 +326,15 @@ def missing_secrets(home: Home, package: Package) -> list[str]:
     ]
 
 
+def declared_names(package: Package, wanted: set[str]) -> list[str]:
+    """The manifest's own declared names among ``wanted``, in manifest order.
+
+    The text shown to the person comes from the declarations, never from the
+    values the store read.
+    """
+    return [str(declared.name) for declared in package.secrets if declared.name in wanted]
+
+
 def package_status(home: Home, package: Package) -> tuple[str, list[str]]:
     """The package's state and the secrets it still needs, for the listings."""
     return _package_state(home, package), missing_secrets(home, package)
