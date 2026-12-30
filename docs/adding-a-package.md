@@ -80,7 +80,11 @@ name = "textured"
 experimental = true   # optional, default false
 ```
 
-`version` is `1`. Each entry names one directory under `packages/`; names
+`version` is `1`. An optional `min_facet` (a PEP 440 version, such as `0.2.0`)
+is the minimum facet version that may activate this catalog. An older facet
+keeps the catalog it already has and says so on `facet update`; a malformed
+value is an error that `facet registry validate` reports. Each entry names one
+directory under `packages/`; names
 are unique and match `[a-z][a-z0-9-]*`, and the directory's `package.toml`
 `name` must equal it. An entry may mark its package `experimental`; the flag
 defaults to `false` and must agree with the manifest's own `experimental`
