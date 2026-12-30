@@ -494,7 +494,7 @@ instead, and `example_path` is then `null`; when there is one it is the
 example's path relative to the package directory
 (`examples/demo.toml`). `i18n` carries the capability's localized
 summaries by language tag (`{"es": {"summary": "…"}}`), `{}` when the
-manifest declares none; `summary` stays the English default. `secrets` carries one `{name, description, required, set, obtain, produced_by}` row per credential the capability's package declares — never a value (`obtain` says where to get it; `produced_by: "auth"` means the package's `auth` verb mints it). An experimental package prints `experimental: no stability guarantee; verbs and output may change between versions` after `installed:` and carries `experimental: true` in `--json` (omitted when false). Lock: none.
+manifest declares none; `summary` stays the English default. When the manifest declares them, `--json` also carries `task`, `recommended` (the claimed machine tiers), `when` and `timing` (with `timing_i18n` variants); the human form stays a summary. `secrets` carries one `{name, description, required, set, obtain, produced_by}` row per credential the capability's package declares — never a value (`obtain` says where to get it; `produced_by: "auth"` means the package's `auth` verb mints it). An experimental package prints `experimental: no stability guarantee; verbs and output may change between versions` after `installed:` and carries `experimental: true` in `--json` (omitted when false). Lock: none.
 
 Exit codes: `0`; `2` an unknown capability id, listing the known ids in
 `details.known`; a package name lists its capability ids in
@@ -1546,7 +1546,10 @@ reported as `package.toml: requires_facet: needs facet ...`, an unknown
 facet label table as `index.toml: facets.<name>: unknown to facet ...`, and
 an `experimental` flag that disagrees with `index.toml` (where an omitted
 index entry counts as `false`) as `package.toml: experimental: value:
-disagrees with index.toml`.
+disagrees with index.toml`, and a second capability claiming a tier already
+recommended for its task as `package.toml:
+capabilities.<name>.recommended.<tier>: already recommended for <tier>:
+<first capability>`.
 Lock: none.
 
 Exit codes: `0` clean; `2` problems found.
