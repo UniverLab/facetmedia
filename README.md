@@ -44,7 +44,7 @@ packages, the first run, and how an agent starts with `facet skill`.
 | `facet list` | list installed and available tools |
 | `facet find` | the capability for a task, at most three ranked options, offline |
 | `facet describe` | show a capability's inputs, verification and licences |
-| `facet skill` | print the skill for facet or one package |
+| `facet skill` | print the skill for facet, one topic, or one package |
 | `facet config` | store where a host application lives |
 | `facet secret` | store, list, remove and rekey a tool's credentials |
 | `facet auth` | guide a tool's sign-in step by step, or sign it out (`login`, `logout`) |

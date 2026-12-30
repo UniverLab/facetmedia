@@ -27,7 +27,7 @@ The two verbs that look similar answer two different questions:
 | `facet list` | list installed and available tools | none |
 | `facet find` | the capability for a task, at most three ranked options, offline | none |
 | `facet describe` | show a capability's full contract | none |
-| `facet skill` | print the skill for facet or one package | none |
+| `facet skill` | print the skill for facet, one topic, or one package | none |
 | `facet config` | store where a host application lives | none |
 | `facet secret` | store, list, remove and rekey a tool's credentials | `set`, `rm` and `passphrase` exclusive; `list` none |
 | `facet auth` | guide a tool's sign-in step by step, or sign it out (`login`, `logout`) | exclusive |
@@ -584,7 +584,7 @@ plus a `## Registry` section with one line of advice, and exits `0`:
   \`facet update\` (will try ref '<ref>'), then \`facet skill\` again.`,
   naming the default ref it will try.
 
-Exit codes: `0`; `2` an unknown package, capability or reference.
+Exit codes: `0`; `2` an unknown package, capability, topic or reference.
 
 ## `facet config`
 
