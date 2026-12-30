@@ -325,6 +325,7 @@ def _add_registry_group(
         metavar="<registry-dir>",
         help="a registry checkout on this machine to validate",
     )
+    validate.add_argument("--strict", action="store_true", help="report drift as errors")
 
 
 def _add_verbose_flag(parser: argparse.ArgumentParser) -> None:

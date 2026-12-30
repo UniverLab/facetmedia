@@ -25,6 +25,7 @@ from facetmedia.manifest.capability_meta import (
     read_when,
 )
 from facetmedia.manifest.compat import leaves_out
+from facetmedia.manifest.drift import unknown_drift
 from facetmedia.manifest.ffmpeg import read_ffmpeg
 from facetmedia.manifest.field import read_field
 from facetmedia.manifest.host import read_host_app
@@ -265,6 +266,7 @@ class RegistryLoader:
         self.root = root
         self.strict = strict
         self.problems: list[Problem] = []
+        self.warnings: list[Problem] = []
         self.model_ids: dict[str, str] = {}
         self.acceptance_repo_owners: dict[str, str] = {}
         self.skipped: list[SkippedPackage] = []
@@ -397,6 +399,7 @@ class RegistryLoader:
             facets,
             tuple(sorted(self.skipped)),
             dict(self.index_experimental),
+            warnings=tuple(self.warnings),
         )
 
     def duplicate_tiers(self, packages: Mapping[str, Package]) -> None:
@@ -444,7 +447,7 @@ class RegistryLoader:
         if not isinstance(item, dict):
             self.add("index.toml", f"{prefix}name", "type")
             return None
-        self.unknown(item, frozenset({"name", "experimental"}), "index.toml", prefix)
+        unknown_drift(self, item, frozenset({"name", "experimental"}), "index.toml", prefix)
         name = self.string(item, "name", "index.toml", prefix, required=True)
         if name is None:
             return None
@@ -735,7 +738,7 @@ class RegistryLoader:
         has_server: bool,
     ) -> Capability | None:
         before = len(self.problems)
-        self.unknown(item, _CAPABILITY_KEYS, file, prefix)
+        unknown_drift(self, item, _CAPABILITY_KEYS, file, prefix)
         summary = read_summary(self, item, file, prefix)
         task = read_task(self, item, file, prefix)
         recommended = read_recommended(self, item, file, prefix)

@@ -1560,7 +1560,9 @@ Validates a registry checkout or snapshot: every manifest, every runner
 entry, every skill, every viewer, every model — all problems reported at
 once, not only the first. Run it in a registry's CI before merging.
 
-Flags: none; the argument is the directory.
+Flags: `--strict` reports drift (an overlong summary, an unknown key in a
+package entry, capability, input or `i18n` table) as errors instead of
+warnings; the argument is the directory.
 
 ```console
 $ facet registry validate ../facetmedia-registry
@@ -1570,7 +1572,9 @@ $ facet registry validate ../facetmedia-registry --json
 
 A clean registry prints nothing and exits 0 — no news is the clean news.
 Problems print to stderr as `file: key: problem`, and with `--json` the
-same list is in `details.errors`. Unlike the user commands, which skip what
+same list is in `details.errors`. Drift prints once per command as
+`warning: <file>: <keys>: <problem>`, and with `--json` the same lines
+are under `warnings`; `--strict` moves them into `details.errors`. Unlike the user commands, which skip what
 they cannot load, validate stays strict: a package needing a newer facet is
 reported as `package.toml: requires_facet: needs facet ...`, an unknown
 facet label table as `index.toml: facets.<name>: unknown to facet ...`, and
@@ -1582,4 +1586,5 @@ capabilities.<name>.recommended.<tier>: already recommended for <tier>:
 <first capability>`.
 Lock: none.
 
-Exit codes: `0` clean; `2` problems found.
+Exit codes: `0` clean or drift warnings only; `2` problems found (drift
+counts as problems only with `--strict`).

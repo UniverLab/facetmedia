@@ -1258,7 +1258,10 @@ documents make [`document`](#the-document-kind); a network post makes
 [`post`](#an-outward-capability), which is the one outward kind).
 
 The `summary` is English and required: it is the default every surface
-shows, 1 to 120 characters. A capability may add localized summaries in
+shows, 1 to 120 characters. A summary over 120 characters still loads
+with a warning, so a registry a little ahead keeps working; strict
+validation (`facet registry validate --strict`) rejects it. A capability
+may add localized summaries in
 `[capabilities.<c>.i18n.<lang>]`, one `summary` per language, with `<lang>`
 a lowercase language tag. Each localized summary is 1 to 200 characters,
 `facet registry validate` rejects a malformed tag or a wrong length, and

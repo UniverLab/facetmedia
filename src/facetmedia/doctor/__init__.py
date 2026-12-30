@@ -62,7 +62,7 @@ from facetmedia.registry import (
     load_registry,
     override_dir,
     snapshot_commit,
-    validate_registry,
+    validate_findings,
 )
 from facetmedia.registry_types import is_backend
 
@@ -615,12 +615,12 @@ def _registry_check(home: Home) -> Check:
     path = _registry_path(home)
     if path is None:
         return Check(False, "no registry snapshot is pinned", "run facet update")
-    problems = validate_registry(path)
-    if problems:
-        first = problems[0]
+    errors, _warnings = validate_findings(path, strict=False)
+    if errors:
+        first = errors[0]
         return Check(
             False,
-            f"{path.name} does not validate: {first['file']}: {first['key']}: {first['problem']}",
+            f"{path.name} does not validate: {first.file}: {first.key}: {first.problem}",
             _registry_fix(),
         )
     return Check(True, f"{path.name}: at the pinned commit, validates")
