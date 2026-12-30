@@ -34,6 +34,7 @@ from facetmedia import (
     progress,
     prune,
     record,
+    registry_notice,
     registry_validate,
     review_cli,
     run,
@@ -343,6 +344,7 @@ def _handle_update(args: argparse.Namespace) -> int:
             home = Home.from_env()
             prune.drain_env_leftovers(home)
             data = update.update_registry(home, ref, ref_source=ref_source)
+            registry_notice.attach_update(data, home)
     except FacetError:
         progress.announce_failure(getattr(args, "run_id", ""))
         raise
@@ -510,6 +512,7 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     depth = "full" if args.full else "quick"
     show = (not args.json) and progress._isatty(sys.stderr)
     data, code = doctor.execute(args.target, depth, args.run_id, *_lock_params(args), progress=show)
+    registry_notice.attach_doctor(data, Home.from_env())
     ok = data.get("healthy") is True
     envelope = contract.ok(data)
     envelope["ok"] = ok
