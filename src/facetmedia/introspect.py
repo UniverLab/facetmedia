@@ -195,13 +195,35 @@ def _package_row(
             model.bytes for model in package.models if env.model_present(model, home)
         ),
         "capabilities": [
-            {"id": cap.id, "summary": cap.summary, "kind": cap.kind, "paid": cap.paid}
+            {
+                "id": cap.id,
+                "summary": cap.summary,
+                "kind": cap.kind,
+                "paid": cap.paid,
+                **_capability_meta(cap),
+            }
             for cap in sorted(package.capabilities, key=lambda item: item.id)
         ],
     }
     if experimental:
         row["experimental"] = True
     return row
+
+
+def _capability_meta(capability: Capability) -> dict[str, Any]:
+    """Only the discovery keys a capability declares: task, tiers, when, timing."""
+    meta: dict[str, Any] = {}
+    if capability.task is not None:
+        meta["task"] = capability.task
+    if capability.recommended:
+        meta["recommended"] = sorted(capability.recommended)
+    if capability.when:
+        meta["when"] = capability.when
+    if capability.timing:
+        meta["timing"] = capability.timing
+    if capability.timing_i18n:
+        meta["timing_i18n"] = dict(sorted(capability.timing_i18n.items()))
+    return meta
 
 
 def _installed_version(
@@ -256,6 +278,7 @@ def describe_data(capability_id: str) -> dict[str, Any]:
         "example_path": example_path,
         "verify": {"thresholds": dict(sorted(capability.thresholds.items()))},
         "verify_uses_server": capability.verify_uses_server,
+        **_capability_meta(capability),
         "preview": {"viewer": capability.viewer},
         "preview_tool": _preview_tool(capability),
         "requirements": _requirements(package),

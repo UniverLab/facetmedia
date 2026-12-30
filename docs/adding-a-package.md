@@ -1258,7 +1258,7 @@ documents make [`document`](#the-document-kind); a network post makes
 [`post`](#an-outward-capability), which is the one outward kind).
 
 The `summary` is English and required: it is the default every surface
-shows. A capability may add localized summaries in
+shows, 1 to 120 characters. A capability may add localized summaries in
 `[capabilities.<c>.i18n.<lang>]`, one `summary` per language, with `<lang>`
 a lowercase language tag. Each localized summary is 1 to 200 characters,
 `facet registry validate` rejects a malformed tag or a wrong length, and
@@ -1275,6 +1275,26 @@ summary = "Una línea, que muestran facet list y describe."
 
 ```json
 {"data":{"i18n":{"es":{"summary":"Una línea, que muestran facet list y describe."}}}}
+```
+
+A capability may declare four optional discovery keys, all reported by
+`facet list --available --json` and `facet describe` only when declared:
+`task` (one id from core's closed task list), `recommended` (the machine
+tiers it is the pick for: `no-gpu`, `gpu-8`, `gpu-24` — at most one
+capability per task may claim a tier), `when` (one sentence, 1 to 160
+characters, on choosing it over its task siblings) and `timing` (measured
+durations as free text, 1 to 240 characters, with per-language variants
+beside the summary):
+
+```toml
+[capabilities.strip]
+summary = "One line, shown by facet list and describe."
+kind = "text"
+task = "transcribe"
+when = "Use it for a single dry narrator over slides."
+
+[capabilities.strip.recommended]
+no-gpu = true
 ```
 
 Inputs are fields under `[capabilities.<c>.inputs.<field>]`:

@@ -27,7 +27,12 @@ row per credential the package declares — never a value) and
 or `null` when it declares none), and `facet list
 --available` adds a `facets` map with each facet's `label` and `i18n` when
 `index.toml` declares them. Both are additive, so no consumer written
-against this version needs to change.
+against this version needs to change. A capability may also declare `task`
+(one id from core's closed task list), `recommended` (the machine tiers it is
+the pick for: `no-gpu`, `gpu-8`, `gpu-24`), `when` (one sentence on choosing
+it over its task siblings) and `timing` (measured durations, with per-language
+variants beside the summary); each appears on `facet list --available` rows
+and `facet describe` only when declared.
 
 A pull whose package ships a model with terms reports the flows that stay
 locked until the owner accepts: `data.locked_flows` on a single-package

@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from facetmedia.manifest import RegistryLoader
 
 FACET_KEYS: Final[frozenset[str]] = frozenset({"label", "i18n"})
+#: Capability ``[i18n.<lang>]`` keys sharing one language table.
+CAPABILITY_I18N_KEYS: Final[frozenset[str]] = frozenset({"summary", "timing"})
 LABEL_LIMIT: Final[int] = 40
 SUMMARY_LIMIT: Final[int] = 200
 _LANG_RE: Final[re.Pattern[str]] = re.compile(r"[a-z]{2,3}\Z")
@@ -35,12 +37,14 @@ def _read_text(
     *,
     key: str,
     limit: int,
+    required: bool = True,
 ) -> str | None:
-    """One required localized string, 1 to ``limit`` characters."""
+    """One localized string, 1 to ``limit`` characters; absent is fine unless required."""
 
     value = item.get(key)
     if value is None:
-        loader.add(file, f"{prefix}{key}", "required")
+        if required:
+            loader.add(file, f"{prefix}{key}", "required")
         return None
     if not isinstance(value, str):
         loader.add(file, f"{prefix}{key}", "type")
@@ -59,14 +63,22 @@ def read_i18n(
     *,
     key: str,
     limit: int,
+    required: bool = True,
 ) -> Mapping[str, str]:
-    """An optional ``[i18n]`` table: one ``key`` string per language tag."""
+    """An optional ``[i18n]`` table: one ``key`` string per language tag.
+
+    Capability texts (``summary``, ``timing``) share one language table, so
+    neither flags the other as unknown.  With ``required`` false, a language
+    table missing ``key`` is skipped instead of reported, so optional texts
+    share the table with required ones.
+    """
 
     if raw is None:
         return {}
     if not isinstance(raw, dict):
         loader.add(file, prefix.rstrip("."), "type")
         return {}
+    keys = CAPABILITY_I18N_KEYS if key in CAPABILITY_I18N_KEYS else frozenset({key})
     found: dict[str, str] = {}
     for lang in sorted(raw):
         item_prefix = f"{prefix}{lang}."
@@ -77,8 +89,8 @@ def read_i18n(
         if not isinstance(item, dict):
             loader.add(file, item_prefix.rstrip("."), "type")
             continue
-        loader.unknown(item, frozenset({key}), file, item_prefix)
-        value = _read_text(loader, item, file, item_prefix, key=key, limit=limit)
+        loader.unknown(item, keys, file, item_prefix)
+        value = _read_text(loader, item, file, item_prefix, key=key, limit=limit, required=required)
         if value is not None:
             found[lang] = value
     return found
