@@ -19,7 +19,7 @@ from facetmedia import prune as prune_module
 from facetmedia.cli import main
 from facetmedia.home import Home
 from facetmedia.registry import load_active_registry
-from tests.conftest import link_default_home
+from tests.conftest import link_default_home, link_tree
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "registry"
 TERMSY_MODEL = "termsy-weights"
@@ -351,12 +351,14 @@ def test_clean_dry_run_deletes_nothing_and_reports_the_same_list(
 
 
 def test_clean_removes_old_and_partial_snapshots_offline(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    session_registry: Path,
 ) -> None:
     monkeypatch.delenv("FACET_REGISTRY", raising=False)
     home = Home.from_env()
     in_use = home.registry_dir(CURRENT_COMMIT)
-    shutil.copytree(FIXTURES, in_use)
+    link_tree(session_registry, in_use)
     (in_use / ".complete").write_text(f"{CURRENT_COMMIT}\n", encoding="utf-8")
     old = home.registry_dir(OTHER_COMMIT)
     old.mkdir()
@@ -383,11 +385,13 @@ def test_clean_removes_old_and_partial_snapshots_offline(
 # --- orphans() under and without a FACET_REGISTRY override.
 
 
-def test_orphans_full_without_override(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_orphans_full_without_override(
+    monkeypatch: pytest.MonkeyPatch, session_registry: Path
+) -> None:
     monkeypatch.delenv("FACET_REGISTRY", raising=False)
     home = Home.from_env()
     in_use = home.registry_dir(CURRENT_COMMIT)
-    shutil.copytree(FIXTURES, in_use)
+    link_tree(session_registry, in_use)
     (in_use / ".complete").write_text(f"{CURRENT_COMMIT}\n", encoding="utf-8")
     home.state_file("registry.json").write_text(
         json.dumps({"commit": CURRENT_COMMIT, "ref": "main"}),
@@ -407,10 +411,10 @@ def test_orphans_full_without_override(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_orphans_skips_cross_registry_with_override(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, session_registry: Path
 ) -> None:
     local = tmp_path / "local-registry"
-    shutil.copytree(FIXTURES, local)
+    link_tree(session_registry, local)
     _registry(monkeypatch, local)
     home = Home.from_env()
     reg = load_active_registry()

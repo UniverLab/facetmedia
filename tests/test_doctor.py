@@ -31,7 +31,7 @@ from facetmedia.env import browser as env_browser
 from facetmedia.env import ffmpeg as env_ffmpeg
 from facetmedia.home import Home
 from facetmedia.registry import load_registry
-from tests.conftest import link_default_home, link_python
+from tests.conftest import link_default_home, link_python, link_tree
 from tests.registry_server import COMMIT, OTHER_COMMIT
 from tests.test_pull import (
     BROWSER_REVISION,
@@ -808,12 +808,13 @@ def test_doctor_reports_orphaned_environments_with_the_gc_fix(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     shared_python: Path,
+    session_registry: Path,
 ) -> None:
     home = _fresh_home(monkeypatch, tmp_path, shared_python)
     monkeypatch.delenv("FACET_REGISTRY", raising=False)
     pinned = Home.from_env()
     snapshot = pinned.registry_dir("a" * 40)
-    shutil.copytree(FIXTURES, snapshot)
+    link_tree(session_registry, snapshot)
     (snapshot / ".complete").write_text(f"{'a' * 40}\n", encoding="utf-8")
     pinned.state_file("registry.json").write_text(
         json.dumps({"commit": "a" * 40, "ref": "main"}), encoding="utf-8"
@@ -838,6 +839,7 @@ def _own_home(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     shared_python: Path,
+    session_registry: Path,
 ) -> Home:
     """A copy of the seeded home with its registry pinned, so orphans are listed."""
     home = tmp_path / "own-home"
@@ -853,7 +855,7 @@ def _own_home(
     monkeypatch.delenv("FACET_REGISTRY", raising=False)
     pinned = Home.from_env()
     snapshot = pinned.registry_dir("a" * 40)
-    shutil.copytree(FIXTURES, snapshot)
+    link_tree(session_registry, snapshot)
     (snapshot / ".complete").write_text(f"{'a' * 40}\n", encoding="utf-8")
     pinned.state_file("registry.json").write_text(
         json.dumps({"commit": "a" * 40, "ref": "main"}), encoding="utf-8"
@@ -880,8 +882,9 @@ def test_orphan_warns_and_never_changes_the_exit_code(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     shared_python: Path,
+    session_registry: Path,
 ) -> None:
-    home = _own_home(facet_home, tmp_path, monkeypatch, shared_python)
+    home = _own_home(facet_home, tmp_path, monkeypatch, shared_python, session_registry)
     # The seed was built from the override registry; this home is pinned, so
     # its shared modules are stale until a pull brings them current.
     assert main(["pull", "echo", "--json"]) == 0
@@ -1201,10 +1204,10 @@ def test_doctor_flags_a_package_changed_since_install(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     shared_python: Path,
+    session_registry: Path,
 ) -> None:
     link_default_home(shared_python)
-    registry_copy = tmp_path / "registry"
-    shutil.copytree(FIXTURES, registry_copy)
+    registry_copy = link_tree(session_registry, tmp_path / "registry")
     monkeypatch.setenv("FACET_REGISTRY", str(registry_copy))
     home = Home.from_env()
     assert main(["pull", "echo", "--json"]) == 0
@@ -1262,12 +1265,15 @@ def test_doctor_detects_stale_shared_modules_in_override_mode(
 
 
 def test_doctor_detects_stale_shared_modules_in_pinned_mode(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session_registry: Path,
 ) -> None:
     monkeypatch.delenv("FACET_REGISTRY", raising=False)
     home = Home.from_env()
-    shutil.copytree(FIXTURES, home.registry_dir(COMMIT))
-    shutil.copytree(FIXTURES, home.registry_dir(OTHER_COMMIT))
+    link_tree(session_registry, home.registry_dir(COMMIT))
+    link_tree(session_registry, home.registry_dir(OTHER_COMMIT))
     home.state_file("registry.json").write_text(
         json.dumps({"commit": COMMIT, "ref": "main"}), encoding="utf-8"
     )
