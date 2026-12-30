@@ -87,7 +87,11 @@ description and are `null` unless the manifest declares them. `facet secret
 list` answers
 `{"secrets": [{"description": "…", "link": null, "name": "app-password", "obtain": null, "package": "bluesky", "produced_by": null, "required": true, "set": true}]}`,
 and `facet describe` carries the same rows under `data.secrets` for the
-capability's package.
+capability's package. `facet secret list` also answers `data.states`: one
+`{"package": "bluesky", "state": "partly set", "missing": ["app-password"]}`
+per package, where `state` is `set`, `partly set` or `not set` and `missing`
+names the secrets still needed — every required one not stored and, while
+no produced secret is stored, the produced ones too.
 
 A `facet run` whose package declares a required secret that is not stored
 fails with `machine_cannot` **before the runner starts**:

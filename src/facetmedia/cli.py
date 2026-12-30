@@ -186,17 +186,38 @@ def _handle_secret_list(args: argparse.Namespace) -> int:
     else:
         packages = [entry for entry in load_active_registry().packages.values() if entry.secrets]
     rows = secrets.rows(home, packages)
-    data: dict[str, object] = {"secrets": rows}
+    states = _secret_states(home, packages)
+    data: dict[str, object] = {"secrets": rows, "states": states}
     contract.emit(contract.ok(data), args.json)
     if not args.json:
-        _announce_secret_list(rows)
+        _announce_secret_list(rows, states)
     return 0
 
 
-def _announce_secret_list(rows: list[dict[str, object]]) -> None:
+def _secret_states(home: Home, packages: list[Package]) -> list[dict[str, object]]:
+    """Each package's state and the secrets it still needs: ``{package, state, missing}``."""
+    found: list[dict[str, object]] = []
+    for package in packages:
+        state, missing = auth.package_status(home, package)
+        found.append({"package": package.name, "state": state, "missing": missing})
+    return found
+
+
+def _announce_states(states: list[dict[str, object]]) -> None:
+    """One line per package that is not fully set, naming what is still missing."""
+    for entry in states:
+        missing = entry["missing"]
+        if entry["state"] == "set" or not isinstance(missing, list):
+            continue
+        tail = f": missing {', '.join(str(name) for name in missing)}" if missing else ""
+        print(f"{entry['package']}: {entry['state']}{tail}")
+
+
+def _announce_secret_list(rows: list[dict[str, object]], states: list[dict[str, object]]) -> None:
     if not rows:
         print("no secrets declared; a package declares its secrets in its manifest")
         return
+    _announce_states(states)
     for row in rows:
         state = "set" if row.get("set") is True else "not set"
         required = " required" if row.get("required") is True else ""

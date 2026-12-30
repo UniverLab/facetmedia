@@ -663,7 +663,8 @@ the vault and removes them; a migration interrupted halfway loses nothing.
   of every package that declares any, with whether each is set. A secret that
   says where to get it adds an `obtain:` line, one that names its page adds
   a `link:` line, and one the browser sign-in
-  mints adds a `produced by:` line.
+  mints adds a `produced by:` line. A package not fully set first gets a
+  line such as `bluesky: partly set: missing app-password`.
 - `facet secret rm <package> <name>` — remove one; a secret that is not
   stored is a no-op with exit 0.
 - `facet secret passphrase` — set, change or remove the vault passphrase by
@@ -729,7 +730,7 @@ With no package, when standard input and output are both terminals,
 `facet auth` and `facet auth login` run a guided wizard. It offers each
 installed package that declares a secret and is not fully signed in, one
 at a time: a single choice with nothing preselected, ending in a `done`
-row. A package that is already signed in is never offered: signed in means every required secret is stored, so an optional secret left unset does not keep the package on offer. A package whose
+row, naming what is still missing (`partly set: missing signin-method, access-token`). A package that is already signed in is never offered: signed in means every required secret is stored and, for a package whose sign-in step produces secrets, one produced secret too — so an optional secret left unset does not keep the package on offer, but a package holding only some of its secrets is. A package whose
 installed version is older than the registry's is listed with the suffix
 `, outdated: facet pull <package>`; choosing it prints
 `<package> is outdated; run facet pull <package>, then try again`, returns

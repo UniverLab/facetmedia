@@ -49,6 +49,8 @@ __all__ = [
     "RESULT_KEY",
     "handle",
     "logout",
+    "missing_secrets",
+    "package_status",
     "pick",
     "renewal_refusal",
     "resolve_wizard",
@@ -264,15 +266,75 @@ ALL_SIGNED_IN: Final[str] = (
 )
 
 
-def _package_state(home: Home, package: Package) -> str:
-    """The package's stored state: ``set``, ``partly set`` or ``not set``."""
-    required_rows = [row for row in secrets.rows(home, [package]) if row.get("required") is True]
-    flags = [row.get("set") is True for row in required_rows]
+def _produced_names(package: Package) -> list[str]:
+    """The names of the secrets the package's sign-in step produces."""
+    return [secret.name for secret in package.secrets if secret.produced_by == AUTH_VERB]
+
+
+def _signs_in(package: Package) -> bool:
+    """Whether the package has a sign-in step that produces some of its secrets."""
+    return has_auth_verb(package) and bool(_produced_names(package))
+
+
+def _stored_flags(home: Home, package: Package) -> dict[str, bool]:
+    """Each declared secret's name mapped to whether a value is stored."""
+    return {str(row["name"]): row.get("set") is True for row in secrets.rows(home, [package])}
+
+
+def _required_state(stored: dict[str, bool], package: Package) -> str:
+    """The plain rule: every required secret stored, some, or none."""
+    flags = [stored[secret.name] for secret in package.secrets if secret.required]
     if all(flags):
         return "set"
     if not any(flags):
         return "not set"
     return "partly set"
+
+
+def _package_state(home: Home, package: Package) -> str:
+    """The package's stored state: ``set``, ``partly set`` or ``not set``.
+
+    A package whose sign-in step produces secrets is ``set`` only with every
+    required secret and one produced secret stored; no stored secret at all
+    is ``not set``; anything else is ``partly set``.
+    """
+    stored = _stored_flags(home, package)
+    if not _signs_in(package):
+        return _required_state(stored, package)
+    if not any(stored.values()):
+        return "not set"
+    required_ok = all(stored[secret.name] for secret in package.secrets if secret.required)
+    produced_ok = any(stored[name] for name in _produced_names(package))
+    return "set" if required_ok and produced_ok else "partly set"
+
+
+def missing_secrets(home: Home, package: Package) -> list[str]:
+    """The secrets the package still needs, in manifest order.
+
+    Every required secret not stored; and, while no produced secret is
+    stored, the produced ones too, since the sign-in step supplies them.
+    """
+    stored = _stored_flags(home, package)
+    wants_produced = _signs_in(package) and not any(
+        stored[name] for name in _produced_names(package)
+    )
+    return [
+        secret.name
+        for secret in package.secrets
+        if not stored[secret.name]
+        and (secret.required or (wants_produced and secret.produced_by == AUTH_VERB))
+    ]
+
+
+def package_status(home: Home, package: Package) -> tuple[str, list[str]]:
+    """The package's state and the secrets it still needs, for the listings."""
+    return _package_state(home, package), missing_secrets(home, package)
+
+
+def _state_note(home: Home, package: Package) -> str:
+    """The offered row's tail: ``: state: missing a, b``, or just the state."""
+    state, missing = package_status(home, package)
+    return f": {state}: missing {', '.join(missing)}" if missing else f": {state}"
 
 
 def renewal_refusal(package: Package, home: Home) -> str | None:
@@ -293,13 +355,17 @@ def _outdated_suffix(name: str, outdated: bool) -> str:
     return f", outdated: facet pull {name}" if outdated else ""
 
 
-def _select_styled(packages: list[tuple[Package, bool]]) -> str | None:
+def _select_styled(packages: list[tuple[Package, bool]], notes: Mapping[str, str]) -> str | None:
     """The styled questionary choice, or ``None`` on done."""
     prompts = [
         questionary.Choice(
             title=[
                 ("class:accent", package.name),
-                ("", f" {package.version}{_outdated_suffix(package.name, outdated)}"),
+                (
+                    "",
+                    f" {package.version}{_outdated_suffix(package.name, outdated)}"
+                    f"{notes.get(package.name, '')}",
+                ),
             ],
             value=package.name,
         )
@@ -312,11 +378,12 @@ def _select_styled(packages: list[tuple[Package, bool]]) -> str | None:
     return None if picked is _DONE else str(picked)
 
 
-def _select_plain(packages: list[tuple[Package, bool]]) -> str | None:
+def _select_plain(packages: list[tuple[Package, bool]], notes: Mapping[str, str]) -> str | None:
     """The numbered-list choice, or ``None`` on done, blank, EOF, or a miss."""
     names = [package.name for package, _ in packages]
     for index, (package, outdated) in enumerate(packages, 1):
-        print(f"{index}. {package.name}{_outdated_suffix(package.name, outdated)}")
+        suffix = _outdated_suffix(package.name, outdated) + notes.get(package.name, "")
+        print(f"{index}. {package.name}{suffix}")
     try:
         answer = input(f"Choose an account [1-{len(names)}, default: done]: ").strip()
     except EOFError:
@@ -337,11 +404,11 @@ def _match_answer(answer: str, names: list[str]) -> str | None:
     return names[index - 1] if 1 <= index <= len(names) else None
 
 
-def _select(packages: list[tuple[Package, bool]]) -> str | None:
+def _select(packages: list[tuple[Package, bool]], notes: Mapping[str, str]) -> str | None:
     """The chosen package name, or ``None`` on done, blank, or EOF."""
     if theme.styled():
-        return _select_styled(packages)
-    return _select_plain(packages)
+        return _select_styled(packages, notes)
+    return _select_plain(packages, notes)
 
 
 def pick(args: argparse.Namespace) -> str | None:
@@ -375,9 +442,10 @@ def pick(args: argparse.Namespace) -> str | None:
         print(ALL_SIGNED_IN)
         return None
     outdated_by_name = {package.name: outdated for package, outdated in offered}
+    notes = {package.name: _state_note(home, package) for package, _ in offered}
     while True:
         try:
-            chosen = _select(offered)
+            chosen = _select(offered, notes)
         except KeyboardInterrupt:
             print(NOTHING_CHANGED)
             return None
@@ -465,7 +533,7 @@ def _logout_target(args: argparse.Namespace, target: str | None) -> Package | No
     if not offered:
         print(NOTHING_SELECTED)
         return None
-    chosen = _select(offered)
+    chosen = _select(offered, {})
     if chosen is None:
         print(NOTHING_SELECTED)
         return None
