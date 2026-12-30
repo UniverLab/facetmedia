@@ -199,8 +199,23 @@ def _secret_states(home: Home, packages: list[Package]) -> list[dict[str, object
     found: list[dict[str, object]] = []
     for package in packages:
         state, missing = auth.package_status(home, package)
-        found.append({"package": package.name, "state": state, "missing": missing})
+        found.append(
+            {
+                "package": package.name,
+                "state": state,
+                "missing": _declared_names(package, set(missing)),
+            }
+        )
     return found
+
+
+def _declared_names(package: Package, wanted: set[str]) -> list[str]:
+    """The manifest's own declared names among ``wanted``, in manifest order.
+
+    The text shown to the person comes from the declarations, never from the
+    values the store read.
+    """
+    return [str(declared.name) for declared in package.secrets if declared.name in wanted]
 
 
 def _announce_states(states: list[dict[str, object]]) -> None:
