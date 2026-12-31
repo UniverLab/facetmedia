@@ -165,8 +165,10 @@ installs the newer version.
 A success or failure envelope may carry an optional top-level `warnings` list.
 Consuming commands stay silent about registry drift (a capability summary
 over 120 characters, a key the loader does not recognise in a package
-entry, capability, input or `i18n` table): it changes neither their output
-nor their envelope. `facet update` and `facet doctor` instead carry the
+entry, capability, input or `i18n` table, or a secret whose English
+`obtain` says `"Stored by facet auth login"` or `"Produced by facet auth
+login"` — case-insensitive — without `produced_by = "auth"`): it changes
+neither their output nor their envelope. `facet update` and `facet doctor` instead carry the
 count under `data.registry_warnings` and print at most one line naming the
 command that lists them. `facet registry validate` reports each case as
 `file: k1, k2: problem`, grouped per file, and exits 0; with `--strict` it

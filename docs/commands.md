@@ -1585,9 +1585,10 @@ once, not only the first. Run it in a registry's CI before merging.
 
 Flags: `--strict` reports drift (an overlong summary, an unknown key in a
 package entry, capability, input or `i18n` table, or a secret whose
-English `obtain` says `facet auth login` stores or produces it without
-`produced_by = "auth"`) as errors instead of warnings; the argument is
-the directory.
+English `obtain` says `"Stored by facet auth login"` or `"Produced by
+facet auth login"`, case-insensitive, without `produced_by = "auth"`,
+reported as `secrets[N].produced_by: value: obtain says auth stores it`)
+as errors instead of warnings; the argument is the directory.
 
 ```console
 $ facet registry validate ../facetmedia-registry
