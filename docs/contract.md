@@ -284,6 +284,7 @@ real run and absent for a dry run:
     {"path": "card.png", "id": "sha256:…", "generated": false}
   ],
   "cost": {"amount": "0", "currency": "USD"},   // as the runner reported it; null when free
+  "ai_label": {"withheld": true, "inherited": true, "reason": "piece declares ai_generated = false"}, // optional: present only when the piece declares ai_generated = false and a source inherited generated = true; omitted otherwise
   "sent_at": "2026-11-17T19:44:03Z",  // ISO 8601, UTC
   "verified_at": "2026-11-17T19:44:03Z"         // null when unverified or still processing
 }
