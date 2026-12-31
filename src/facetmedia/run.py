@@ -32,6 +32,7 @@ from facetmedia import (
     locked,
     placement,
     post,
+    probes,
     record,
     runner,
     schema,
@@ -90,6 +91,8 @@ class RunJob:
     gated: tuple[Model, ...] = ()
     #: The models this piece selects and runs with; their provenance is recorded.
     used: tuple[Model, ...] = ()
+    #: The piece's ``ai_generated`` declaration; ``None`` when the piece says nothing.
+    ai_generated: bool | None = None
 
     @property
     def env_dir(self) -> Path:
@@ -99,6 +102,7 @@ class RunJob:
 def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], int]:
     """Run one piece; returns the ``--json`` data and the process exit code."""
     piece, piece_dir = _read_piece(args.piece)
+    ai_generated = post.piece_ai_generated(piece)
     capability, package = _resolve_capability(args.capability)
     _require_outward_flags(capability, args)
     out_dir = Path(args.out) if args.out else piece_dir
@@ -149,6 +153,7 @@ def execute(args: argparse.Namespace, run_id: str) -> tuple[dict[str, object], i
             input_entries=input_entries,
             accepted=accepted,
             receipt_name=receipt_name,
+            ai_generated=ai_generated,
             dry_run=bool(getattr(args, "dry_run", False)),
             yes=bool(getattr(args, "yes", False)),
             gated=tuple(required),
@@ -251,6 +256,7 @@ def _produce_any(
     args: argparse.Namespace, job: RunJob
 ) -> tuple[list[dict[str, object]] | None, int, dict[str, object]]:
     """The run's branch for its capability, under the run's locks."""
+    _recheck_gpu(job.package)
     if job.capability.outward:
         return _produce_outward(args, job)
     if job.capability.paid:
@@ -379,7 +385,45 @@ def _field_paths(fields: tuple[Field, ...], values: Mapping[str, Any]) -> tuple[
     return tuple(found)
 
 
-# --- under the lock: run, verify, place, record.
+# --- under the lock: measure the GPU again, then run, verify, place, record.
+
+
+def _recheck_gpu(package: Package) -> None:
+    """Measure the GPU memory again just before launch.
+
+    The gate vetted the last good total; a fresh answer re-applies today's
+    VRAM refusal against the free memory, while silence launches on that
+    last good total.
+    """
+    requirements = getattr(package, "requirements", None)
+    if not getattr(requirements, "gpu", False):
+        return
+    info = probes.gpu_info()
+    if info is None:
+        if probes.nvidia_unknown():
+            return
+        error, _fix = probes.no_gpu_failure(package.name)
+        raise error
+    needs = getattr(requirements, "vram_gb", 0.0) or 0.0
+    if needs <= 0:
+        return
+    total = probes.total_mib(info)
+    if not probes.vram_fits(total, needs):
+        available = round((total or 0) / 1024, 3)
+        raise FacetError(
+            "machine_cannot",
+            f"{package.name} needs {needs} GB of VRAM, this GPU has {(total or 0) / 1024:.1f} GB",
+            details={"required_gb": needs, "available_gb": available},
+        )
+    free = probes.free_mib(info)
+    if probes.nvidia_unanswered() or free is None or probes.vram_fits(free, needs):
+        return
+    available = round(free / 1024, 3)
+    raise FacetError(
+        "machine_cannot",
+        f"{package.name} needs {needs} GB of VRAM, this GPU has {free / 1024:.1f} GB free",
+        details={"required_gb": needs, "available_gb": available},
+    )
 
 
 def _produce(job: RunJob) -> tuple[list[dict[str, object]], int, list[str]]:
@@ -476,12 +520,20 @@ def _outward_step(
 ) -> tuple[list[dict[str, object]] | None, int, dict[str, object]]:
     """The dry run and the confirmation, then the one send."""
     preview, warnings = _dry_preview(job, temp_dir)
+    _, ai_label = post.resolve_sources(
+        job.input_paths,
+        job.input_entries,
+        piece_dir=job.piece_dir,
+        ai_generated=job.ai_generated,
+    )
     if job.dry_run:
         data: dict[str, object] = {
             "dry_run": True,
             "preview": preview,
             "commercial_caps": locked.commercial_caps(job.gated, locked.accepted_map(job.gated)),
         }
+        if ai_label is not None:
+            data["ai_label"] = ai_label
         if warnings:
             data["renewal_warnings"] = warnings
         return None, 0, data
@@ -491,7 +543,7 @@ def _outward_step(
             data["renewal_warnings"] = warnings
         return None, 0, data
     try:
-        records, send_warnings = _send_and_place(job, temp_dir, preview)
+        records, send_warnings = _send_and_place(job, temp_dir, preview, ai_label)
     except FacetError as exc:
         if warnings:
             details = dict(exc.details) if isinstance(exc.details, dict) else {}
@@ -502,6 +554,8 @@ def _outward_step(
         raise
     all_warnings = [*warnings, *send_warnings]
     data = {"dry_run": False, "sent": True}
+    if ai_label is not None:
+        data["ai_label"] = ai_label
     if all_warnings:
         data["renewal_warnings"] = all_warnings
     return records, 0, data
@@ -575,7 +629,10 @@ def _merged_warnings(extra: list[str] | tuple[str, ...], existing: object) -> li
 
 
 def _send_and_place(
-    job: RunJob, temp_dir: Path, preview: Mapping[str, object]
+    job: RunJob,
+    temp_dir: Path,
+    preview: Mapping[str, object],
+    ai_label: Mapping[str, object] | None,
 ) -> tuple[list[dict[str, object]], list[str]]:
     """Send once, keep the receipt, read the post back and judge it honestly.
 
@@ -587,7 +644,12 @@ def _send_and_place(
     """
     inv = Invocation(job.package, job.home, job.env_dir, temp_dir, job.run_id, job.timeout_s)
     models = runner.model_paths(job.package, job.home)
-    carried = post.sources(job.input_paths, job.input_entries)
+    carried, _ = post.resolve_sources(
+        job.input_paths,
+        job.input_entries,
+        piece_dir=job.piece_dir,
+        ai_generated=job.ai_generated,
+    )
     request = runner.with_sources(
         runner.make_request(
             "run",
@@ -609,7 +671,7 @@ def _send_and_place(
             details = dict(enriched.details)
             details["warnings"] = _merged_warnings(warnings, details.get("warnings"))
             enriched = FacetError(enriched.code, enriched.message, enriched.hint, details)
-        raise _salvaged(job, temp_dir, preview, outcome, carried, enriched) from None
+        raise _salvaged(job, temp_dir, preview, outcome, carried, enriched, ai_label) from None
     post_warnings = _masked_post_warnings(job, facts)
     facts["warnings"] = post_warnings
     for text in post_warnings:
@@ -619,7 +681,7 @@ def _send_and_place(
     verdict, failure, read_back_warnings, measured = _read_back(inv, job, models, facts, carried)
     all_warnings = [*warnings, *post_warnings, *read_back_warnings]
     if failure is None and "processing" in (facts["state"], measured.get("state")):
-        receipt = post.processing_receipt(facts, carried, sent_at=sent_at)
+        receipt = post.processing_receipt(facts, carried, sent_at=sent_at, ai_label=ai_label)
         processing_verdict = VerifyResult(
             file=verdict.file,
             passed=True,
@@ -629,7 +691,7 @@ def _send_and_place(
         )
         records = _place_receipt(job, temp_dir, outcome, receipt, processing_verdict)
         return records, all_warnings
-    receipt = _receipt(facts, carried, sent_at, pass_read_back=verdict.passed)
+    receipt = _receipt(facts, carried, sent_at, pass_read_back=verdict.passed, ai_label=ai_label)
     records = _place_receipt(job, temp_dir, outcome, receipt, verdict)
     if failure is not None:
         if all_warnings:
@@ -663,6 +725,7 @@ def _salvaged(
     outcome: Outcome,
     carried: Sequence[Mapping[str, object]],
     failure: FacetError,
+    ai_label: Mapping[str, object] | None,
 ) -> FacetError:
     """Keep a receipt for a send whose result facet could not read.
 
@@ -676,6 +739,7 @@ def _salvaged(
         network=job.package.name,
         account=_preview_account(preview),
         sent_at=post.now(),
+        ai_label=ai_label,
     )
     verdict = post.failed_verdict(job.receipt_name, receipt, job.capability.thresholds)
     _place_receipt(job, temp_dir, outcome, receipt, verdict)
@@ -769,10 +833,13 @@ def _receipt(
     sent_at: str,
     *,
     pass_read_back: bool,
+    ai_label: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """The receipt, sealed to ``unknown`` when the read-back did not pass."""
     verified_at = post.now() if pass_read_back else None
-    receipt = post.build_receipt(facts, carried, sent_at=sent_at, verified_at=verified_at)
+    receipt = post.build_receipt(
+        facts, carried, sent_at=sent_at, verified_at=verified_at, ai_label=ai_label
+    )
     return receipt if pass_read_back else post.seal(receipt)
 
 

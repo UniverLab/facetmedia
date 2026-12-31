@@ -923,11 +923,16 @@ unpacks it with `dpkg -x` into a folder and adds its `usr/lib/x86_64-linux-gnu` 
 `FACET_ROCDXG_LIB`; for the device and `libdxcore.so`, run `wsl --update` in Windows
 and update the AMD driver. facet never downloads, installs or uses `sudo` for these
 libraries. The plan reads the GPU only when a
-package in it needs one. A probe that gets no answer from `nvidia-smi` within two
-seconds reads as no usable answer yet, not as no NVIDIA GPU. For the next sixty
-seconds `doctor` and the plan say `nvidia-smi gave no usable answer yet` (with the
-two limits) instead of saying the GPU is missing, and the command does not wait
-for the driver to finish. A
+package in it needs one. After a successful `nvidia-smi` reading, a later timeout
+(over ten seconds) or the sixty-second cool-down that follows keeps answering with
+that last good reading for the rest of the process without waiting for the driver
+to finish. When there has been no good reading yet and `nvidia-smi` did not
+answer, `find`, `pull`, `run` and `doctor` treat the GPU as unknown and say
+`could not read the GPU now, try again: nvidia-smi gave no usable answer yet`
+(with both limits) instead of saying the GPU is missing; `pull` and `run`
+fail with `lock_busy` (exit 6, so a retry later can succeed) and `find`
+keeps GPU capabilities marked runnable with that message as the reason. A real
+absence where `nvidia-smi` answers with no GPU still reports no GPU as before. A
 backend-owned model (`backend = true`,
 served by the backend,
 never fetched) needs no download: the `models` check stays ok and notes
@@ -1251,6 +1256,13 @@ The piece is a TOML table with one `inputs` map — data, never code:
 name = "take-voice"
 audio = "take-raw.wav"
 ```
+
+A piece may declare `ai_generated` as a top-level boolean key: `true` marks
+every source of the piece generated, `false` marks none as generated even
+when a record says a model made it (facet then prints one line saying the AI
+label was not sent because the piece declares `ai_generated = false`), and
+omitting it keeps the value facet inherits from each source's record. Any
+other value is refused.
 
 An invalid piece fails before anything is written, listing every problem
 at once:
@@ -1577,8 +1589,11 @@ entry, every skill, every viewer, every model — all problems reported at
 once, not only the first. Run it in a registry's CI before merging.
 
 Flags: `--strict` reports drift (an overlong summary, an unknown key in a
-package entry, capability, input or `i18n` table) as errors instead of
-warnings; the argument is the directory.
+package entry, capability, input or `i18n` table, or a secret whose
+English `obtain` says `"Stored by facet auth login"` or `"Produced by
+facet auth login"`, case-insensitive, without `produced_by = "auth"`,
+reported as `secrets[N].produced_by: value: obtain says auth stores it`)
+as errors instead of warnings; the argument is the directory.
 
 ```console
 $ facet registry validate ../facetmedia-registry

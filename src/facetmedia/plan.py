@@ -286,6 +286,8 @@ def _gpu_fit(package: Package, machine: Machine) -> tuple[str, int | None]:
     card = probes.pick(machine.gpus, vendors)
     if card is not None:
         return env.server_amd.missing_build(package, card.vendor) or "", card.total_mib
+    if probes.NVIDIA in vendors and probes.nvidia_unknown():
+        return probes.nvidia_no_answer_msg(), None
     machine_card = probes.pick(machine.gpus, GPU_VENDORS)
     refusal = probes.vendor_refusal(
         package.name, vendors, None if machine_card is None else machine_card.vendor
@@ -680,6 +682,14 @@ def _nothing_fits(
     skipped = _skipped(entries)
     if not args.json:
         _print_skipped(skipped)
+    no_answer = probes.nvidia_no_answer_msg()
+    if skipped and all(item["reason"] == no_answer for item in skipped):
+        return FacetError(
+            "lock_busy",
+            no_answer,
+            hint="try again once nvidia-smi responds",
+            details={"plan": plan_data, "skipped": skipped},
+        )
     return FacetError(
         "machine_cannot",
         "no package of this request fits this machine",

@@ -351,7 +351,10 @@ sign-in. `facet registry validate` rejects a malformed or duplicate `name`,
 a missing or empty `description`, a non-boolean `required`, an empty or long
 or multi-line `obtain`, a `link` that is not an `https://` address within
 200 characters and without spaces or newlines, any `produced_by` other than
-`"auth"`, and any unknown key inside an entry.
+`"auth"`, and any unknown key inside an entry. An English `obtain` saying
+`"Stored by facet auth login"` or `"Produced by facet auth login"`
+(case-insensitive) without `produced_by = "auth"` is reported as a drift
+warning (`facet registry validate --strict` rejects it as an error).
 
 A value is stored by a person, never by the package: `facet secret set
 <package> <name>` reads it from a masked prompt at a terminal (one `*` per
@@ -770,9 +773,12 @@ UTF-8 bytes. facet stores it, passes it to `verify` in `req.post`, and never
 computes or compares it; the caption text is never stored. Omit it when the
 package has no hash to return. `sources`
 carries each asset the post carried with its record `id` and `generated`,
-which facet derives from the source's own record — a non-empty
-`provenance.models` list means a model made it, and a source with no record
-is not generated. The `dry-run` and `run` requests carry those `sources`, so
+which facet derives from the source's own record and the records it was made
+from — a non-empty `provenance.models` list anywhere in that chain means a
+model made it, and a source with no record and no generated input is not
+generated. A piece may still declare top-level `ai_generated` to force every
+source one way or the other; `false` withholds the label and the receipt
+records that in `ai_label`. The `dry-run` and `run` requests carry those `sources`, so
 a network with a disclosure flag sets it from `generated` without asking the
 agent; `verify` carries them plus `post`.
 

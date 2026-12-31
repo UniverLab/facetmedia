@@ -33,7 +33,7 @@ Branch on the exit code, not the prose:
 | 3 | `verification_failed` | the asset was made but its check failed |
 | 4 | `license_not_accepted` | a model needs acceptance first |
 | 5 | `machine_cannot` | RAM, disk, platform, a doctor check, or a missing required secret fails |
-| 6 | `lock_busy` | the lock is held and `--no-wait` was given |
+| 6 | `lock_busy` | the lock is held and `--no-wait` was given, or the GPU is unreadable (`nvidia-smi` did not answer within ten seconds and no earlier reading is cached): the GPU is unknown, not missing, `pull` and `run` fail with `try again once nvidia-smi responds` and `find` keeps the GPU capability runnable |
 | 7 | `not_installed` | the package is not installed |
 | 8 | `download_failed` | a download failed or its sha256 did not match |
 | 9 | `runner_failed` | the package runner crashed or broke its protocol |

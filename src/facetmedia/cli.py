@@ -431,6 +431,7 @@ def _announce_run(data: dict[str, object]) -> None:
         quoted = data.get("quote")
         if isinstance(quoted, dict):
             quote.announce(quoted)
+        post.announce_ai_label(data)
         return
     assets = data.get("assets")
     processing = False
@@ -458,6 +459,7 @@ def _announce_run(data: dict[str, object]) -> None:
             print("nothing sent")
         return
     print(f"out {data.get('out_dir')}")
+    post.announce_ai_label(data)
     if data.get("sent") is True and not processing:
         published = post.published_summary(data)
         if published is not None:

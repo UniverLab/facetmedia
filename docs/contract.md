@@ -165,8 +165,10 @@ installs the newer version.
 A success or failure envelope may carry an optional top-level `warnings` list.
 Consuming commands stay silent about registry drift (a capability summary
 over 120 characters, a key the loader does not recognise in a package
-entry, capability, input or `i18n` table): it changes neither their output
-nor their envelope. `facet update` and `facet doctor` instead carry the
+entry, capability, input or `i18n` table, or a secret whose English
+`obtain` says `"Stored by facet auth login"` or `"Produced by facet auth
+login"` — case-insensitive — without `produced_by = "auth"`): it changes
+neither their output nor their envelope. `facet update` and `facet doctor` instead carry the
 count under `data.registry_warnings` and print at most one line naming the
 command that lists them. `facet registry validate` reports each case as
 `file: k1, k2: problem`, grouped per file, and exits 0; with `--strict` it
@@ -284,6 +286,7 @@ real run and absent for a dry run:
     {"path": "card.png", "id": "sha256:…", "generated": false}
   ],
   "cost": {"amount": "0", "currency": "USD"},   // as the runner reported it; null when free
+  "ai_label": {"withheld": true, "inherited": true, "reason": "piece declares ai_generated = false"}, // optional: present only when the piece declares ai_generated = false and a source inherited generated = true; omitted otherwise
   "sent_at": "2026-11-17T19:44:03Z",  // ISO 8601, UTC
   "verified_at": "2026-11-17T19:44:03Z"         // null when unverified or still processing
 }
@@ -292,8 +295,13 @@ real run and absent for a dry run:
 The receipt's file name comes from the piece, never from the run id: the
 piece `talk.toml` writes `talk.post.json` beside its other outputs (a piece
 read from stdin uses the capability's short name). `sources[].generated` is
-derived from the source's own record: a non-empty `provenance.models` list
-means a model generated it, and a source without a record is not generated.
+true when the source's own record lists a non-empty `provenance.models`, or
+when any asset it was made from is generated (each `provenance.inputs` entry
+resolved relative to the piece folder, or by its record id); anything else
+is not generated. A piece may declare top-level `ai_generated`: `true` marks
+every source generated, `false` marks none, and then the run data and the
+receipt carry `ai_label` recording that the label was withheld by declaration
+and what the inherited value was. Absent, the inherited value stands.
 `cost` is passed through without interpretation. The receipt is recorded like
 any asset, with `verification.metrics` carrying the read-back's `state`,
 `media` count, and `target` when the receipt carries one.
@@ -364,8 +372,8 @@ Branch on the exit code without parsing prose:
 | `invalid_input` | 2 | bad arguments, a piece file that fails validation, an unknown capability, a registry checkout that fails `facet registry validate`, a runner that rejected the input (exiting `2`, e.g., a `ValueError` in the SDK), a `run` asset that would overwrite one of the run's inputs, `--dry-run` or `--yes` on a capability that is neither outward nor paid, `--no-verify` on an outward one, a real outward run whose receipt already exists, and a real paid run into a folder that already holds its capability's result |
 | `verification_failed` | 3 | the asset was made but its check did not pass; for a `post`, the state the network holds is not the state the receipt reports |
 | `license_not_accepted` | 4 | a model needs a person's acceptance that is not recorded |
-| `machine_cannot` | 5 | the machine or facet's own health does not meet the requirements (RAM, disk, platform, a failing `facet doctor` check when no target is named; a named target is judged on its own package), or a `run` whose package needs a required secret that is not stored |
-| `lock_busy` | 6 | the lock is held and `--no-wait` was given, or the wait timed out |
+| `machine_cannot` | 5 | the machine or facet's own health does not meet the requirements (RAM, disk, platform, a failing `facet doctor` check when no target is named; a named target is judged on its own package), or a `run` whose package needs a required secret that is not stored. A missing GPU is `machine_cannot` only when `nvidia-smi` answers that it finds no card or the program does not exist |
+| `lock_busy` | 6 | the lock is held and `--no-wait` was given, or the wait timed out; or the GPU is unreadable (`nvidia-smi` did not answer within ten seconds, or is cooling down after such a timeout, and no earlier reading is cached): the GPU is unknown, not missing, `pull` and `run` fail with it and `try again once nvidia-smi responds`, and `find` keeps the GPU capability runnable with the same message as its reason |
 | `not_installed` | 7 | the package is not installed, or its files changed in the registry since it was installed: `run --no-pull`, re-verifying an asset of it, or a `facet doctor` target |
 | `download_failed` | 8 | a model, environment, server or source, or registry download failed, or its sha256 did not match |
 | `runner_failed` | 9 | the package runner crashed or broke the runner protocol |

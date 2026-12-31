@@ -31,6 +31,8 @@ from facetmedia import record, runner
 from facetmedia.contract import FacetError
 
 __all__ = [
+    "AI_GENERATED_KEY",
+    "AI_LABEL_WITHHELD_LINE",
     "DRY_RUN_VERB",
     "PROCESSING_TIMEOUT",
     "READ_BACK_STATES",
@@ -40,6 +42,7 @@ __all__ = [
     "SETTLED_STATES",
     "STATES",
     "announce",
+    "announce_ai_label",
     "build_receipt",
     "exists",
     "failed_verdict",
@@ -49,6 +52,7 @@ __all__ = [
     "parse_dry_run",
     "parse_post",
     "parse_read_back",
+    "piece_ai_generated",
     "post_refs",
     "post_section",
     "processing_receipt",
@@ -58,6 +62,7 @@ __all__ = [
     "receipt_path",
     "receipt_target",
     "refuse_existing",
+    "resolve_sources",
     "run_asset",
     "salvage",
     "seal",
@@ -135,25 +140,88 @@ def refuse_existing(out_dir: Path, name: str) -> None:
     )
 
 
-def sources(
-    paths: Sequence[Path], entries: Mapping[str, Mapping[str, str]]
-) -> list[dict[str, object]]:
-    """The source assets a post carries, each with its record hash.
+#: The piece file's optional top-level key declaring the AI label for every source.
+AI_GENERATED_KEY: Final[str] = "ai_generated"
+#: The one line facet prints when the piece withholds the AI label by declaration.
+AI_LABEL_WITHHELD_LINE: Final[str] = (
+    "AI label was not sent because the piece declares ai_generated = false"
+)
 
-    A source is ``generated`` when its own record lists models under
-    ``provenance.models``; a source without a record is not generated and
-    carries no id, because facet has nothing to cite.
+
+def piece_ai_generated(piece: Mapping[str, object]) -> bool | None:
+    """The piece's ``ai_generated`` declaration, or ``None`` when it says nothing."""
+    if AI_GENERATED_KEY not in piece:
+        return None
+    value = piece[AI_GENERATED_KEY]
+    if isinstance(value, bool):
+        return value
+    raise FacetError(
+        "invalid_input",
+        f"the piece's {AI_GENERATED_KEY} must be true or false",
+        details={"key": AI_GENERATED_KEY},
+    )
+
+
+def announce_ai_label(data: Mapping[str, object]) -> None:
+    """Print the withheld-label line when the run withheld the AI label by declaration."""
+    if isinstance(data.get("ai_label"), Mapping):
+        print(AI_LABEL_WITHHELD_LINE)
+
+
+def resolve_sources(
+    paths: Sequence[Path],
+    entries: Mapping[str, Mapping[str, str]],
+    *,
+    piece_dir: Path | None = None,
+    ai_generated: bool | None = None,
+) -> tuple[list[dict[str, object]], dict[str, object] | None]:
+    """The sources a post carries, plus the withheld-label notice when one applies.
+
+    A source is generated when its own record lists models under
+    ``provenance.models``, or when any asset it was made from is generated.
+    ``ai_generated`` is the piece's declaration: ``True`` marks every source
+    generated, ``False`` marks none, and ``None`` keeps the inherited value.
     """
     carried: list[dict[str, object]] = []
+    indices: dict[str, dict[str, Path]] = {}
+    withheld = False
     for path in paths:
         entry = entries.get(str(Path(os.path.abspath(path)))) or _input_entry(path)
+        base_dir = piece_dir if piece_dir is not None else path.parent
+        inherited = _generated(path, base_dir, indices)
+        if ai_generated is True:
+            generated = True
+        elif ai_generated is False:
+            generated = False
+            withheld = withheld or inherited
+        else:
+            generated = inherited
         carried.append(
             {
                 "path": entry["path"] if entry is not None else str(path),
                 "id": entry.get("id") if entry is not None else None,
-                "generated": _generated(path),
+                "generated": generated,
             }
         )
+    notice: dict[str, object] | None = None
+    if withheld:
+        notice = {
+            "withheld": True,
+            "inherited": True,
+            "reason": "piece declares ai_generated = false",
+        }
+    return carried, notice
+
+
+def sources(
+    paths: Sequence[Path],
+    entries: Mapping[str, Mapping[str, str]],
+    *,
+    piece_dir: Path | None = None,
+    ai_generated: bool | None = None,
+) -> list[dict[str, object]]:
+    """The source assets a post carries, each with its record hash; see ``resolve_sources``."""
+    carried, _ = resolve_sources(paths, entries, piece_dir=piece_dir, ai_generated=ai_generated)
     return carried
 
 
@@ -165,17 +233,121 @@ def _input_entry(path: Path) -> dict[str, str] | None:
         return None
 
 
-def _generated(path: Path) -> bool:
-    """Whether the source asset's record says a model made it."""
+def _generated(path: Path, base_dir: Path, indices: dict[str, dict[str, Path]]) -> bool:
+    """Whether the asset's record, or any record it was made from, names a model."""
     try:
-        stored = record.read_record(path)
+        limit = len(list(base_dir.glob("*.facet.json")))
+    except OSError:
+        limit = 0
+    pending = [Path(os.path.abspath(path))]
+    visited: set[str] = set()
+    depth = 0
+    while pending and depth <= limit:
+        target = pending.pop()
+        key = str(target)
+        if key in visited:
+            continue
+        visited.add(key)
+        stored = _read_stored(target)
+        depth += 1
+        if stored is None:
+            continue
+        if _has_models(stored):
+            return True
+        pending.extend(
+            candidate
+            for candidate in _input_targets(stored, base_dir, indices)
+            if str(candidate) not in visited
+        )
+    return False
+
+
+def _read_stored(path: Path) -> dict[str, object] | None:
+    """The record for ``path``, or ``None`` when it is missing or unreadable."""
+    try:
+        return record.read_record(path)
     except FacetError:
-        return False
+        return None
+
+
+def _has_models(stored: Mapping[str, object]) -> bool:
+    """Whether the record lists models under ``provenance.models``."""
     provenance = stored.get("provenance")
     if not isinstance(provenance, Mapping):
         return False
     models = provenance.get("models")
     return isinstance(models, list) and bool(models)
+
+
+def _input_targets(
+    stored: Mapping[str, object], base_dir: Path, indices: dict[str, dict[str, Path]]
+) -> list[Path]:
+    """The assets ``stored`` was made from: paths under ``base_dir``, else record ids."""
+    provenance = stored.get("provenance")
+    if not isinstance(provenance, Mapping):
+        return []
+    inputs = provenance.get("inputs")
+    if not isinstance(inputs, list):
+        return []
+    targets: list[Path] = []
+    for item in inputs:
+        target = _input_target(item, base_dir, indices)
+        if target is not None:
+            targets.append(target)
+    return targets
+
+
+def _input_target(item: object, base_dir: Path, indices: dict[str, dict[str, Path]]) -> Path | None:
+    """One input entry's asset, or ``None`` when it names nothing facet can read."""
+    if not isinstance(item, Mapping):
+        return None
+    rel = item.get("path")
+    if isinstance(rel, str) and rel:
+        candidate = Path(os.path.abspath(base_dir / rel))
+        if record.safe_is_file(candidate):
+            return candidate
+    ref = item.get("id")
+    if isinstance(ref, str) and ref:
+        return _index_for(base_dir, indices).get(ref)
+    return None
+
+
+def _index_for(base_dir: Path, indices: dict[str, dict[str, Path]]) -> dict[str, Path]:
+    """The record ids to assets for ``base_dir``, built once and then reused."""
+    key = str(Path(os.path.abspath(base_dir)))
+    index = indices.get(key)
+    if index is None:
+        index = _build_id_index(Path(key))
+        indices[key] = index
+    return index
+
+
+def _build_id_index(base_dir: Path) -> dict[str, Path]:
+    """Map each record id in ``base_dir`` to its asset; unreadable records are skipped."""
+    index: dict[str, Path] = {}
+    try:
+        members = sorted(base_dir.glob("*.facet.json"))
+    except OSError:
+        return index
+    for member in members:
+        try:
+            loaded: object = json.loads(member.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(loaded, dict):
+            continue
+        asset_id = loaded.get("id")
+        if isinstance(asset_id, str) and asset_id and asset_id not in index:
+            index[asset_id] = _asset_for_record(member)
+    return index
+
+
+def _asset_for_record(member: Path) -> Path:
+    """The asset a record file describes: ``clip.mp4.facet.json`` -> ``clip.mp4``."""
+    name = member.name
+    if name.endswith(record.RECORD_SUFFIX):
+        name = name[: -len(record.RECORD_SUFFIX)]
+    return member.parent / name
 
 
 def receipt_target(receipt: Mapping[str, object]) -> str | None:
@@ -218,6 +390,7 @@ def build_receipt(
     *,
     sent_at: str,
     verified_at: str | None = None,
+    ai_label: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """The receipt's JSON object: what left, where, its state and its sources."""
     receipt: dict[str, object] = {
@@ -240,6 +413,8 @@ def build_receipt(
     warnings = _strings(facts.get("warnings"))
     if warnings:
         receipt["warnings"] = warnings
+    if ai_label is not None:
+        receipt["ai_label"] = dict(ai_label)
     return receipt
 
 
@@ -248,11 +423,14 @@ def processing_receipt(
     carried: Sequence[Mapping[str, object]],
     *,
     sent_at: str,
+    ai_label: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """The receipt for an accepted upload the network is still processing."""
     pending_facts = dict(facts)
     pending_facts["state"] = "processing"
-    return build_receipt(pending_facts, carried, sent_at=sent_at, verified_at=None)
+    return build_receipt(
+        pending_facts, carried, sent_at=sent_at, verified_at=None, ai_label=ai_label
+    )
 
 
 def settle_receipt(
@@ -280,6 +458,7 @@ def salvage(
     network: str,
     account: str,
     sent_at: str,
+    ai_label: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """The receipt for a send whose result facet could not read: ``unknown``.
 
@@ -303,7 +482,7 @@ def salvage(
     caption = receipt_caption_hash(facts)
     if caption is not None:
         salvaged["caption_sha256"] = caption
-    return build_receipt(salvaged, carried, sent_at=sent_at)
+    return build_receipt(salvaged, carried, sent_at=sent_at, ai_label=ai_label)
 
 
 def _text_or(value: object, fallback: str) -> str:

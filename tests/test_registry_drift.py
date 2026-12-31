@@ -306,3 +306,93 @@ def test_manifest_errors_still_fail(tmp_path: Path) -> None:
     with pytest.raises(Exception, match="description"):
         load_registry(tmp_path)
     assert validate_registry(tmp_path)
+
+
+AUTH_OBTAIN = "Stored by facet auth login; run it once, then paste nothing."
+AUTH_FINDING = (
+    "packages/echo/package.toml",
+    "secrets[0].produced_by",
+    "value: obtain says auth stores it",
+)
+
+
+def _secret_registry(tmp_path: Path, obtain: str, *, produced_by_auth: bool) -> Path:
+    """The fixture registry plus one secret whose obtain text names the auth verb."""
+    root = tmp_path / "auth-obtain-registry"
+    shutil.copytree(FIXTURES, root)
+    manifest = root / "packages" / "echo" / "package.toml"
+    with manifest.open("a", encoding="utf-8") as handle:
+        handle.write(
+            '\n[[secrets]]\nname = "token"\ndescription = "the test token"\n'
+            f"required = true\nobtain = {json.dumps(obtain)}\n"
+        )
+        if produced_by_auth:
+            handle.write('produced_by = "auth"\n')
+    return root
+
+
+def test_auth_obtain_without_mark_is_a_strict_error(tmp_path: Path) -> None:
+    errors, warnings = validate_findings(
+        _secret_registry(tmp_path, AUTH_OBTAIN, produced_by_auth=False), strict=True
+    )
+    assert AUTH_FINDING in {(item.file, item.key, item.problem) for item in errors}
+    assert warnings == []
+
+
+def test_auth_obtain_without_mark_is_a_warning_that_still_loads(tmp_path: Path) -> None:
+    root = _secret_registry(tmp_path, AUTH_OBTAIN, produced_by_auth=False)
+    errors, warnings = validate_findings(root)
+    assert errors == []
+    assert AUTH_FINDING in {(item.file, item.key, item.problem) for item in warnings}
+    assert load_registry(root).packages["echo"].secrets[0].obtain == AUTH_OBTAIN
+
+
+@pytest.mark.parametrize(
+    "obtain",
+    [
+        "Produced by facet auth login; run it once.",
+        "stored by facet auth login.",
+        "PRODUCED BY FACET AUTH LOGIN.",
+    ],
+)
+def test_auth_obtain_phrases_are_case_insensitive(tmp_path: Path, obtain: str) -> None:
+    root = _secret_registry(tmp_path, obtain, produced_by_auth=False)
+    errors, warnings = validate_findings(root)
+    assert errors == []
+    assert AUTH_FINDING in {(item.file, item.key, item.problem) for item in warnings}
+    strict_errors, strict_warnings = validate_findings(root, strict=True)
+    assert strict_warnings == []
+    assert AUTH_FINDING in {(item.file, item.key, item.problem) for item in strict_errors}
+
+
+def test_auth_obtain_cli_warns_and_strict_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _secret_registry(tmp_path, AUTH_OBTAIN, produced_by_auth=False)
+    line = "packages/echo/package.toml: secrets[0].produced_by: value: obtain says auth stores it"
+    assert main(["registry", "validate", str(root)]) == 0
+    assert f"warning: {line}" in capsys.readouterr().err
+    assert main(["registry", "validate", str(root), "--strict"]) == EXIT_INVALID_INPUT
+    err = capsys.readouterr().err
+    assert line in err
+    assert "warning:" not in err
+
+
+def test_auth_obtain_marked_produced_by_passes(tmp_path: Path) -> None:
+    root = _secret_registry(tmp_path, AUTH_OBTAIN, produced_by_auth=True)
+    assert validate_findings(root) == ([], [])
+    assert validate_findings(root, strict=True) == ([], [])
+
+
+def test_plain_obtain_without_mark_passes(tmp_path: Path) -> None:
+    root = _secret_registry(
+        tmp_path, "Account settings > Security > App passwords.", produced_by_auth=False
+    )
+    assert validate_findings(root) == ([], [])
+    assert validate_findings(root, strict=True) == ([], [])
+
+
+def test_spanish_obtain_without_mark_passes(tmp_path: Path) -> None:
+    root = _secret_registry(tmp_path, "Almacenado por facet auth login.", produced_by_auth=False)
+    assert validate_findings(root) == ([], [])
+    assert validate_findings(root, strict=True) == ([], [])
