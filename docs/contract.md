@@ -292,8 +292,13 @@ real run and absent for a dry run:
 The receipt's file name comes from the piece, never from the run id: the
 piece `talk.toml` writes `talk.post.json` beside its other outputs (a piece
 read from stdin uses the capability's short name). `sources[].generated` is
-derived from the source's own record: a non-empty `provenance.models` list
-means a model generated it, and a source without a record is not generated.
+true when the source's own record lists a non-empty `provenance.models`, or
+when any asset it was made from is generated (each `provenance.inputs` entry
+resolved relative to the piece folder, or by its record id); anything else
+is not generated. A piece may declare top-level `ai_generated`: `true` marks
+every source generated, `false` marks none, and then the run data and the
+receipt carry `ai_label` recording that the label was withheld by declaration
+and what the inherited value was. Absent, the inherited value stands.
 `cost` is passed through without interpretation. The receipt is recorded like
 any asset, with `verification.metrics` carrying the read-back's `state`,
 `media` count, and `target` when the receipt carries one.

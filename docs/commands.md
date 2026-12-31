@@ -1252,6 +1252,13 @@ name = "take-voice"
 audio = "take-raw.wav"
 ```
 
+A piece may declare `ai_generated` as a top-level boolean key: `true` marks
+every source of the piece generated, `false` marks none as generated even
+when a record says a model made it (facet then prints one line saying the AI
+label was not sent because the piece declares `ai_generated = false`), and
+omitting it keeps the value facet inherits from each source's record. Any
+other value is refused.
+
 An invalid piece fails before anything is written, listing every problem
 at once:
 

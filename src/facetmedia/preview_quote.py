@@ -70,7 +70,12 @@ def dry_call(job: RunJob, temp_dir: Path) -> DryCall:
             ),
             [secret.name for secret in missing],
         ),
-        post.sources(job.input_paths, job.input_entries),
+        post.sources(
+            job.input_paths,
+            job.input_entries,
+            piece_dir=job.piece_dir,
+            ai_generated=job.ai_generated,
+        ),
     )
     outcome = runner.call(inv, post.DRY_RUN_VERB, request)
     return DryCall(inv, outcome, missing, vault_warn)

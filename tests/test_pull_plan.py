@@ -156,6 +156,8 @@ def set_machine(monkeypatch: pytest.MonkeyPatch, gpu_mib: int | None, ram_gb: fl
     # The plan also reads every card; keep that list in step with the fake total.
     cards = [] if gpu_mib is None else [plan.probes.Gpu("nvidia", "Fake GPU", gpu_mib, 0)]
     monkeypatch.setattr(plan.probes, "gpus", lambda: cards)
+    # A real nvidia-smi cool-down must never leak into these plans.
+    monkeypatch.setattr(plan.probes, "nvidia_unanswered", lambda: False)
     monkeypatch.setattr(plan.probes, "mem_total_gb", lambda: ram_gb)
 
 
