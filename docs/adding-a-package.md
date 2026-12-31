@@ -351,7 +351,10 @@ sign-in. `facet registry validate` rejects a malformed or duplicate `name`,
 a missing or empty `description`, a non-boolean `required`, an empty or long
 or multi-line `obtain`, a `link` that is not an `https://` address within
 200 characters and without spaces or newlines, any `produced_by` other than
-`"auth"`, and any unknown key inside an entry.
+`"auth"`, and any unknown key inside an entry. An English `obtain` saying
+`"Stored by facet auth login"` or `"Produced by facet auth login"`
+(case-insensitive) without `produced_by = "auth"` is reported as a drift
+warning (`facet registry validate --strict` rejects it as an error).
 
 A value is stored by a person, never by the package: `facet secret set
 <package> <name>` reads it from a masked prompt at a terminal (one `*` per

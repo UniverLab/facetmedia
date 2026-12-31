@@ -1584,8 +1584,10 @@ entry, every skill, every viewer, every model — all problems reported at
 once, not only the first. Run it in a registry's CI before merging.
 
 Flags: `--strict` reports drift (an overlong summary, an unknown key in a
-package entry, capability, input or `i18n` table) as errors instead of
-warnings; the argument is the directory.
+package entry, capability, input or `i18n` table, or a secret whose
+English `obtain` says `facet auth login` stores or produces it without
+`produced_by = "auth"`) as errors instead of warnings; the argument is
+the directory.
 
 ```console
 $ facet registry validate ../facetmedia-registry

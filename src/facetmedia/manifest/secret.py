@@ -17,6 +17,7 @@ import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final
 
+from facetmedia.manifest.drift import warn
 from facetmedia.registry_types import Secret
 
 if TYPE_CHECKING:
@@ -32,6 +33,10 @@ PRODUCED_BY_AUTH: Final[str] = "auth"
 OBTAIN_LIMIT: Final[int] = 300
 #: The longest ``link`` address a terminal can make clickable.
 LINK_LIMIT: Final[int] = 200
+#: English ``obtain`` phrases that say the auth verb stores the value.
+_AUTH_OBTAIN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(stored by facet auth login|produced by facet auth login)", re.IGNORECASE
+)
 
 
 def read_secrets(loader: RegistryLoader, raw: object, file: str) -> tuple[Secret, ...]:
@@ -72,6 +77,7 @@ def _read_secret(
     obtain = _read_obtain(loader, item, file, prefix)
     link = _read_link(loader, item, file, prefix)
     produced_by = _read_produced_by(loader, item, file, prefix)
+    _check_auth_obtain(loader, file, prefix, obtain, produced_by)
     if len(loader.problems) != before or name is None or description is None:
         return None
     return Secret(
@@ -119,6 +125,14 @@ def _read_link(
         loader.add(file, f"{prefix}link", "value")
         return None
     return value
+
+
+def _check_auth_obtain(
+    loader: RegistryLoader, file: str, prefix: str, obtain: str | None, produced_by: str | None
+) -> None:
+    """Warn when the English ``obtain`` text says auth stores the value unmarked."""
+    if obtain is not None and produced_by != PRODUCED_BY_AUTH and _AUTH_OBTAIN_RE.search(obtain):
+        warn(loader, file, f"{prefix}produced_by", "value: obtain says auth stores it")
 
 
 def _read_produced_by(
