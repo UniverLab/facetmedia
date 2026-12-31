@@ -32,6 +32,7 @@ from facetmedia import (
     locked,
     placement,
     post,
+    probes,
     record,
     runner,
     schema,
@@ -255,6 +256,7 @@ def _produce_any(
     args: argparse.Namespace, job: RunJob
 ) -> tuple[list[dict[str, object]] | None, int, dict[str, object]]:
     """The run's branch for its capability, under the run's locks."""
+    _recheck_gpu(job.package)
     if job.capability.outward:
         return _produce_outward(args, job)
     if job.capability.paid:
@@ -383,7 +385,45 @@ def _field_paths(fields: tuple[Field, ...], values: Mapping[str, Any]) -> tuple[
     return tuple(found)
 
 
-# --- under the lock: run, verify, place, record.
+# --- under the lock: measure the GPU again, then run, verify, place, record.
+
+
+def _recheck_gpu(package: Package) -> None:
+    """Measure the GPU memory again just before launch.
+
+    The gate vetted the last good total; a fresh answer re-applies today's
+    VRAM refusal against the free memory, while silence launches on that
+    last good total.
+    """
+    requirements = getattr(package, "requirements", None)
+    if not getattr(requirements, "gpu", False):
+        return
+    info = probes.gpu_info()
+    if info is None:
+        if probes.nvidia_unknown():
+            return
+        error, _fix = probes.no_gpu_failure(package.name)
+        raise error
+    needs = getattr(requirements, "vram_gb", 0.0) or 0.0
+    if needs <= 0:
+        return
+    total = probes.total_mib(info)
+    if not probes.vram_fits(total, needs):
+        available = round((total or 0) / 1024, 3)
+        raise FacetError(
+            "machine_cannot",
+            f"{package.name} needs {needs} GB of VRAM, this GPU has {(total or 0) / 1024:.1f} GB",
+            details={"required_gb": needs, "available_gb": available},
+        )
+    free = probes.free_mib(info)
+    if probes.nvidia_unanswered() or free is None or probes.vram_fits(free, needs):
+        return
+    available = round(free / 1024, 3)
+    raise FacetError(
+        "machine_cannot",
+        f"{package.name} needs {needs} GB of VRAM, this GPU has {free / 1024:.1f} GB free",
+        details={"required_gb": needs, "available_gb": available},
+    )
 
 
 def _produce(job: RunJob) -> tuple[list[dict[str, object]], int, list[str]]:

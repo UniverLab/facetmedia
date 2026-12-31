@@ -923,11 +923,16 @@ unpacks it with `dpkg -x` into a folder and adds its `usr/lib/x86_64-linux-gnu` 
 `FACET_ROCDXG_LIB`; for the device and `libdxcore.so`, run `wsl --update` in Windows
 and update the AMD driver. facet never downloads, installs or uses `sudo` for these
 libraries. The plan reads the GPU only when a
-package in it needs one. A probe that gets no answer from `nvidia-smi` within two
-seconds reads as no usable answer yet, not as no NVIDIA GPU. For the next sixty
-seconds `doctor` and the plan say `nvidia-smi gave no usable answer yet` (with the
-two limits) instead of saying the GPU is missing, and the command does not wait
-for the driver to finish. A
+package in it needs one. After a successful `nvidia-smi` reading, a later timeout
+(over ten seconds) or the sixty-second cool-down that follows keeps answering with
+that last good reading for the rest of the process without waiting for the driver
+to finish. When there has been no good reading yet and `nvidia-smi` did not
+answer, `find`, `pull`, `run` and `doctor` treat the GPU as unknown and say
+`could not read the GPU now, try again: nvidia-smi gave no usable answer yet`
+(with both limits) instead of saying the GPU is missing; `pull` and `run`
+fail with `lock_busy` (exit 6, so a retry later can succeed) and `find`
+keeps GPU capabilities marked runnable with that message as the reason. A real
+absence where `nvidia-smi` answers with no GPU still reports no GPU as before. A
 backend-owned model (`backend = true`,
 served by the backend,
 never fetched) needs no download: the `models` check stays ok and notes

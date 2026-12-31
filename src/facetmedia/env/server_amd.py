@@ -89,6 +89,8 @@ def refuse(package: Package) -> None:
     vendors = package.requirements.gpu_vendors
     card = probes.gpu_for(vendors)
     if card is None:
+        if probes.NVIDIA in vendors and probes.nvidia_unknown():
+            raise FacetError("lock_busy", probes.nvidia_no_answer_msg())
         message = probes.vendor_refusal(package.name, vendors, probes.gpu_vendor())
     else:
         message = missing_build(package, card.vendor)

@@ -175,17 +175,25 @@ def _download_bytes(package: Package, home: Home, installed: bool) -> int:
     return sum(model.bytes for model in package.models if not env.model_present(model, home))
 
 
-def _reasons_by_package(packages: Iterable[Package], home: Home, run_id: str) -> dict[str, str]:
-    """Per package, the reason ``facet pull`` would refuse it here; ``""`` when it can run.
+def _reasons_by_package(
+    packages: Iterable[Package], home: Home, run_id: str
+) -> dict[str, tuple[str, str]]:
+    """Per package, ``(blocking_reason, gpu_note)`` from the pull/run gate.
 
     Licence acceptance is left out like the pull and run gates leave it out:
     an unaccepted licence never refuses a pull, it stays locked until the run.
+    An unknown GPU (``details["gpu"] == "unknown"``) never marks a capability unrunnable.
     """
-    reasons: dict[str, str] = {}
+    reasons: dict[str, tuple[str, str]] = {}
     for package in packages:
         errors, _warnings = requirement_errors(package, home, run_id)
-        blocking = [error for error in errors if error.code != "license_not_accepted"]
-        reasons[package.name] = blocking[0].message if blocking else ""
+        relevant = [error for error in errors if error.code != "license_not_accepted"]
+        blocking = [error for error in relevant if error.details.get("gpu") != "unknown"]
+        unknown = [error for error in relevant if error.details.get("gpu") == "unknown"]
+        reasons[package.name] = (
+            blocking[0].message if blocking else "",
+            unknown[0].message if unknown else "",
+        )
     return reasons
 
 
@@ -197,6 +205,7 @@ class _Entry:
     reason: str
     installed: bool
     recommended: bool
+    gpu_note: str = ""
 
     @property
     def sort_key(self) -> tuple[bool, bool, bool, int, str]:
@@ -212,15 +221,19 @@ class _Entry:
 def _entries(matches: list[_Match], tier: str, home: Home, run_id: str) -> list[_Entry]:
     packages = list({match.package.name: match.package for match in matches}.values())
     reasons = _reasons_by_package(packages, home, run_id)
-    return [
-        _Entry(
-            match=match,
-            reason=reasons[match.package.name],
-            installed=env.is_installed(match.package, home),
-            recommended=match.capability.recommended.get(tier, False),
+    entries: list[_Entry] = []
+    for match in matches:
+        reason, gpu_note = reasons[match.package.name]
+        entries.append(
+            _Entry(
+                match=match,
+                reason=reason,
+                installed=env.is_installed(match.package, home),
+                recommended=match.capability.recommended.get(tier, False),
+                gpu_note=gpu_note,
+            )
         )
-        for match in matches
-    ]
+    return entries
 
 
 def _why(entry: _Entry, tier: str) -> str:
@@ -251,7 +264,7 @@ def _option_row(entry: _Entry, tier: str, home: Home) -> dict[str, Any]:
         "for": capability.summary,
         "why": _why(entry, tier),
         "runnable": entry.reason == "",
-        "reason": entry.reason,
+        "reason": entry.reason or entry.gpu_note,
         "installed": entry.installed,
         "size_bytes": _download_bytes(package, home, entry.installed),
         "license": ", ".join(sorted({lic.spdx for lic in package.licenses})),
@@ -299,7 +312,9 @@ def _announce(data: dict[str, Any]) -> None:
 
 
 def _runs_line(row: dict[str, Any]) -> str:
-    return "yes" if row["runnable"] is True else f"no, {row['reason']}"
+    if row["runnable"] is True:
+        return f"yes ({row['reason']})" if row["reason"] else "yes"
+    return f"no, {row['reason']}"
 
 
 def handle(args: argparse.Namespace) -> int:

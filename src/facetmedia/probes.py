@@ -25,7 +25,7 @@ from facetmedia.contract import FacetError
 from facetmedia.registry_types import GPU_VENDORS, Package
 
 NO_HOST_LIBS_HINT: Final[str] = "facet never installs host libraries"
-NVIDIA_SMI_TIMEOUT_S: Final[float] = 2.0
+NVIDIA_SMI_TIMEOUT_S: Final[float] = 10.0
 #: After an ``nvidia-smi`` timeout, later probes wait this long before spawning it again.
 NVIDIA_COOLDOWN_S: Final[float] = 60.0
 NVIDIA_SMI: Final[str] = "nvidia-smi"
@@ -308,10 +308,12 @@ def _now() -> float:
 
 @dataclass
 class _NvidiaState:
-    """What the probe keeps between calls: the last timeout and whether a child is running."""
+    """What the probe keeps between calls: timeout, in-flight flag and last good reading."""
 
     last_timeout: float | None = None
     in_flight: bool = False
+    last_good: str | None = None
+    last_failed: bool = False
 
 
 _NVIDIA_STATE = _NvidiaState()
@@ -325,13 +327,43 @@ def nvidia_unanswered() -> bool:
         return _NVIDIA_STATE.in_flight or _cooling_down()
 
 
+def nvidia_unknown() -> bool:
+    """True when ``nvidia-smi`` did not answer and no earlier good reading is cached."""
+    with _NVIDIA_LOCK:
+        return (_NVIDIA_STATE.in_flight or _cooling_down() or _NVIDIA_STATE.last_failed) and (
+            _NVIDIA_STATE.last_good is None
+        )
+
+
 def nvidia_no_answer_msg() -> str:
     """The message for a GPU that ``nvidia-smi`` has not answered for yet, not a missing GPU."""
     return (
+        "could not read the GPU now, try again: "
         "nvidia-smi gave no usable answer yet (a probe is running or it did not answer "
         f"within {NVIDIA_SMI_TIMEOUT_S:g} seconds; facet asks again after "
         f"{NVIDIA_COOLDOWN_S:g} seconds)"
     )
+
+
+def gpu_label(info: str | None) -> str:
+    """Display text for a GPU reading: the line, the unknown message, or ``none``."""
+    if info is not None:
+        return info
+    return nvidia_no_answer_msg() if nvidia_unknown() else "none"
+
+
+def no_gpu_failure(name: str) -> tuple[FacetError, str]:
+    """The ``(error, fix)`` pair for a package that needs a GPU when none was read."""
+    if nvidia_unknown():
+        # ``lock_busy``: the existing retryable code, never a missing GPU.
+        error = FacetError("lock_busy", nvidia_no_answer_msg(), details={"gpu": "unknown"})
+        return error, "try again once nvidia-smi responds"
+    error = FacetError(
+        "machine_cannot",
+        f"{name} needs a GPU but nvidia-smi reports none",
+        details={"gpu": "none"},
+    )
+    return error, f"{name} needs an NVIDIA GPU with drivers"
 
 
 def _cooling_down() -> bool:
@@ -345,24 +377,28 @@ def _nvidia_text() -> str | None:
 
     Falls back to the WSL2 driver path (``/usr/lib/wsl/lib/nvidia-smi``)
     when ``nvidia-smi`` is not on PATH.  During the cool-down after a timeout,
-    and while another thread's probe is running, returns ``None`` without spawning.
+    and while another thread's probe is running, returns the last good reading
+    without spawning.
     """
     resolved = _resolve_smi()
-    if resolved is None or not _claim_attempt():
+    if resolved is None:
         return None
+    ok, cached = _claim_attempt()
+    if not ok:
+        return cached
     try:
         return _run_smi(resolved)
     finally:
         _release_attempt()
 
 
-def _claim_attempt() -> bool:
+def _claim_attempt() -> tuple[bool, str | None]:
     """Mark a probe as running when none is and the cool-down is over."""
     with _NVIDIA_LOCK:
         if _NVIDIA_STATE.in_flight or _cooling_down():
-            return False
+            return False, _NVIDIA_STATE.last_good
         _NVIDIA_STATE.in_flight = True
-        return True
+        return True, None
 
 
 def _release_attempt() -> None:
@@ -370,14 +406,24 @@ def _release_attempt() -> None:
         _NVIDIA_STATE.in_flight = False
 
 
-def _record_timeout() -> None:
+def _record_timeout() -> str | None:
     with _NVIDIA_LOCK:
         _NVIDIA_STATE.last_timeout = _now()
+        _NVIDIA_STATE.last_failed = False
+        return _NVIDIA_STATE.last_good
 
 
-def _record_answer() -> None:
+def _record_answer(text: str | None) -> None:
     with _NVIDIA_LOCK:
         _NVIDIA_STATE.last_timeout = None
+        _NVIDIA_STATE.last_good = text
+        _NVIDIA_STATE.last_failed = False
+
+
+def _record_failed_exit() -> None:
+    """Remember an unsuccessful invocation as unreadable, not as an absent GPU."""
+    with _NVIDIA_LOCK:
+        _NVIDIA_STATE.last_failed = True
 
 
 def _run_smi(resolved: str) -> str | None:
@@ -395,13 +441,13 @@ def _run_smi(resolved: str) -> str | None:
         stdout, _ = process.communicate(timeout=NVIDIA_SMI_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         _abandon(process)
-        _record_timeout()
-        return None
+        return _record_timeout()
     if process.returncode != 0:
+        _record_failed_exit()
         return None
-    _record_answer()
-    text = (stdout or "").strip()
-    return text or None
+    text = (stdout or "").strip() or None
+    _record_answer(text)
+    return text
 
 
 def _abandon(process: subprocess.Popen[str]) -> None:
@@ -436,6 +482,32 @@ def total_mib(info: str | None) -> int | None:
         except (IndexError, ValueError):
             continue
     return max(totals) if totals else None
+
+
+def free_mib(info: str | None) -> int | None:
+    """Free GPU memory in MiB from a ``gpu_info()`` string.
+
+    Parses the ``name, total MiB, used MiB`` lines and returns the free
+    memory (``total - used``, never negative) of the card with the largest
+    total, pairing with :func:`total_mib`; ``None`` when ``info`` is missing
+    or no line parses.
+    """
+    if not info:
+        return None
+    best: tuple[int, int] | None = None
+    for line in info.splitlines():
+        fields = line.split(",")
+        if len(fields) <= TOTAL_COLUMN + 1:
+            continue
+        try:
+            total = int(fields[TOTAL_COLUMN].split()[0])
+            used = int(fields[TOTAL_COLUMN + 1].split()[0])
+        except (IndexError, ValueError):
+            continue
+        free = max(total - used, 0)
+        if best is None or total > best[0] or (total == best[0] and free > best[1]):
+            best = (total, free)
+    return best[1] if best is not None else None
 
 
 def gpu_total_mib() -> int | None:

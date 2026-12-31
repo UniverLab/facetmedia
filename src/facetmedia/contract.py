@@ -13,7 +13,7 @@ Error codes and exit codes (exhaustive for v0.1):
 | ``verification_failed`` | 3 | the asset was made but its check did not pass               |
 | ``license_not_accepted`` | 4 | a model needs a person's acceptance that is not recorded    |
 | ``machine_cannot``   | 5    | the machine does not meet the package requirements          |
-| ``lock_busy``        | 6    | lock held and ``--no-wait`` given, or the wait timed out    |
+| ``lock_busy``        | 6    | the lock is held, the wait timed out, or the GPU is unreadable |
 | ``not_installed``    | 7    | package not installed and ``--no-pull`` given               |
 | ``download_failed``  | 8    | a download failed or its sha256 did not match               |
 | ``runner_failed``    | 9    | the package runner crashed or broke the runner protocol     |

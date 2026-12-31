@@ -41,14 +41,16 @@ from facetmedia.env import server_amd
 from facetmedia.home import Home, require_linux
 from facetmedia.probes import (
     NO_HOST_LIBS_HINT,
+    NVIDIA,
     gpu_for,
     gpu_info,
+    gpu_label,
     gpu_vendor,
     host_lib_error,
     mem_available_gb,
     mem_total_gb,
-    nvidia_no_answer_msg,
-    nvidia_unanswered,
+    no_gpu_failure,
+    nvidia_unknown,
     total_mib,
     tree_bytes,
     vendor_refusal,
@@ -334,7 +336,7 @@ def _disk(package: Package, home: Home) -> Check:
 def _gpu(package: Package) -> Check:
     info = gpu_info()
     if not package.requirements.gpu:
-        return Check(True, info if info is not None else "none")
+        return Check(True, gpu_label(info))
     refused = _vendor_refused(package, info)
     if refused is not None:
         return refused
@@ -660,13 +662,8 @@ def _orphans_check(home: Home) -> Check:
 
 
 def _no_gpu_check(package: Package) -> Check:
-    # gpu_info() in _gpu() has just probed; an unanswered nvidia-smi is not a missing GPU.
-    if nvidia_unanswered():
-        message = nvidia_no_answer_msg()
-    else:
-        message = f"{package.name} needs a GPU but nvidia-smi reports none"
-    error = FacetError("machine_cannot", message, details={"gpu": "none"})
-    return Check(False, error.message, f"{package.name} needs an NVIDIA GPU with drivers", error)
+    error, fix = no_gpu_failure(package.name)
+    return Check(False, error.message, fix, error)
 
 
 def _vendor_refused(package: Package, info: str | None) -> Check | None:
@@ -674,6 +671,8 @@ def _vendor_refused(package: Package, info: str | None) -> Check | None:
     requirements = package.requirements
     if gpu_for(requirements.gpu_vendors) is not None:
         return None
+    if NVIDIA in requirements.gpu_vendors and nvidia_unknown():
+        return _no_gpu_check(package)
     refusal = vendor_refusal(package.name, requirements.gpu_vendors, gpu_vendor())
     if refusal is None:
         return None
@@ -691,8 +690,7 @@ def _supported_line(package: Package, info: str) -> str:
 
 
 def _gpu_present_check() -> Check:
-    info = gpu_info()
-    return Check(True, info if info is not None else "none")
+    return Check(True, gpu_label(gpu_info()))
 
 
 def _registry_path(home: Home) -> Path | None:
